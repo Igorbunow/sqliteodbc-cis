@@ -485,8 +485,10 @@ for kind in (pyodbc.SQL_VARCHAR, pyodbc.SQL_WVARCHAR,
     db.add_output_converter(kind, text_utf8)
 ~~~
 
-For Excel import the Component table from a private copy using a matching
-ODBC architecture. For a [KiCad database library](https://docs.kicad.org/10.0/en/eeschema/eeschema.html#database-library-configuration-files)
+For desktop Excel use the [three-mode import test](../tests/WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-alpha6)
+with a fresh Component table and the driver matching Excel's bitness.
+
+For a [KiCad database library](https://docs.kicad.org/10.0/en/eeschema/eeschema.html#database-library-configuration-files)
 map PartNumber to the key, Symbol to the library identifier and
 KiCadFootprint to the footprint. Use the standard Device and Resistor_SMD
 libraries and make Description visible in the chooser. For Capture CIS use PartNumber, PartType, SchematicPart,
@@ -531,8 +533,9 @@ package with the same Unicode module. Other targets still need the
 expanded regression.
 
 Reruns passed with pyodbc 5.2.0 (70 values and 81 with the converter),
-Mono System.Data.Odbc (70) and Calc via pyodbc (68). Direct Calc SDBC
-still failed to load the private driver library before executing SQL.
+Mono System.Data.Odbc (70) and Calc via pyodbc (68). The first direct
+SDBC test failed while loading the private libraries. The
+[alpha.6 client check](#direct-calc-sdbc-on-debian) resolved that gap.
 
 ## Unicode search checks for alpha.6
 
@@ -551,7 +554,46 @@ equivalence and Japanese BLOB keys with ICU 76.1. A separate module built
 with `CIS_NO_ICU` reported the expected SQL error and retained normalization,
 search and casing. The checks also covered named DSN precedence, blocked
 writes, SQL limits, unchanged binary and NOCASE comparisons, persistent
-index reuse and integrity after reopen. The native Windows run is pending.
+index reuse and integrity after reopen. The [native Windows run](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha6-results)
+passed all four forms and the same ICU probes on x64. ICU keys are
+specific to the host and version. Keep them out of persistent indexes.
+
+## Direct Calc SDBC on Debian
+
+LibreOffice Calc 26.8.3.1 on Debian amd64 passed the 68 non-NUL samples
+with driver source `f93edb0`, bundled SQLite and the cis5 manager. The
+runner checks the libraries loaded in the office process. On this host
+both libraries under the home directory failed executable mapping with
+EACCES. The successful runs used verified copies in a fresh temporary
+subdirectory of /usr/lib, an ordinary user, a private profile and
+LC_ALL=C.UTF-8. All temporary copies were removed. Use a package path
+that the office process can load. Leave system libraries and policy intact.
+
+Two settings govern different parts of this path.
+
+* For bound values pass the UNO property `CharSet=UTF-8` to
+  `getConnectionWithInfo` on the SDBC ODBC connection. Use a prepared
+  statement and `setString`. With the default connection, reads passed
+  but a one-row update of `電子部品 Ω Ґґ 🔌` delivered 11 bytes to the
+  driver as `SQL_C_CHAR`, already reduced to `???? ? ?? ?`. With the
+  property it delivered the correct 25 UTF-8 bytes. The test compares
+  `hex(value)` through SDBC and verifies the entire database independently
+  after closing the connection. No manager override was needed here.
+* For an application that sends UTF-8 SQL text through ANSI calls,
+  the [bundled manager](../packaging/LINUX.md#character-sets-pooling-and-file-dsns)
+  also needs to interpret that text as UTF-8. In the separate Calc
+  diagnostic the same text in a SQL literal raised
+  `Invalid text for application encoding` with just the SDBC property.
+  Setting `CIS_ODBC_CHARSET=UTF-8` **only for the new test process**
+  as well preserved the literal and the bound parameter. The explicit
+  byte binding with a TEXT cast, shorter text, ASCII control and text
+  with a suffix also matched the independent SQLite reads. Keep the
+  override local to a client known to send UTF-8.
+
+The regular `--client calc` command above tests the prepared statement.
+The literal check used a separate synthetic update and compared both
+readbacks with `E99BBBE5AD90E983A8E5938120CEA920D290D29120F09F948C`.
+A successful row count alone missed the original substitution.
 
 ## 0.12.0 development checks
 
@@ -559,7 +601,7 @@ index reuse and integrity after reopen. The native Windows run is pending.
 | --- | --- |
 | Linux 0.12.0-test.6, driver source `3f1a71c`, bundled unixODBC cis5 | amd64, i386, arm64, armhf and riscv64 passed with glibc and musl. ARM and RISC-V ran under user-mode emulation. All ten passed six paths with 70 samples and 26 comparison pairs each. |
 | Linux glibc amd64 and i386 | Package regressions passed, including 126 diagnostic cases. The W checks now include SQLNativeSqlW, statement descriptors, column attributes, SQLFetchScroll, primary and foreign keys and index names. |
-| Debian amd64 clients | pyodbc 5.2.0 and Mono System.Data.Odbc passed 70 samples. The pyodbc converter passed 81 including long reads. Calc via pyodbc passed 68 values without embedded NUL. Direct LibreOffice SDBC could not map the private libraries for execution on this host. |
+| Debian amd64 clients | pyodbc 5.2.0 and Mono System.Data.Odbc passed 70 samples. The pyodbc converter passed 81 including long reads. Calc via pyodbc passed 68 values without embedded NUL. Direct [Calc SDBC](#direct-calc-sdbc-on-debian) passed 68 with explicit UTF-8 and verified private libraries. |
 | KiCad 10.0.9 on Debian amd64 | The database symbol chooser loaded the demo with the bundled manager and driver. INT-ja and INT-kk showed the descriptions and resistor footprint. The saved schematic preserved INT-supplementary exactly even where preview glyphs were missing. |
 | Windows 0.12.0-alpha.1, `308a535`, Wine 10.0 | x86 and x64 passed the C probes directly, through the manager and after installation. Each path exercised StepAPI 0 and 1 with legacy and strict conversion on CP1250–1258, 874, 932, 936, 949, 950 and OEM 437. ARM64 package inspection only. |
 | [Windows 0.12.0-alpha.4 on ACP 1251](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha4-cp1251-results) | Native x64 passed 38 stages and six catalogue routes with 70 samples and 26 pairs each. The x86/x64 probes passed 120 conversion checks. The operator verified shared language switching in the two Windows tools. |

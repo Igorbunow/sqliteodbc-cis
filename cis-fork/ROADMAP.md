@@ -1319,19 +1319,24 @@ scaling and fluent review open.
 
 The [search audit](unicode/INTERNATIONAL.md#search-across-writing-systems)
 adds 12 canonical caseless cases and a replay of 109 Capture filters.
-Existing Unicode 16 functions support explicit canonical caseless equality
-and NFC pattern matching. Keep automatic normalization out of the current
-LIKE and index contracts. Evaluate a separate opt-in mode if applications
-with fixed SQL require matching across representations.
+[Alpha.6](unicode/INTERNATIONAL.md#unicode-search-checks-for-alpha6)
+adds opt-in NFC for Unicode LIKE, NFKC/NFKD functions, locale-specific
+case mappings and explicit system ICU sort keys. Default LIKE and
+persistent index semantics stay unchanged. The [native Windows upgrade](tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha6-results)
+passed 38 stages, all four forms and the x64 ICU probes.
+[Direct Calc SDBC](unicode/INTERNATIONAL.md#direct-calc-sdbc-on-debian)
+passed on Debian amd64 with an explicit UTF-8 connection.
 
 ### Remaining international checks
 
-1. Keep fallback on an unsupported Windows display language and native
-   retention of unsaved edits separate from the completed switching test.
-2. Recheck the target packages with 33 comparison pairs and 12 combined
-   cases before release. Record actual application results separately. Direct
-   Calc SDBC and Excel import still need a working test environment.
-   Keep macOS, four-byte SQLWCHAR and linguistic ordering unqualified.
+1. Run the [desktop Excel import](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-alpha6)
+   on the installed alpha.6 package and compare all three sheets.
+2. Check fallback on an unsupported Windows display language, enlarged
+   scaling and retention of unsaved edits on native Windows.
+3. Recheck all ten Linux targets with 33 comparison pairs, 12 combined
+   cases, all four normalization forms and the available or missing ICU
+   path before release. Keep macOS, four-byte SQLWCHAR and untested
+   locale ordering outside the verified scope.
 
 ### Bundled manager history
 

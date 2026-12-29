@@ -32,17 +32,69 @@ checks covered availability and persistence of the NFC checkbox, including
 the stored setting after disabling Unicode search. The connection prompt
 did not expose the policy. The catalog check passed 327 messages.
 
-### Native Windows alpha.6 acceptance pending
+### Native Windows alpha.6 results
 
-Use the alpha.6 test kit on an alpha.5 combined installation with ACP
-1251 and Russian regional format. Run the verified transition controller
-with `--alpha126` and the supplied test manifest digest. Keep the two
-drivers and all three tool groups. Check the temporary DSN and marker,
-installed hashes, system ICU behavior, international tests, the 38-stage
-regression and cleanup. Save the logs before changing any settings.
-The [alpha.5 package](#windows-0120-alpha5-shared-language-catalog)
-remains the recovery installer. The Wine run does not establish native
-Windows, Capture or ARM64 results.
+Run `20261229T071313.168689Z` upgraded the combined alpha.5 installation
+to alpha.6 on Windows build 22622 with Python 3.14.11, ACP 1251, OEM 866
+and LCID 0x0419. Both installed DLLs matched the hashes above. The upgrade
+marker survived, both snapshot clients and six catalog paths passed and
+the temporary DSN was removed. The two logs agree on all 38 stages.
+All 84 runtime inputs stayed unchanged. The eight x86/x64 CHAR probes
+passed 120 cases across 15 code pages. Known Windows manager ANSI
+diagnostic field length XFAIL counts remain 6, 9 and 42.
+
+Run `20261229T071329.117130Z` passed ten Custom cases and connection
+prompt isolation. The operator's Custom screenshots show NFC disabled
+when Unicode search is off and checked with its tooltip when enabled.
+Automation also verified retention of the inactive setting. Each of
+direct W, manager W and manager A with StepAPI off and on passed 70
+values, 33 comparison pairs and 12 canonical caseless cases. The active
+OEMCP check passed eight representable values. Independent SQLite reads
+verified seven file hashes, integrity, 428 values in binary order and
+65 table/column pairs on each W route. Removal records matched all eight
+temporary international DSNs.
+
+In `normalization-20261229T072250.223427Z` the x64 CLI and all six x64
+ODBC routes passed 19,965 Unicode 16 vectors, each with five inputs
+in NFC, NFD, NFKC and NFKD. System ICU was available. Its keys placed
+ä before z in German and after z in Swedish. Canonically equivalent
+French inputs gave equal keys. The Japanese check verified a BLOB key
+for 'a' only. The log did not record an ICU version. This run leaves
+Japanese linguistic ordering and native x86 and ARM64 ICU unverified.
+
+The case checks covered Turkish, Azerbaijani and Lithuanian rules.
+Length limits and retry passed. SQLConnect and SQLDriverConnect, both
+A and W, respected the DSN when switching between ordinary LIKE,
+Unicode search, NFC search and ordinary LIKE again. The preview blocked
+writes and rejected incompatible settings and an expression index.
+The ordinary connection remained usable. These tests ran outside Capture
+and Excel.
+
+### Desktop Excel import on alpha.6
+
+Use [the Excel controller](test_excel_import.py) and
+[its PowerShell helper](Test-ExcelImport.ps1) with the installed combined
+alpha.6 package and matching x86 or x64 desktop Excel. Close Excel first.
+The controller checks the supplied test manifest and the registered DLL
+against the hashes above. It creates a fresh synthetic database and three
+random User DSNs. The helper opens one blank workbook, refreshes one
+[ODBC QueryTable](https://learn.microsoft.com/en-us/office/vba/api/excel.querytables.add)
+per mode and reads the underlying cells. It closes the workbook without
+saving. The controller checks DSN cleanup and the source database hash.
+
+| Mode | UnicodeSearch | UnicodeSearchNFC | ß LIKE SS | ê plus U+0323 LIKE ệ |
+| --- | --- | --- | --- | --- |
+| Plain | 0 | 0 | no | no |
+| Fold | 1 | 0 | yes | no |
+| Nfc | 1 | 1 | yes | yes |
+
+All modes use ReadOnly=1, ForceDSNDatabase=1, CatalogMode=Auto,
+NoWCHAR=0, OEMCP=0, ForceOEMCP=0 and StepAPI=0. Each sheet must preserve
+all 67 Component keys and descriptions in order, including combining
+marks, supplementary characters and trailing spaces. The fixture omits
+empty strings and embedded NUL. Keep the timestamped logs and JSON cell
+values. Native Excel is pending. SQL checks on Debian and a simulated
+PowerShell object model cover the harness only.
 
 ## Windows 0.12.0-alpha.5 shared language catalog
 

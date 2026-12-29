@@ -154,8 +154,14 @@ def calc(name, path, package, bridge):
                         require(cur.execute(sql, edited).rowcount == 1, 'Calc edit via pyodbc')
                         db.commit()
             else:
+                import uno
                 driver = service('sdbc.DriverManager')
-                with closing(driver.getConnection('sdbc:odbc:' + name)) as conn:
+                # SDBC binds setString as SQL_C_CHAR. Without an explicit
+                # charset it can substitute '?' before the driver sees it.
+                charset = uno.createUnoStruct('com.sun.star.beans.PropertyValue')
+                charset.Name, charset.Value = 'CharSet', 'UTF-8'
+                url = 'sdbc:odbc:' + name
+                with closing(driver.getConnectionWithInfo(url, (charset,))) as conn:
                     check_loaded(pid, package)
                     with closing(conn.createStatement()) as st:
                         rows = st.executeQuery(query)
@@ -167,6 +173,13 @@ def calc(name, path, package, bridge):
                     with closing(conn.prepareStatement(sql)) as update:
                         update.setString(1, edited)
                         require(update.executeUpdate() == 1, 'Calc edit')
+                    if not conn.getAutoCommit():
+                        conn.commit()
+                    with closing(conn.createStatement()) as st:
+                        rows = st.executeQuery("SELECT hex(value) FROM parts WHERE tag='ja'")
+                        require(rows.next() and rows.getString(1) == edited.encode().hex().upper(),
+                                'SDBC UTF-8 parameter changed before SQLite readback')
+                        rows.close()
         except Exception as exc:
             raise RuntimeError(str(exc)) from exc
         finally:
