@@ -70,6 +70,43 @@ writes and rejected incompatible settings and an expression index.
 The ordinary connection remained usable. These tests ran outside Capture
 and Excel.
 
+### Windows UI state on alpha.6
+
+Use the installed combined build from `f93edb0` with ordinary 64-bit Python.
+`test_windows_ui_state.py` checks the manifest and the exact installed x64
+driver and both DBC editors before and after the run. Use a test account,
+close other setup dialogs and DBC editors, and leave the desktop unlocked.
+For the two additional checks, use a Windows display language outside the
+seven translations, e.g. Korean (한국어), and a system scale above 100%
+(150% in the rehearsal). Record the original settings and restore them
+afterwards. Leave the system locale for non-Unicode programs, ACP and
+regional format alone. The test reads the real user UI language and DPI.
+A supported display language or 96 DPI leaves the respective check `OPEN`.
+
+Put the script and its Python dependencies in the same directory as the
+pinned `TEST-SHA256SUMS`. Run from that directory with its trusted digest.
+
+```powershell
+py -3-64 -I -B -X utf8 .\test_windows_ui_state.py $manifestSHA256 --screens
+```
+
+The test cycles through all seven translations and Automatic in each
+window. It checks the title and controls, preserves unsaved Timeout and
+StrictOEMCP edits in a disposable User DSN, cancels the dialog and compares
+its registry values. Both x64 and x86 DBC editors inherit Automatic and
+must keep two selected BIGINT fields and the path to a synthetic file.
+Neither file may change. The shared HKCU language is temporarily updated.
+Cleanup restores its original value or absence, also recorded in `ui.log`.
+
+Review `logs/<UTC>/ui.log` and the optional Settings images (German and
+Automatic). Only test windows are rendered. An unavailable or blank image
+leaves visual inspection open. Geometry checks cannot prove glyph coverage
+or exclude clipping. A Wine rehearsal with Korean LANGID `0x0412` at 144 DPI
+passed all 24 transitions and English fallback. A separate pass restored
+a pre-existing German preference. The virtual desktop showed legible
+Settings labels and buttons. Wine returned blank PrintWindow images.
+Native Windows evidence for this run is pending.
+
 ### Desktop Excel import on alpha.6
 
 Use [the Excel controller](test_excel_import.py) and
