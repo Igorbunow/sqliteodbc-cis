@@ -13,6 +13,21 @@ The trailing zero occupies a separate byte. Embedded zeros are data.
 The [0.8.0 reproducer](AUDIT-0.8.0.md#exact-utf-8-length) covers the
 previous behavior. No change to mappings, comparisons or index order.
 
+## Unicode query options in 0.12.0-alpha.6
+
+Both SQLConnect and SQLDriverConnect read `UnicodeSearchNFC` from a
+named profile. The default is 0. It takes effect only with `UnicodeSearch=1`
+and retains the read-only restrictions. Neither key can be set or
+overridden in an application connection string. The Windows DSN editor
+stores both options on Compatibility. No new connection attribute is needed.
+
+The driver and bundled CLI register `cis_like_nfc_u16_0`, `cis_nfkc_u16_0`,
+`cis_nfkd_u16_0`, the two-argument lower, upper and casefold functions
+and `cis_sortkey_icu`. See [SQL signatures, limits and examples](unicode/README.md#search-and-sorting-options-in-0120-alpha6).
+Only the last function needs system ICU. Its opaque binary keys have no
+cross-version stability guarantee. The existing versioned collation and
+single-argument functions retain their original behavior.
+
 ## Linux UnicodeSearch in 0.8.0-alpha.2
 
 SQLConnect and SQLDriverConnect read UnicodeSearch from the named

@@ -532,7 +532,12 @@ See [the Capture filter replay](../unicode/INTERNATIONAL.md#capture-filter-repla
 Connection strings cannot enable or disable the preview. The default is 0.
 DSN-less connections and the CLI keep ordinary behavior.
 The preview changes LIKE, LOWER and UPPER for direct queries. NOCASE,
-BINARY and Unicode normalization stay unchanged.
+BINARY and stored text stay unchanged. From 0.12.0-alpha.6, add
+`UnicodeSearchNFC=1` in the same named profile for NFC before LIKE.
+Check `SELECT char(101,769) LIKE char(233)` on a fresh connection.
+Expect 1 only with both keys enabled. Compatibility normalization and
+language-specific casing are explicit SQL calls. Linguistic sort keys
+need a compatible system libicui18n. See [Unicode query options](../unicode/README.md#search-and-sorting-options-in-0120-alpha6).
 
 - The database opens read-only even with ReadOnly=0. Writes, DDL,
   temporary tables, ATTACH and mutable PRAGMAs are rejected.

@@ -145,7 +145,11 @@ is an identifier. A description can have multiple equivalent spellings.
 | Same spelling, different encoding of accents | Apply `cis_nfc_u16_0` on each operand | Works for decomposed accents and Hangul Jamo. Case and accents still matter. |
 | Ignore case and canonical spelling differences | Use the equality query below | The comparison preserves accents, joiners and variation selectors. |
 | Pattern supplied by the client | `cis_like_u16_0(?, Description, '!')` | Quote literal `!`, `%` and `_` as `!!`, `!%` and `!_` before adding wildcards. Binding the parameter alone does not quote a LIKE pattern. |
-| Application always issues `LIKE` | Test the named DSN with `UnicodeSearch=1` on an isolated read-only copy | Changes LIKE, LOWER and UPPER only. Ordinary equality, BINARY, NOCASE and FTS tokenization retain their own rules. |
+| NFC Contains | `cis_like_nfc_u16_0(?, Description, '!')` | The matcher parses escapes before normalizing literals. |
+| Width and compatibility variants | `cis_nfkc_u16_0(name) = cis_nfkc_u16_0(?) COLLATE BINARY` | Can merge different product codes. Use on selected fields only. |
+| Turkish or Azerbaijani caseless text | `cis_casefold_u16_0(cis_nfc_u16_0(name), 'tr')` on both operands | Choose `az` for Azerbaijani. For Lithuanian lower or upper use `lt`. |
+| Dictionary order | `ORDER BY cis_sortkey_icu(name, 'sv-SE'), id` | Requires system ICU. Recompute keys per query. |
+| Application always issues `LIKE` | Test the named DSN with `UnicodeSearch=1` on an isolated read-only copy | Add `UnicodeSearchNFC=1` for canonical spelling differences. Changes LIKE, LOWER and UPPER only. Ordinary equality, BINARY, NOCASE and FTS tokenization retain their own rules. |
 
 For canonical caseless **equality**, apply [Unicode 16, chapter 3, D145](https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/)
 to both operands. Decompose before folding so Greek U+0345 can move past
@@ -179,7 +183,14 @@ query with `%trơ%` misses it because the hook above is absent. The raw
 base `ơ` finds both ML-02 and ML-06, which has a grave accent in Đường.
 This reproduces [the two Q2 results](../tests/ORCAD-UNICODE-ACCEPTANCE.md#vietnamese-cp1258-baseline).
 
-For fixed client SQL, agree on one representation at catalog import
+Starting in 0.12.0-alpha.6, a named read-only DSN can use
+[automatic NFC](README.md#normalize-ordinary-like-in-one-dsn) for
+`Description LIKE ?`. With both flags on, the bound pattern `%ĐIỆN%`
+returns ML-02 and ML-03 and `%TRỞ%` returns ML-02. The base-only filters
+`%ê%` and `%ơ%` now return no rows in this catalog. Check which SQL
+the client actually sends.
+
+For clients that cannot use the preview, agree on one representation at catalog import
 and search input where the application allows it. Keep display text unchanged and
 use a separate search column on a copy if necessary. Check legacy
 round trips before writing. A precomposed result can be unrepresentable
@@ -189,12 +200,13 @@ on the original code page.
 of scalars. A literal cannot consume half the expansion of ß or İ.
 `I` folds to `i`, `İ` folds to `i` plus U+0307, and dotless `ı` is
 distinct. Full-width and half-width kana remain distinct. Locale-specific
-Turkish casing, accent stripping, NFKC/NFKD, grapheme matching and
-dictionary ordering are outside these rules. Do not silently apply
+Turkish casing, NFKC/NFKD and dictionary ordering require
+[explicit functions](README.md#search-and-sorting-options-in-0120-alpha6).
+Neither LIKE mode strips accents or counts grapheme clusters. Do not silently apply
 those transformations to part numbers. A new collation would need its
 own versioned name and a plan for all readers and writers of indexes.
 
-The explicit functions are direct-only. Views, generated columns and
+The explicit functions are direct-only. Persistent views, generated columns and
 expression indexes cannot use them. Expect a scan for the Contains example. A database shared with other SQLite clients must
 not depend on an unavailable collation. See [limits and direct-only
 rules](README.md#explicit-pattern-matching).
@@ -210,8 +222,8 @@ LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_capture_search.py --linux "$packag
 
 The [replay](../tests/test_capture_search.py) binds 109 Contains patterns
 from 14 [synthetic profiles](../tests/capture_field_types.py) as UTF-8
-or UTF-16. It compares ordinary LIKE and the explicit matcher with
-UnicodeSearch off and on, verifies the effective mode and checks the
+or UTF-16. It compares ordinary LIKE and both explicit matchers with
+UnicodeSearch off, on and on with NFC. It verifies the mode and checks the
 database hashes. It exercises driver behavior on decoded text. Capture input,
 Windows code pages and rendering require separate application tests.
 
@@ -221,7 +233,7 @@ matches the end of `Αντίσταση`. The accented `Τάση` stays distinct.
 also finds `Direnç`. The original I/i queries still exclude `İletken`.
 These results apply to the eight-row catalogs.
 
-Use separate DSNs for the two modes. In a Debian 13 control with
+Use separate DSNs for the three modes. In a Debian 13 control with
 libodbcinst 2.3.12 and the bundled cis5 manager, immediate reconnects
 after an external edit to the same DSN retained the old value. The new
 setting was first observed after about 21 seconds of polling. Restart
@@ -521,6 +533,25 @@ expanded regression.
 Reruns passed with pyodbc 5.2.0 (70 values and 81 with the converter),
 Mono System.Data.Odbc (70) and Calc via pyodbc (68). Direct Calc SDBC
 still failed to load the private driver library before executing SQL.
+
+## Unicode search checks for alpha.6
+
+On Debian amd64, source `f93edb0` with bundled SQLite 3.55.0 and
+the cis5 manager passed the six driver routes in C.UTF-8, ru_RU.utf8
+and C. The separate C-locale ANSI literal check used
+`CIS_ODBC_CHARSET=UTF-8`. All 109 original Contains filters passed in
+all three modes, with the additional Vietnamese controls above. This
+replayed decoded parameters outside Capture. Actual Capture rendering
+and input still depend on the host and the client.
+
+The 36 native module tests passed. CLI and ODBC checks passed all 19,965
+Unicode 16 normalization vectors, including all five input columns in all
+four forms. The tests checked German and Swedish ordering, French canonical
+equivalence and Japanese BLOB keys with ICU 76.1. A separate module built
+with `CIS_NO_ICU` reported the expected SQL error and retained normalization,
+search and casing. The checks also covered named DSN precedence, blocked
+writes, SQL limits, unchanged binary and NOCASE comparisons, persistent
+index reuse and integrity after reopen. The native Windows run is pending.
 
 ## 0.12.0 development checks
 

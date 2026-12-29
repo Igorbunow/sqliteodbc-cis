@@ -1,5 +1,49 @@
 # Windows driver acceptance
 
+## Windows 0.12.0-alpha.6 Unicode queries
+
+Source [f93edb0](https://github.com/Igorbunow/sqliteodbc-cis/commit/f93edb0fde0261755397de47f2eb444205b13781)
+adds [NFC for LIKE, compatibility normalization, casing and ICU sort keys](../unicode/README.md#search-and-sorting-options-in-0120-alpha6).
+The local combined installer uses bundled SQLite 3.55.0. It has no
+Authenticode signature. The package and PE resource checks passed on
+Debian for x86, x64 and ARM64. ARM64 has static coverage only.
+
+| File | SHA-256 |
+| --- | --- |
+| Package manifest | d4e4a3ad4590f716d71a046f5fe878b470c09b178da0a2d0061aec905d929f4a |
+| Setup | feab3d9049f32ef77779e251b4f10757723f6c2a6253b75b4a0a009b23dab629 |
+| Installed x64 DLL | c40e4fd624747e4970db09548d867054c78cde6244b2361c0c7ae0db5f4652a3 |
+| Installed x86 DLL | a6126a7e6b2a333019e7ba23aacbec94b0f903138d9a8674f7a433b757a0a84a |
+
+### Isolated Wine tests
+
+Both installed drivers and DBC tools matched the package. The eight
+CHAR probes passed 120 cases across x86 and x64 with both StepAPI and
+strict conversion settings. Both CLIs passed all 19,965 normalization
+vectors in all four forms. The x64 direct W driver passed both connection
+APIs with StepAPI off and on, conflicting connection strings, Vietnamese
+LIKE, blocked writes, bound values and normalization. System ICU was
+absent. The explicit sort-key call failed as expected and the driver
+accepted another query.
+
+On the virtual display both DBC tools retained the path and field
+selection through seven languages and Automatic. The x64 Custom DSN
+checks covered availability and persistence of the NFC checkbox, including
+the stored setting after disabling Unicode search. The connection prompt
+did not expose the policy. The catalog check passed 327 messages.
+
+### Native Windows alpha.6 acceptance pending
+
+Use the alpha.6 test kit on an alpha.5 combined installation with ACP
+1251 and Russian regional format. Run the verified transition controller
+with `--alpha126` and the supplied test manifest digest. Keep the two
+drivers and all three tool groups. Check the temporary DSN and marker,
+installed hashes, system ICU behavior, international tests, the 38-stage
+regression and cleanup. Save the logs before changing any settings.
+The [alpha.5 package](#windows-0120-alpha5-shared-language-catalog)
+remains the recovery installer. The Wine run does not establish native
+Windows, Capture or ARM64 results.
+
 ## Windows 0.12.0-alpha.5 shared language catalog
 
 Local source `acfc760` adds German, Spanish, Japanese, Simplified Chinese
