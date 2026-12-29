@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=Igorbunow/sqliteodbc-cis
-source_branch=development/0.11.0
 workflow=build-win64.yml
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 confirm(){ local answer; while true; do read -r -p "$1 [YES/NO]: " answer || fail 'Input closed'; case "${answer^^}" in YES) return;; NO) exit 0;; esac; done; }
@@ -31,8 +30,9 @@ Options:
   --plan         Show local VERSION or a local tag's version and exit offline.
   -h, --help     Print this help and exit.
 
-Verify all 14 assets for 0.11.0. Older versions retain their original layouts.
-Without a tag, use origin/development/0.11.0 or resume its version tag.
+Verify the asset layout for the selected version.
+Without a tag, derive origin/development/X.Y.Z from the local cis-fork/VERSION.
+The remote version must match exactly, including any pre-release suffix.
 With a tag, resume that published Git tag. Existing assets are never replaced.
 A real run can promote master, push a signed tag and dispatch a GitHub build.
 Confirm each action and test the exact downloaded binaries before publication.
@@ -42,14 +42,14 @@ Examples:
   ./publ.sh --plan
   ./publ.sh --auto --plan
   ./publ.sh --release
-  ./publ.sh --release v0.2.0
+  ./publ.sh --release TAG
 
 Separate stages (replace DIR with the printed absolute directory):
   ./publ.sh --auto --draft
-  ./publ.sh --status v0.2.0
-  ./publ.sh --auto --download v0.2.0
-  ./publ.sh --auto --verify v0.2.0 --from DIR
-  ./publ.sh --auto --publish v0.2.0 --from DIR
+  ./publ.sh --status TAG
+  ./publ.sh --auto --download TAG
+  ./publ.sh --auto --verify TAG --from DIR
+  ./publ.sh --auto --publish TAG --from DIR
 HELP
 }
 mode=
@@ -104,13 +104,17 @@ select_kind(){
     echo "Publication: $kind ($mode), tag $tag"
 }
 cd "$(git rev-parse --show-toplevel)"
+if [[ -z $resume ]]; then
+    version=$(cat cis-fork/VERSION)
+    tag=v$version
+    [[ $tag =~ $tag_pattern ]] || fail 'Invalid local VERSION'
+    source_branch="development/${version%%-*}"
+    echo "Source: origin/$source_branch, expected version $version"
+fi
 if [[ $stage == --plan ]]; then
     if [[ -n $resume ]]; then
         tag=$resume
         [[ $(git show "refs/tags/$tag:cis-fork/VERSION") == "${tag#v}" ]] || fail 'Missing local tag or version mismatch'
-    else
-        version=$(cat cis-fork/VERSION)
-        tag=v$version
     fi
     select_kind
     exit 0
@@ -142,12 +146,13 @@ if [[ -n $resume ]]; then
     tag=$resume
     target=$(git rev-parse --verify "refs/tags/$tag^{commit}")
 else
-    target=$(git rev-parse "origin/$source_branch")
-    version=$(git show "$target:cis-fork/VERSION")
-    tag=v$version
-    [[ $tag =~ $tag_pattern ]] || fail 'Invalid tag'
+    target=$(git rev-parse --verify "refs/remotes/origin/$source_branch^{commit}")
+    remote_branch=$(git ls-remote --exit-code origin "refs/heads/$source_branch")
+    [[ $remote_branch == "$target"$'\t'"refs/heads/$source_branch" ]] || fail 'Remote branch changed'
+    [[ $(git show "$target:cis-fork/VERSION") == "$version" ]] || fail 'Remote VERSION differs from local VERSION'
     if git show-ref --verify --quiet "refs/tags/$tag"; then
-        target=$(git rev-parse "refs/tags/$tag^{commit}")
+        [[ $(git rev-parse "refs/tags/$tag^{commit}") == "$target" ]] ||
+            fail "Tag differs from branch tip. Review and specify $tag explicitly to resume."
         echo "Existing version: resuming immutable tag $tag at $target"
     fi
 fi
