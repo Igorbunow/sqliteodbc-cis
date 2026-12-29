@@ -1,0 +1,116 @@
+name: Experimental macOS Universal 2
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      package_version:
+        required: true
+        type: string
+    outputs:
+      sha256:
+        description: Digest of the ZIP tested on both native CPUs
+        value: ${{ jobs.verify-intel.outputs.sha256 }}
+  push:
+    branches: ['development/**']
+    paths:
+      - .github/workflows/macos.yml
+      - cis-fork/packaging/build-macos.sh
+      - cis-fork/packaging/MACOS.md
+      - cis-fork/tests/test_macos.sh
+      - cis-fork/tests/macos_odbc.c
+      - sqliteodbc-0.99991/sqlite3odbc.c
+
+permissions:
+  contents: read
+
+env:
+  CIS_BUILD_VERSION: ${{ inputs.package_version || '' }}
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+
+jobs:
+  intel:
+    if: github.event_name != 'push' || inputs.package_version != '' || contains(github.event.head_commit.message, '[macos-test]')
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build the Intel slice
+        run: |
+          test "$(uname -m)" = x86_64
+          brew install unixodbc
+          bash cis-fork/packaging/build-macos.sh build intel
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mac-intel-${{ github.run_id }}-${{ github.run_attempt }}
+          path: intel/
+          if-no-files-found: error
+          retention-days: 1
+
+  universal:
+    needs: intel
+    runs-on: macos-15
+    timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: mac-intel-${{ github.run_id }}-${{ github.run_attempt }}
+          path: intel
+      - name: Build the Apple Silicon slice and combine both architectures
+        run: |
+          test "$(uname -m)" = arm64
+          brew install unixodbc
+          bash cis-fork/packaging/build-macos.sh build arm
+          bash cis-fork/packaging/build-macos.sh combine intel arm universal
+      - name: Test the ZIP on Apple Silicon
+        id: verify
+        timeout-minutes: 1
+        run: |
+          bash cis-fork/tests/test_macos.sh universal arm64
+          echo "sha256=$(shasum -a 256 universal/*.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mac-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: universal/
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-intel:
+    needs: universal
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: mac-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: universal
+      - run: brew install unixodbc
+      - name: Test the identical ZIP on Intel
+        id: verify
+        timeout-minutes: 1
+        env:
+          EXPECTED: ${{ needs.universal.outputs.sha256 }}
+        run: |
+          digest=$(shasum -a 256 universal/*.zip | cut -d' ' -f1)
+          test "$digest" = "$EXPECTED"
+          bash cis-fork/tests/test_macos.sh universal x86_64
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-universal2-experimental-${{ github.run_id }}-${{ github.run_attempt }}
+          path: universal/
+          if-no-files-found: error
+          retention-days: 14

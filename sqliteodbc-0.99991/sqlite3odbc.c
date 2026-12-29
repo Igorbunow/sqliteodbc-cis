@@ -22452,6 +22452,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #endif
 #if defined(_WIN32) || defined(_WIN64)
     char pathbuf[301], *drvname;
+#elif defined(__APPLE__)
+    static char drvname[] = "sqlite3odbc-cis.dylib";
 #else
     static char drvname[] = "sqlite3odbc.so";
 #endif

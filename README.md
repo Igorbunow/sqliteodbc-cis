@@ -1,6 +1,6 @@
 # SQLite ODBC CIS
 
-Connect Windows and Linux applications to SQLite 3 through ODBC. Read an
+Connect Windows, Linux and macOS (experimental) applications to SQLite 3 through ODBC. Read an
 existing file, update records in a transaction, or combine several databases
 behind one data source. The packages include the driver, a matching SQLite
 shell and tools for publishing read-only copies.
@@ -36,6 +36,7 @@ uses the x86 driver even on an x64 desktop. On Linux match the C library too.
 | Host | Packages | Installation |
 | --- | --- | --- |
 | Windows | Combined installer for x86, x64 and ARM64. Choose one 64-bit driver and optionally x86. | [Windows guide](cis-fork/README.md) |
+| macOS | Experimental Universal 2 ZIP for Intel and Apple Silicon, targeting macOS 14 or later. | [Homebrew unixODBC and a private data source](cis-fork/packaging/MACOS.md) |
 | Linux | amd64, i386 and arm64 with glibc or musl. Experimental armhf and riscv64 with both libraries. | [Private installation with unixODBC](cis-fork/packaging/LINUX.md#private-installation-and-rollback) |
 
 Read the [platform and client matrix](docs/PLATFORMS.md) for native tests,

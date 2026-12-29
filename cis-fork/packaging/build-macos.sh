@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Native macOS build and Universal 2 assembly. Works with the system Bash 3.2.
+set -euo pipefail
+export LC_ALL=C MACOSX_DEPLOYMENT_TARGET=14.0
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+cd "$root"
+src=$root/sqliteodbc-0.99991
+unicode=$root/cis-fork/unicode
+driver=sqlite3odbc-cis.dylib
+arch=$(uname -m)
+version=${CIS_BUILD_VERSION:-$(cat cis-fork/VERSION)}
+commit=$(git rev-parse --verify HEAD)
+[[ $(uname -s) == Darwin && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]
+[[ -z $(git status --porcelain -- cis-fork sqliteodbc-0.99991 third_party/sqlite) ]] || {
+    echo 'Build from a clean source tree' >&2; exit 1;
+}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# Keep the driver linked to the stable Homebrew opt path for its own CPU.
+build_slice() {
+    local out=$1 prefix lib dep
+    case "$arch" in
+        arm64) prefix=/opt/homebrew/opt/unixodbc ;;
+        x86_64) prefix=/usr/local/opt/unixodbc ;;
+        *) exit 1 ;;
+    esac
+    lib=$prefix/lib/libodbcinst.2.dylib
+    [[ $(brew --prefix unixodbc) == "$prefix" && -f $lib ]]
+    mkdir "$out"
+    for table in casefold case-mapping normalization; do
+        python3 -B "$unicode/generate-$table.py" --check
+    done
+    python3 -B "$here/prepare-sqlite.py" bundled --output "$work/sqlite3"
+    cd "$work"
+    local flags=(-std=gnu11 -O2 -arch "$arch" -mmacosx-version-min=14.0 -Isqlite3)
+    clang "${flags[@]}" -Wall -Wextra -c "$unicode/cis_unicode.c" "$unicode/cis_cli_init.c"
+    # linux-odbc.rsp contains the shared unixODBC ABI and SQLite defines.
+    clang "${flags[@]}" -I"$prefix/include" @"$here/linux-odbc.rsp" \
+        -DDRIVER_VER_INFO="\"$(cat "$src/VERSION")\"" -c "$src/sqlite3odbc.c"
+    grep -Fq 'SQLITE_SHELL_INIT_PROC();' sqlite3/shell.c
+    clang "${flags[@]}" @"$here/sqlite-features.rsp" -DSQLITE_SHELL_INIT_PROC=cis_cli_init -c sqlite3/shell.c
+    clang "${flags[@]}" @"$here/sqlite-features.rsp" -c sqlite3/sqlite3.c
+    clang -arch "$arch" -dynamiclib -Wl,-install_name,"@rpath/$driver" -Wl,-headerpad_max_install_names \
+        '-Wl,-exported_symbol,_SQL*' sqlite3odbc.o sqlite3.o cis_unicode.o "$lib" -o "$out/$driver"
+    clang -arch "$arch" shell.o sqlite3.o cis_cli_init.o cis_unicode.o -o "$out/sqlite3"
+    dep=$(otool -L "$out/$driver" | awk '$1 ~ /\/libodbcinst\.2\.dylib$/ {print $1}')
+    [[ -n $dep ]]
+    if [[ $dep != "$lib" ]]; then
+        install_name_tool -change "$dep" "$lib" "$out/$driver"
+    fi
+    {
+        printf 'commit=%s\npackage=%s\narch=%s\n' "$commit" "$version" "$arch"
+        printf 'macos=%s\nsdk=%s\n' "$(sw_vers -productVersion)" "$(xcrun --show-sdk-version)"
+        clang --version
+        brew list --versions unixodbc
+    } >"$out/slice.txt"
+}
+
+assemble() {
+    local intel=$1 arm=$2 dest=$3 cpu file dir
+    local name="sqliteodbc-cis-macos-universal2-experimental-$version"
+    local pkg="$work/$name"
+    mkdir "$dest" "$pkg"
+    cp "$src/license.terms" "$unicode/UNICODE-LICENSE.txt" "$pkg/"
+    cp "$here/MACOS.md" "$pkg/README.md"
+    {
+        printf 'package=%s\nmode=experimental\ntree=clean\ncommit=%s\ntarget=macos-universal2\n' "$version" "$commit"
+        printf 'minimum=%s\nsqlite_source=bundled\n' "$MACOSX_DEPLOYMENT_TARGET"
+        awk '$2 == "SQLITE_VERSION" {gsub(/"/,"",$3); print "sqlite_version=" $3}' third_party/sqlite/sqlite3.h
+        for cpu in x86_64 arm64; do
+            dir=$intel
+            if [[ $cpu == arm64 ]]; then dir=$arm; fi
+            grep -Fxq "commit=$commit" "$dir/slice.txt"
+            grep -Fxq "package=$version" "$dir/slice.txt"
+            grep -Fxq "arch=$cpu" "$dir/slice.txt"
+            printf '\n[%s]\n' "$cpu"
+            tail -n +4 "$dir/slice.txt"
+            for file in "$driver" sqlite3; do
+                [[ $(lipo -archs "$dir/$file") == "$cpu" ]]
+            done
+        done
+    } >"$pkg/build-info.txt"
+    cd "$pkg"
+    for file in "$driver" sqlite3; do
+        lipo -create "$intel/$file" "$arm/$file" -output "$file"
+        chmod 755 "$file"
+        codesign --force --sign - --timestamp=none "$file"
+        codesign --verify --strict --all-architectures "$file"
+    done
+    shasum -a 256 "$driver" sqlite3 README.md build-info.txt license.terms UNICODE-LICENSE.txt >SHA256SUMS
+    cd "$work"
+    zip -q -X "$dest/$name.zip" "$name"/*
+    cd "$dest"
+    shasum -a 256 "$name.zip" | tee SHA256SUMS
+}
+
+case "$1" in
+    build) build_slice "$root/$2" ;;
+    combine) assemble "$root/$2" "$root/$3" "$root/$4" ;;
+    *) echo "Use build OUT or combine INTEL ARM OUT with repository-relative paths" >&2; exit 2 ;;
+esac
