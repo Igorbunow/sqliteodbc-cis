@@ -565,7 +565,10 @@ specific to the host and version. Keep them out of persistent indexes.
 All ten local packages used clean source `8258f96`, bundled SQLite 3.55.0
 and unixODBC 2.3.12-cis5. The driver and Unicode sources match Windows
 alpha.6 (`f93edb0`). x86 ran on an amd64 host. ARM and RISC-V used
-QEMU user mode. These results cover the packaged software.
+QEMU user mode. The Unicode tests used extracted packages.
+The test.7 helper rejected cis5 during private installation. The
+[separate test.8 deployment run](../packaging/LINUX.md#private-deployment-with-cis5)
+verified the fix on all ten targets.
 
 | Target | Debian glibc with ICU 76.1 | Alpine musl without ICU | Additional check |
 | --- | --- | --- | --- |
@@ -666,7 +669,7 @@ A successful row count alone missed the original substitution.
 | Build and environment | Observations |
 | --- | --- |
 | [Windows x64 alpha.6](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha6-results), source `f93edb0` | All six routes passed the 70 values, 33 pairs and 12 canonical caseless checks. The CLI and driver passed four-form normalization. System ICU was available. |
-| [Windows dialogs on alpha.6](../tests/WINDOWS-ACCEPTANCE.md#native-windows-ui-results-on-alpha6) | English at 125% and Korean at 150% passed 24 transitions each. Automatic fell back to English for Korean. See the separate image limitations. |
+| [Windows dialogs on alpha.6](../tests/WINDOWS-ACCEPTANCE.md#native-windows-ui-results-on-alpha6) | English at 125% and Korean at 150% passed 24 transitions each. Automatic fell back to English for Korean. The [follow-up](../tests/WINDOWS-ACCEPTANCE.md#native-windows-labels-and-icu-on-alpha6) verified the labels and images at 150% and four ICU comparisons on x86 and x64 with system ICU 68.2.0.10. |
 | [Linux 0.12.0-test.7](#linux-unicode-matrix-for-test7), source `8258f96`, bundled unixODBC cis5 | Ten packages passed six routes with 70 samples, 33 comparison pairs and 12 canonical caseless pairs per route. All passed the 109-filter replay and four-form normalization suite. |
 | Linux 0.12.0-test.6, driver source `3f1a71c`, bundled unixODBC cis5 | amd64, i386, arm64, armhf and riscv64 passed with glibc and musl. ARM and RISC-V ran under user-mode emulation. All ten passed six paths with 70 samples and 26 comparison pairs each. |
 | Linux glibc amd64 and i386 | Package regressions passed, including 126 diagnostic cases. The W checks now include SQLNativeSqlW, statement descriptors, column attributes, SQLFetchScroll, primary and foreign keys and index names. |

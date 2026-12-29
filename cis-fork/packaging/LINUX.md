@@ -509,6 +509,29 @@ retrying. The link switch is atomic. Removal consists of separate file
 operations and can be interrupted. An external DSN stays on disk and
 will fail to connect until the driver is installed again.
 
+### Private deployment with cis5
+
+Use the helper from a verified package built with the fix in `38ba432`
+for all operations on a prefix containing cis5. Keep each package and
+its checksum file intact. The earlier helper only recognized cis1 through
+cis4. It reported `Unexpected manager` before creating the prefix on
+glibc amd64 test.5 and test.6 and on every test.7 target.
+
+Local builds with `CIS_BUILD_VERSION=0.12.0-test.8` from clean source
+`38ba432` used SQLite 3.55.0 and unixODBC 2.3.12-cis5. The following
+checks used temporary private directories and synthetic data.
+
+| Check | Targets | Result |
+| --- | --- | --- |
+| Install, status, ODBC W query, CLI integrity checks and removal | amd64, i386, arm64, armhf and riscv64 with both glibc and musl | 10/10 passed. Database and DSN hashes stayed unchanged. |
+| Install 0.11.0, upgrade to test.8, activate 0.11.0, reactivate test.8 | amd64 with both glibc and musl | Both passed. A new client loaded the selected manager and driver at each step. |
+| Strict package regression with the shipped helper and pyodbc | glibc amd64 and i386 | Both passed. |
+| Unknown or duplicate manager, damaged package, locking and reinstall | glibc amd64 | Rejected installs preserved the previous version or left the new prefix absent. |
+
+Each ODBC probe checked the exact BIGINT and UTF-8 bytes after NFC.
+The x86 tests ran on an amd64 host. ARM and RISC-V used QEMU user
+mode. Repeat release checks on the selected candidate packages.
+
 ## Experimental Unicode search
 
 For ordinary browsing, keep ReadOnly=1. Explicit cis_like_u16_0,

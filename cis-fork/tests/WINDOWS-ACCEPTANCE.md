@@ -59,8 +59,8 @@ ODBC routes passed 19,965 Unicode 16 vectors, each with five inputs
 in NFC, NFD, NFKC and NFKD. System ICU was available. Its keys placed
 ä before z in German and after z in Swedish. Canonically equivalent
 French inputs gave equal keys. The Japanese check verified a BLOB key
-for 'a' only. The log did not record an ICU version. This run leaves
-Japanese linguistic ordering and native x86 and ARM64 ICU unverified.
+for 'a' only. The log did not record an ICU version. The [later Windows probes](#native-windows-labels-and-icu-on-alpha6)
+cover x86, x64 and one Japanese kana pair. Native ARM64 ICU remains open.
 
 The case checks covered Turkish, Azerbaijani and Lithuanian rules.
 Length limits and retry passed. SQLConnect and SQLDriverConnect, both
@@ -175,8 +175,39 @@ German status failed on control 1734 and restored the original preference.
 Both ODBC clients returned the expected HY000 without ICU, then passed
 the reuse query. Wine returned blank PrintWindow images. The same SQL
 passed in the CLI and all six ODBC routes on Linux amd64 test.7 with ICU
-76.1 (glibc) and 78.3 (musl). Native Windows results for this follow-up
-are pending.
+76.1 (glibc) and 78.3 (musl).
+
+### Native Windows labels and ICU on alpha.6
+
+Run `20261229T091958.041201Z` used the [follow-up controller](https://github.com/Igorbunow/sqliteodbc-cis/commit/87d5c39f0b96fbf07a3dd8b3843f6a10769070a3)
+with manifest SHA-256
+`5fc6686229e9f2efcd21d8ad9f0da255d6763356423f3355ad936b0da4371a45`.
+Both installed drivers and DBC tools matched the expected alpha.6
+files before and after the run. No check reported FAIL or OPEN.
+
+| Windows ODBC client | System ICU | German, Swedish, French, Japanese kana | Same statement after ICU |
+| --- | --- | --- | --- |
+| x86 on Windows x64 | 68.2.0.10 | 4/4 | NFC and BIGINT passed |
+| x64 | 68.2.0.10 | 4/4 | NFC and BIGINT passed |
+
+Each client checked the driver path and connected through its driver
+manager. The query placed ä before z in German and after z in Swedish.
+French keys agreed for the two spellings of é. Japanese keys placed ア
+before い. This single pair establishes only that comparison. Keep ICU
+keys local to the runtime and compute them at query time.
+
+With a Korean display language (0x0412) and 144 system DPI, all 24
+transitions matched both visible control texts against the catalog.
+The x64 DSN editor and both DBC tools showed the complete two-paragraph
+note and saved message in all six English and German images. Automatic
+fell back to English. Unsaved fields, selections and paths survived.
+Cancel preserved the DSN, cleanup removed it and the shared language
+returned to `auto`.
+
+The follow-up changed the capture method and checked the controls
+directly on unchanged binaries. This points to incomplete earlier
+captures. The 125% run was not repeated and the original paint timing
+cannot be reconstructed. No driver or DBC change was indicated.
 
 ### Desktop Excel import on alpha.6
 

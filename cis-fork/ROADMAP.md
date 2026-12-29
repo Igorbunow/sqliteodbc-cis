@@ -1348,19 +1348,37 @@ Unsaved edits survived at 125% and 150%. Automatic selected English
 with a Korean display language. Three of twelve images omitted a status
 line and one of those also omitted part of the help text.
 
-### Remaining international checks
+### 0.12.0 release candidate readiness
 
-1. Run the [label and ICU follow-up](tests/WINDOWS-ACCEPTANCE.md#follow-up-on-labels-and-system-icu)
-   on the installed alpha.6 build. Compare actual controls with the
-   images and record native x86 and x64 ICU behavior separately.
-2. Keep fluent translation review, native Windows ARM64, macOS,
-   four-byte SQLWCHAR and untested locale ordering outside the verified
-   scope. Keep Capture placement and rendering specific to each tested
-   profile. The CP936 workaround uses P to link an existing symbol.
-3. Before a release candidate, select the build version and source,
-   then follow the [release checks](#release-checks). Compare the
-   [development results](unicode/INTERNATIONAL.md#0120-development-checks)
-   with the [full release profile](README.md#test-selection).
+The [native alpha.6 follow-up](tests/WINDOWS-ACCEPTANCE.md#native-windows-labels-and-icu-on-alpha6)
+confirmed all 48 label reads and all six images at 150% on Korean
+Windows. The x86 and x64 drivers passed all four comparisons with
+system ICU 68.2.0.10 and reused the statement. No GUI or driver change
+was needed for this check.
+
+**Linux installation fixed in `38ba432`.** At `0058384`, all ten test.7
+packages passed driver checks after extraction, but the packaged helper
+rejected its own cis5 manager before creating the installation directory.
+The [test.8 deployment checks](packaging/LINUX.md#private-deployment-with-cis5)
+passed on all ten targets, including upgrade from 0.11.0 and rollback
+on both amd64 targets. The strict package regression now runs the shipped
+installer. The deployment suite checks refusal of unknown and duplicate
+manager declarations.
+
+The following checks remain for RC1.
+
+1. Select a signed source and an explicit candidate version. At `38ba432`
+   the default version file still names alpha.5 and the Windows transition
+   controller ends at alpha.6. Pin the candidate and recovery kit separately.
+   Exercise the actual upgrade on Windows.
+2. Compare the [development results](unicode/INTERNATIONAL.md#0120-development-checks)
+   with the [full release profile](README.md#test-selection). Follow the
+   [release checks](#release-checks) on the selected artifacts.
+
+Keep fluent translation review, native Windows ARM64, macOS,
+four-byte SQLWCHAR and untested locale ordering outside the verified
+scope. Keep Capture placement and rendering specific to each tested
+profile. The CP936 workaround uses P to link an existing symbol.
 
 ### Bundled manager history
 
