@@ -50,6 +50,34 @@ Japanese and kana. The separate ACP 1251 regression remains deferred.
 See the [Capture results](ORCAD-UNICODE-ACCEPTANCE.md#installed-alpha4-grid-check-on-acp-932)
 for the application-specific display failure.
 
+A read-only recheck of the six saved databases matched their logged
+SHA-256 values and all 420 tag/value pairs, including Hindi. Legacy.db
+matched the ten representable samples. The Win32 CP65001 conversion
+control covered all 70, independently of the active ODBC path.
+
+### Alpha.4 UTF-8 and regression sequence
+
+These native Windows runs are pending. Keep the original 73-file kit unchanged.
+Place [windows_utf8.py](windows_utf8.py) in a sibling directory of
+`tests/cis-0ee7773`. Both runs reuse its 70 samples and 26 pairs.
+
+1. On an isolated Windows station close legacy applications, record the
+   current settings, enable Beta UTF-8 in intl.cpl under Administrative,
+   Change system locale, and restart. Keep the user format unchanged.
+2. Run `py -3-64 -I -B -X utf8 windows_utf8.py` from the sibling directory
+   in ordinary PowerShell. Leave the automatic test dialogs alone. This
+   checks the installed pair without setup. Require all 70 values on the
+   OEMCP=1 path, exact UTF-8 filters and chunked CHAR results, and eight
+   x86/x64 StepAPI and StrictOEMCP combinations with both UTF-8 probes.
+   Two rows containing NUL use hex literals for SQL_NTS. Inspect
+   `tests/cis-0ee7773/logs/utf8-*/international.log`. No CAD client is needed.
+3. Disable Beta UTF-8, set both regional format and system locale to
+   Russian (Russia), restart and verify ACP 1251. Run the original
+   `transition_windows.py --alpha124` with the verified manifest digest
+   from the kit. Expect runtime only on the existing alpha.4 installation.
+   Stop if unexpected setup is proposed. Review the new transition.log
+   and international.log. Record the two results separately.
+
 ## Windows UI preview 0.12.0-alpha.4 (local x64)
 
 An x64 test build from 33f447d with the local UI changes used bundled

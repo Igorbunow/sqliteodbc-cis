@@ -24,6 +24,29 @@ A font, bidirectional layout or a grid ending at the first NUL can
 misrepresent a correct value. A matching screenshot alone cannot prove
 a round trip. Treat DSNs, paths, SQL and trace files as private.
 
+## Hindi and other scripts in a mixed catalogue
+
+Use the Standard Unicode preset with W calls and SQL_C_WCHAR. No
+per-language DSN is needed on that path. For instance, check INT-hi
+(`इलेक्ट्रॉनिक घटक`), INT-bn, INT-ta, INT-kk, INT-hy and INT-ka in
+the same [demo](#reproduction). Check the bytes before investigating
+fonts or shaping. The same text can look different in two controls.
+
+On Windows x64 alpha.4, [ACP 932](../tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results),
+all six saved databases for DirectW, ManagerW and ManagerA with StepAPI
+0 and 1 matched all 70 UTF-8 values byte for byte. ManagerA used ASCII
+SQL and bound data with OEMCP off. In the independent Win32 conversion
+check, only 65001 among the 19 tested pages preserved the complete
+Hindi, Bengali, Tamil, Kazakh, Armenian, Georgian and Persian samples.
+In particular the Persian sample did not round-trip on CP1256. These
+are results for the exact strings in [the dataset](../tests/international_data.py).
+
+The [Capture CIS tests](../tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
+use a different path. A locale or font cannot restore characters lost
+during conversion. Even when [alpha.3 delivered UTF-8](../tests/ORCAD-UNICODE-ACCEPTANCE.md#driver-buffer-trace-on-windows-x64-local-0120-alpha3)
+the Capture grid misread the bytes. Hindi browsing, search and placement
+in Capture remain unverified. Keep Beta UTF-8 confined to a test machine.
+
 ## Driver audit
 
 The baseline is 0.11.0, SQLite 3.55.0, source `13382cc`. The original audit preceded the Windows changes below. The default
@@ -213,12 +236,12 @@ eight passed. This subset includes the empty string.
 | Win32 conversion only | CP1250–1258, 874, 932, 936, 949, 950, 437, 850, 852, 866, 65001. Report unavailable pages and exact round trips separately. |
 | Actual ODBC | Direct and manager W, manager A with ASCII statements and UTF-8 CHAR data at OEMCP=0. A separate OEMCP=1 DSN checks only values that round-trip on the active conversion path. |
 
-Remaining targets include native DBCS and UTF-8 system profiles,
-additional Linux encodings and other ABIs. Check split multibyte characters,
+The [native alpha.4 CP932 check](../tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results)
+covers a DBCS system. UTF-8 system acceptance is still pending. Check split multibyte characters,
 substitution, output lengths and diagnostics on those profiles. A Win32
 conversion result cannot qualify the Windows manager on a different ACP.
 macOS and four-byte SQLWCHAR configurations remain unverified. Client
-rendering, UI translation and live editing are separate work.
+rendering, [dialog language](../README.md#windows-interface-language) and live editing require separate checks.
 
 ## Windows CHAR data in 0.12.0-alpha.1
 
@@ -326,6 +349,13 @@ actual SQL path. A successful Python or Mono check cannot qualify a CAD client.
 | Debian amd64 clients | pyodbc 5.2.0 and Mono System.Data.Odbc passed 70 samples. The pyodbc converter passed 81 including long reads. Calc via pyodbc passed 68 values without embedded NUL. Direct LibreOffice SDBC could not map the private libraries for execution on this host. |
 | KiCad 10.0.9 on Debian amd64 | The database symbol chooser loaded the demo with the bundled manager and driver. INT-ja and INT-kk showed the descriptions and resistor footprint. The saved schematic preserved INT-supplementary exactly even where preview glyphs were missing. |
 | Windows 0.12.0-alpha.1, `308a535`, Wine 10.0 | x86 and x64 passed the C probes directly, through the manager and after installation. Each path exercised StepAPI 0 and 1 with legacy and strict conversion on CP1250–1258, 874, 932, 936, 949, 950 and OEM 437. ARM64 package inspection only. |
+
+The expanded suite passed all six routes on Debian amd64 with glibc,
+C.UTF-8 and the same test.6 package. Its 33 pairs add Devanagari and
+Bengali nukta forms, distinct join controls in a Devanagari cluster,
+Persian and Arabic yeh and three Vietnamese controls from the CP1258
+investigation. The 31 native Unicode tests passed. Keep the original
+26-pair results for other platforms until rerun.
 
 The separate x64 Python test passed both direct W paths in Wine. The
 [Wine 10.0 ODBC proxy](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/odbc32/proxyodbc.c#L6908-L6917)

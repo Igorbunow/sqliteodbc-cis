@@ -91,6 +91,13 @@ PAIRS = (
     ('A', 'Ａ', False, False), ('ё', 'е', False, False),
     ('ა', 'Ა', True, False), ('Ա', 'ա', True, False),
     ('X\u200bY', 'XY', False, False), ('✈', '✈\ufe0f', False, False),
+    # Canonically equivalent spellings remain distinct before normalization.
+    ('\u0958', 'क\u093c', False, True), ('\u09dc', 'ড\u09bc', False, True),
+    ('ệ', 'ê\u0323', False, True),
+    # Dropping a mark, changing a joiner or substituting a related letter loses data.
+    ('ê', 'ê\u0323', False, False), ('ơ', 'ơ\u0309', False, False),
+    ('क्\u200dष', 'क्\u200cष', False, False),
+    ('\u06cc', '\u064a', False, False),
 )
 
 PAGES = (*range(1250, 1259), 874, 932, 936, 949, 950, 437, 850, 852, 866, 65001)

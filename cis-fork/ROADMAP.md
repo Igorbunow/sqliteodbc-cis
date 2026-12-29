@@ -1,6 +1,6 @@
 # SQLite ODBC CIS roadmap
 
-**Updated 2026-12-27.** [0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)
+**Updated 2026-12-29.** [0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)
 is the stable release for Windows x86, x64 and ARM64 and the
 [Linux target matrix](#010-linux-target-matrix). Both libc variants
 of ARMv7 and RV64GC remain experimental.
@@ -27,7 +27,8 @@ Earlier milestone descriptions below record their original scope and results.
 | 14 · 0.10 | Linux amd64, i386 and arm64 with musl | Match the target libc throughout the client stack. |
 | 15 · 0.10 | Linux ARMv7 hard float and RV64GC | Package the two remaining direct-test targets with both glibc and musl. |
 | 16 · 0.11 | [Multi-file libraries, access control and snapshots](#011-multi-file-libraries-and-access-control) | Keep reference catalogs read-only while editing working data. |
-| 17 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
+| 17 · 0.12 | [International ODBC coverage](#0120--international-odbc-coverage) | Qualify Unicode data separately from legacy client rendering. |
+| 18 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -1294,20 +1295,34 @@ decisions.
 
 ## 0.12.0 · international ODBC coverage
 
-The [audit and tests](unicode/INTERNATIONAL.md) cover 52 catalogue
-samples and 26 comparison pairs on released binaries. Debian 13 amd64
-passed six parameter and wide SQL routes in three locales. The separate
-ANSI probe exposed supplementary literal corruption, damaged completed
-paths and length discrepancies in both unixODBC managers. Keep it strict.
-[Windows x64](tests/WINDOWS-ACCEPTANCE.md#international-catalogues-on-0110)
-passed all six routes with ACP 1251. Native DBCS and UTF-8 system
-profiles remain open.
+The [audit and tests](unicode/INTERNATIONAL.md) started with 52 samples
+and 26 comparison pairs on 0.11.0. All ten Linux targets with the
+private cis5 manager and [native Windows x64 on ACP 932](tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results)
+passed six routes with 70 samples and 26 pairs. Windows alpha.4 also
+includes English and Russian dialogs. The [Capture CIS matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
+covers 14 legacy profiles. Direct placement on CP936 remains open.
+
+### Remaining international checks
+
+1. Run the [CP65001 test](tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence)
+   on installed alpha.4, then restore ACP 1251 for the full Windows suite.
+   Check the effective CHAR path and both bitnesses. Keep the driver
+   results separate from Capture's grid.
+2. Verify language switching and persistence in both Windows tools on
+   native Windows. Check English fallback, manual Russian and back to
+   automatic without losing pending edits.
+3. Recheck all target packages with the expanded 33 comparison pairs
+   before release. Record actual application results separately. Direct
+   Calc SDBC and Excel import still need a working test environment.
+   Keep macOS, four-byte SQLWCHAR and linguistic ordering unqualified.
+
+### Bundled manager history
 
 The Linux cis2 manager addresses UTF-8 statement conversion, invalid
 input and completed connection byte counts in the private package.
 The strict ANSI probe now runs in the bundled package checks.
-Keep the distribution manager as an independent comparison. No changes
-to the driver, SQL defaults or versioned collation names are needed.
+Keep the distribution manager as an independent comparison. Preserve
+SQL defaults and versioned collation names.
 
 The [cis3 manager](packaging/LINUX.md#character-sets-pooling-and-file-dsns)
 extends the connection checks to legacy client codecs, pool reset and
@@ -1318,6 +1333,10 @@ other environments without the matching locale, complete ISO-2022
 prefixes, interactive DSN selection and serialized file DSN replacement.
 Use the [runtime tests](tests/test_unixodbc_runtime.py) for these checks.
 Qualify third-party UI plug-ins separately.
+
+The cis5 package also handles confirmed empty DSN selection and tests
+SAVEFILE warnings. Its installer library checks run privately. The
+system installer library remains in place.
 
 ## Later work
 
