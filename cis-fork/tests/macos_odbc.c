@@ -31,10 +31,10 @@ int main(void)
     SQLHENV env = SQL_NULL_HENV;
     SQLHDBC dbc = SQL_NULL_HDBC;
     SQLHSTMT stmt = SQL_NULL_HSTMT;
-    SQLCHAR driver[128];
+    SQLCHAR driver[128], utf8[32];
     SQLWCHAR query[128], value[32];
     SQLWCHAR expected[] = {0x6771, 0x4eac, 0xd83d, 0xde80, 0};
-    const char *select = "SELECT id, label FROM sample ORDER BY id";
+    const char *select = "SELECT id, label, label FROM sample ORDER BY id";
     SQLBIGINT id;
     SQLLEN bytes;
     size_t i;
@@ -67,12 +67,17 @@ int main(void)
         fputs("UTF-16 mismatch\n", stderr);
         return 1;
     }
+    STMT(SQLGetData(stmt, 3, SQL_C_CHAR, utf8, sizeof(utf8), &bytes));
+    if (bytes != 10 || memcmp(utf8, "\xe6\x9d\xb1\xe4\xba\xac\xf0\x9f\x9a\x80", 11)) {
+        fputs("UTF-8 mismatch\n", stderr);
+        return 1;
+    }
     if (SQLFetch(stmt) != SQL_NO_DATA) return 1;
     STMT(SQLFreeHandle(SQL_HANDLE_STMT, stmt));
     DBC(SQLEndTran(SQL_HANDLE_DBC, dbc, SQL_ROLLBACK));
     DBC(SQLDisconnect(dbc));
     DBC(SQLFreeHandle(SQL_HANDLE_DBC, dbc));
     check(SQLFreeHandle(SQL_HANDLE_ENV, env), SQL_HANDLE_ENV, NULL, "free environment");
-    puts("PASS unixODBC DSN, commit, rollback, BIGINT and UTF-16");
+    puts("PASS unixODBC DSN, commit, rollback, BIGINT, UTF-8 and UTF-16");
     return 0;
 }

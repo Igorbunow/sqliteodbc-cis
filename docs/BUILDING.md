@@ -14,6 +14,7 @@ emulation.
 | --- | --- |
 | Linux | [amd64](#linux-amd64-test-build), [i386 and musl](#linux-i386-and-musl-test-builds), [ARM64](#linux-arm64-test-build), [ARMv7 and RISC-V](#linux-armv7-and-risc-v-test-builds) |
 | Windows | [Combined installer](#build-the-combined-installer), [x64](#windows-x64-cross-build), [x86](#windows-x86-test-build), [ARM64](#windows-arm64-test-build) |
+| macOS | [Universal 2 build and native verification](#experimental-macos-build) |
 | Components | [SQLite sources](#sqlite-source-profiles), [Windows translations](#adding-another-windows-ui-language), [DBC tools](../cis-fork/tools/dbc/README.md), [private unixODBC](../cis-fork/tools/unixodbc/README.md) |
 | Validation | [Choose a regression](../cis-fork/tests/README.md#test-selection), [CI](#github-actions-builds), [Windows test station](#updating-the-windows-acceptance-station) |
 
@@ -548,6 +549,33 @@ the VFS clock instead. A release for an older OS still requires a target
 architecture, toolchain and runtime checks, a PE import review, and
 installer, CLI and ODBC tests on that OS. The combined installer requires Windows 7 or later.
 
+## Experimental macOS build
+
+Use a clean checkout of the same commit on two native Macs with Xcode
+command line tools, Python 3, Bash and the matching Homebrew unixODBC.
+The [build script](../cis-fork/packaging/build-macos.sh) shares the Unix
+ODBC definitions, bundled SQLite profile and Unicode tables with Linux.
+The deployment target is 14.0 on both CPUs. The standard Homebrew paths
+are part of the driver dependency contract.
+
+1. On Intel run `bash cis-fork/packaging/build-macos.sh build intel`.
+2. On Apple Silicon run `bash cis-fork/packaging/build-macos.sh build arm`.
+3. Transfer the trusted Intel output as `intel/` in the same checkout on
+   Apple Silicon. Run `bash cis-fork/packaging/build-macos.sh combine intel arm universal`.
+   Use new output directories at every step. This checks the input revisions
+   and architectures, merges both binaries with `lipo`, signs them ad hoc
+   and creates one ZIP with an internal and external SHA-256 manifest.
+4. Transfer the unchanged `universal/` to Intel. Run the [native tests](../cis-fork/tests/README.md#macos-universal-2)
+   on both systems. For an application trial use the [private DSN instructions](../cis-fork/packaging/MACOS.md).
+
+The [Mac workflow](../.github/workflows/macos.yml) runs as part of packaging
+and also accepts manual dispatch once it is on the default branch.
+During development, a push to a `development/` branch needs both a change
+matching the workflow path filters and `[macos-test]` in the tip commit
+message to start the standalone jobs. Use the final
+`macos-universal2-experimental-…` artifact only. The other two uploads
+are intermediate files. Rerun all jobs together so the attempt IDs match.
+
 ## GitHub Actions builds
 
 The [packaging workflow](../.github/workflows/build-win64.yml) builds
@@ -555,9 +583,21 @@ Windows x86, x64 and ARM64 on Debian 13. Linux has one [build job](../cis-fork/p
 per CPU. The five jobs stage separate glibc and musl packages and
 report a digest of both manifests. Packaging checks all five digests
 before restoring executable permissions and extracting the final archives.
+For the experimental Mac asset the workflow requires the SHA-256 digest
+of the same ZIP from both native checks. Packaging copies those exact
+bytes, verifies the manifest, source, SQLite version and both Mach-O
+headers, and includes the ZIP in the shared checksums and attestation.
+A failed native check prevents draft creation.
+
 The [asset list](../cis-fork/packaging/release-assets.py) is shared by packaging,
 attestation, draft creation and `publ.sh`. Inspect it offline with
 `python3 -B cis-fork/packaging/release-assets.py list --version "$(cat cis-fork/VERSION)"`.
+
+Preview the publication source offline with `bash publ.sh --auto --plan`.
+Without an explicit tag the source branch is `development/X.Y.Z` from the
+local version without its suffix. The fetched branch must report the same
+full version. A changed branch or a conflicting tag stops promotion.
+An explicit tag selects its existing source for a reviewed resumption.
 
 Use the workflow definitions in the selected checkout for triggers,
 permissions and artifacts. A local build does not require dispatching a

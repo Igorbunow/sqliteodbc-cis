@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import tarfile
 import tempfile
 import zipfile
@@ -18,6 +19,8 @@ WINDOWS_LEGACY = COMMON | {'README-upstream.txt', 'DBC.md', 'EXPAT-LICENSE.txt',
     f'{arch}/{name}' for arch in ('x64', 'x86')
     for name in ('sqlite3odbc-cis.dll', 'sqlite3.exe', 'cis-dbc.exe', 'cis-dbc-gui.exe', 'build.log')}
 WINDOWS = WINDOWS_LEGACY | {name.replace('x64/', 'arm64/', 1) for name in WINDOWS_LEGACY if name.startswith('x64/')}
+MAC_PROGRAMS = {'sqlite3', 'sqlite3odbc-cis.dylib'}
+MAC_FILES = COMMON | MAC_PROGRAMS
 LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example'}
 MANAGER = {'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
 
@@ -51,10 +54,18 @@ def linux_targets(version):
     return PLATFORMS
 
 
+def macos_name(version):
+    core = tuple(map(int, version.split('-')[0].split('.')))
+    if core < (0, 12, 0) or version.startswith('0.12.0-alpha.'):
+        return None
+    return 'sqliteodbc-cis-macos-universal2-experimental-' + version
+
+
 def asset_names(version):
     """Return the complete public layout independently of the files on disk."""
     win = 'sqliteodbc-cis-windows-' + version
-    return sorted([INFO, SUMS, win + '.exe', win + '.zip'] +
+    mac = macos_name(version)
+    return sorted([INFO, SUMS, win + '.exe', win + '.zip'] + ([mac + '.zip'] if mac else []) +
                   [f'sqliteodbc-cis-linux-{target}-{version}.tar.gz' for target in linux_targets(version)])
 
 
@@ -115,6 +126,43 @@ def signature(lines, mode):
     return signed, stamp
 
 
+def check_universal(data, kind):
+    """Check the lipo FAT32 table and both 64-bit Mach-O headers without executing them."""
+    require(len(data) >= 48 and struct.unpack_from('>II', data) == (0xcafebabe, 2),
+            'Expected Universal 2 header')
+    remaining = {0x01000007, 0x0100000c}  # CPU_TYPE_X86_64 and CPU_TYPE_ARM64
+    for pos in (8, 28):
+        cpu, _, offset, size, _ = struct.unpack_from('>IIIII', data, pos)
+        require(cpu in remaining and offset >= 48 and size >= 32 and offset + size <= len(data),
+                'Invalid or repeated Mac slice')
+        remaining.remove(cpu)
+        magic, arch, _, filetype = struct.unpack_from('<IIII', data, offset)
+        require((magic, arch, filetype) == (0xfeedfacf, cpu, kind), 'Unexpected Mach-O header')
+
+
+def verify_macos(archive_path, dest, args, sqlite):
+    """Inspect the exact native-tested ZIP. Never repackage signed Mach-O files."""
+    name = macos_name(args.version)
+    expected = {f'{name}/{file}' for file in MAC_FILES | {SUMS}}
+    with zipfile.ZipFile(archive_path) as archive:
+        require(sorted(archive.namelist()) == sorted(expected), 'Unexpected macOS ZIP contents')
+        dest.mkdir()
+        for entry in archive.infolist():
+            mode = entry.external_attr >> 16
+            require(stat.S_ISREG(mode), 'Expected regular macOS file')
+            file = dest / Path(entry.filename).name
+            data = archive.read(entry)
+            file.write_bytes(data)
+            if file.name in MAC_PROGRAMS:
+                require(mode & 0o111, 'macOS program lacks execute permission')
+                check_universal(data, 2 if file.name == 'sqlite3' else 6)
+                file.chmod(0o755)
+    check(dest, MAC_FILES)
+    info = identity(dest, args, 'experimental', 'macos-universal2')
+    require(field(info, 'sqlite_version') == sqlite, 'macOS SQLite version differs')
+    require(field(info, 'minimum') == '14.0', 'Unexpected macOS deployment target')
+
+
 def unpack(assets, folder, win, linux_packages, windows_files, linux_files):
     """Write only expected regular files into a new directory. Never follow archive links."""
     folder.mkdir()
@@ -150,6 +198,8 @@ def main():
     parser.add_argument('--mode', choices=('test', 'release'), default='release')
     parser.add_argument('--run', help='GitHub Actions run ID')
     parser.add_argument('--windows', type=Path)
+    parser.add_argument('--macos', type=Path, help='ZIP verified on both native Macs')
+    parser.add_argument('--macos-sha256', help='ZIP receipt from the native test jobs')
     parser.add_argument('--linux-root', type=Path, help='Parent of one build directory per Linux target')
     parser.add_argument('--linux', type=Path)
     for platform in PLATFORMS[1:]:
@@ -190,6 +240,14 @@ def main():
     linux_files = linux_files_for(args.version)
     outer = set(asset_names(args.version)) - {SUMS}
     assets = args.assets
+    mac = macos_name(args.version)
+    if mac and args.action == 'create':
+        require(args.macos and args.macos.name == mac + '.zip' and
+                args.macos.is_file() and not args.macos.is_symlink(), 'Expected tested macOS ZIP')
+        require(args.macos_sha256 and re.fullmatch('[0-9a-f]{64}', args.macos_sha256),
+                'Expected native macOS receipt')
+    else:
+        require(args.macos is None and args.macos_sha256 is None, 'Unexpected macOS input')
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         if args.action == 'create':
@@ -210,6 +268,10 @@ def main():
             signed, stamp = signature(identity(stage / win, args, args.mode), args.mode)
             sqlite = field(identity(stage / next(iter(linux_packages)), args, args.mode), 'sqlite_version')
             assets.mkdir()
+            if mac:
+                data = args.macos.read_bytes()
+                require(sha256(data).hexdigest() == args.macos_sha256, 'macOS receipt differs')
+                (assets / (mac + '.zip')).write_bytes(data)
             shutil.copyfile(stage / win / setup, assets / setup)
             with zipfile.ZipFile(assets / (win + '.zip'), 'x', zipfile.ZIP_DEFLATED) as archive:
                 for name in sorted(windows_files | {SUMS}):
@@ -230,6 +292,8 @@ def main():
                 and (not args.run or run == RUN + args.run), 'Wrong build URL')
         root = stage / 'unpacked'
         unpack(assets, root, win, linux_packages, windows_files, linux_files)
+        if mac:
+            verify_macos(assets / (mac + '.zip'), root / mac, args, field(lines, 'sqlite_version'))
         check(root / win, windows_files)
         wi = identity(root / win, args, args.mode, windows_target)
         require((root / win / setup).read_bytes() == (assets / setup).read_bytes(), 'Installer differs')

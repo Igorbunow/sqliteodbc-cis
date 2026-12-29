@@ -1,4 +1,4 @@
-name: Windows x86/x64/ARM64 and Linux glibc/musl
+name: Windows, Linux and experimental macOS Universal 2
 
 on:
   push:
@@ -108,8 +108,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  macos:
+    needs: prepare
+    uses: ./.github/workflows/macos.yml
+    with:
+      package_version: ${{ needs.prepare.outputs.version }}
+
   build:
-    needs: [prepare, linux]
+    needs: [prepare, linux, macos]
     runs-on: ubuntu-24.04
     container: debian:13
     timeout-minutes: 30
@@ -155,6 +161,8 @@ jobs:
           python3 -m unittest discover -s cis-fork/tests -p test_chunked_harness.py -v
           python3 -B cis-fork/tests/test_diagnostics_acceptance_policy.py
           python3 -B cis-fork/tests/test_release_assets.py -v
+          python3 -B cis-fork/tests/test_publication_source.py
+          python3 -B cis-fork/tests/test_documentation.py
           python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v
       - name: Test native Unicode CLI using verified SQLite sources
         run: |
@@ -211,14 +219,20 @@ jobs:
           for dir in */; do
             (cd "$dir" && sha256sum --quiet -c SHA256SUMS && chmod 755 sqlite3 cis-odbc cis-snapshot)
           done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: macos-universal2-experimental-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/macos
       - name: Pack and test the exact archives
         env:
+          MAC_SHA256: ${{ needs.macos.outputs.sha256 }}
           BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
           EXPECTED: ${{ needs.prepare.outputs.files }}
         run: |
           set -euo pipefail
           python3 -B cis-fork/packaging/release-assets.py create dist/assets \
             --version "$CIS_BUILD_VERSION" --commit "$BUILD_COMMIT" --mode "$BUILD_TYPE" \
+            --macos "dist/macos/sqliteodbc-cis-macos-universal2-experimental-$CIS_BUILD_VERSION.zip" --macos-sha256 "$MAC_SHA256" \
             --windows dist/windows --linux-root dist/linux --run "$GITHUB_RUN_ID" --extract dist/check
           diff -u <(echo "$EXPECTED") <(find dist/assets -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
           signing=$(sed -n 's/^authenticode=//p' dist/assets/build-info.txt)
@@ -235,7 +249,7 @@ jobs:
           name: ${{ needs.prepare.outputs.artifact }}
           path: dist/assets/
           if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/development/0.11.0' && 1 || 30 }}
+          retention-days: ${{ startsWith(github.ref, 'refs/heads/development/') && 1 || 30 }}
       - name: Upload failed build diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -339,5 +353,5 @@ jobs:
           flags=(--draft --verify-tag --title "SQLite ODBC CIS $PACKAGE_VERSION")
           if [[ $PACKAGE_VERSION == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$tag" "${flags[@]}" \
-            --notes "Built from $BUILD_COMMIT. Windows x86/x64/ARM64 installer and ZIP. Includes multi-file DSNs, access rules and cis-snapshot for whole databases, including data hidden by access rules. Linux glibc and musl for amd64, arm64, i386, experimental ARMv7 hard float and experimental RV64GC. ARMv7 array binding requires the pyodbc alignment fix. GitHub attestations cover all ${#assets[@]} assets. Windows Authenticode uses a $signing. Timestamp status is $timestamp. Draft acceptance is pending." \
+            --notes "Built from $BUILD_COMMIT. Windows x86/x64/ARM64 installer and ZIP. Includes multi-file DSNs, access rules and cis-snapshot for whole databases, including data hidden by access rules. Linux glibc and musl for amd64, arm64, i386, experimental ARMv7 hard float and experimental RV64GC. ARMv7 array binding requires the pyodbc alignment fix. Experimental macOS Universal 2 ZIP for Intel and Apple Silicon targets macOS 14 or later. Requires native Homebrew unixODBC. Ad hoc signatures only, no Apple notarization. GitHub attestations cover all ${#assets[@]} assets. Windows Authenticode uses a $signing. Timestamp status is $timestamp. Draft acceptance is pending." \
             "${assets[@]}"

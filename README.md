@@ -1,9 +1,10 @@
 # SQLite ODBC CIS
 
-Connect Windows, Linux and macOS (experimental) applications to SQLite 3 through ODBC. Read an
+Connect Windows and Linux applications to SQLite 3 through ODBC. An
+experimental package also supports testing on macOS. Read an
 existing file, update records in a transaction, or combine several databases
-behind one data source. The packages include the driver, a matching SQLite
-shell and tools for publishing read-only copies.
+behind one data source. Each package includes the driver and a matching SQLite
+shell. Windows and Linux also offer tools for publishing read-only copies.
 
 [Download the latest stable release](https://github.com/Igorbunow/sqliteodbc-cis/releases/latest) ·
 [First connection](docs/GETTING-STARTED.md) ·

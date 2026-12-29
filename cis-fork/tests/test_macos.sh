@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Inspect and run the ZIP, with no system DSN or installation.
 set -euo pipefail
-export LC_ALL=C
+export LC_ALL=en_US.UTF-8
+trap 'echo "Failed at line $LINENO" >&2' ERR
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 dir=$(cd "$1" && pwd)
@@ -24,7 +25,7 @@ shasum -a 256 -c SHA256SUMS
 driver=sqlite3odbc-cis.dylib
 for file in "$driver" sqlite3; do
     codesign --verify --strict --all-architectures "$file"
-    lipo -verify_arch x86_64 arm64 "$file"
+    lipo "$file" -verify_arch x86_64 arm64
     for slice in x86_64 arm64; do
         min=$(otool -arch "$slice" -l "$file" | awk '$1=="minos" {print $2}')
         [[ $min == 14.0 || $min == 14.0.0 ]]
@@ -47,6 +48,9 @@ printf '[CISMacTest]\nDriver=CISMacDriver\nDatabase=%s\nNoCreat=1\nBigInt=1\n' \
 ./sqlite3 -batch -bail -init /dev/null "$work/sample.db" \
     'CREATE TABLE sample(id BIGINT, label VARCHAR(32));'
 "$work/probe"
+printf "SELECT 'CIS' AS label FROM sample WHERE id = 9007199254740993;\n" | "$prefix/bin/isql" -b -v CISMacTest >"$work/isql.log"
+cat "$work/isql.log"
+grep -Fq CIS "$work/isql.log"
 actual=$(./sqlite3 -readonly -batch -bail -init /dev/null "$work/sample.db" \
     "SELECT id, hex(label), cis_nfkc_u16_0(char(65313)), sqlite_version() FROM sample; PRAGMA integrity_check;")
 engine=$(sed -n 's/^sqlite_version=//p' build-info.txt)

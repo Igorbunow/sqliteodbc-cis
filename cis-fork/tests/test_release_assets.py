@@ -1,10 +1,12 @@
 """Offline release layout checks with synthetic inputs and no signing or network access."""
 from contextlib import redirect_stdout
+from hashlib import sha256
 import io
 import json
 import shutil
 from pathlib import Path
 import runpy
+import struct
 import sys
 import tempfile
 import unittest
@@ -12,7 +14,7 @@ from unittest.mock import patch
 import zipfile
 
 assets = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'packaging/release-assets.py'))
-VERSION = '0.11.0'
+VERSION = '0.12.0'
 COMMIT = 'a' * 40
 SETUP = f'sqliteodbc-cis-windows-{VERSION}.exe'
 LIBRARY = f'sqlite3odbc-cis-{VERSION}.so'
@@ -43,6 +45,32 @@ class ReleaseTests(unittest.TestCase):
             (folder / 'sqlite3').chmod(0o755)
             (folder / 'cis-snapshot').chmod(0o755)
 
+        self.mac = self.root / assets['macos_name'](VERSION)
+        self.zip = self.mac.with_suffix(self.mac.suffix + '.zip')
+        self.make_mac()
+
+    def make_mac(self, *, cpu=0x0100000c, commit=COMMIT, executable=True):
+        self.fixture(self.mac, assets['MAC_FILES'], 'macos-universal2',
+                     'sqlite_version=3.55.0\nminimum=14.0')
+        info = self.mac / 'build-info.txt'
+        info.write_text(info.read_text().replace('mode=local', 'mode=experimental').replace(COMMIT, commit))
+        for name in assets['MAC_PROGRAMS']:
+            file = self.mac / name
+            # Header-only Mach-O fixtures, never executed.
+            header = struct.pack('>II', 0xcafebabe, 2)
+            slices = b''
+            for arch in (0x01000007, cpu):
+                header += struct.pack('>IIIII', arch, 0, 48 + len(slices), 32, 0)
+                kind = 2 if name == 'sqlite3' else 6
+                slices += struct.pack('<IIII16x', 0xfeedfacf, arch, 0, kind)
+            file.write_bytes(header + slices)
+            file.chmod(0o755 if executable else 0o644)
+        assets['write_sums'](self.mac, assets['MAC_FILES'])
+        with zipfile.ZipFile(self.zip, 'w') as archive:
+            for file in self.mac.iterdir():
+                archive.write(file, f'{self.mac.name}/{file.name}')
+        self.receipt = sha256(self.zip.read_bytes()).hexdigest()
+
     def fixture(self, folder, names, target, status):
         for name in names:
             path = folder / name
@@ -57,6 +85,7 @@ class ReleaseTests(unittest.TestCase):
         args = ['release-assets.py', action, str(self.output), '--commit', commit,
                 '--version', VERSION, '--run', '1234', *options]
         if action == 'create':
+            args.extend(['--macos', str(self.zip), '--macos-sha256', self.receipt])
             args.extend(['--windows', str(self.win), '--linux', str(self.linux), '--arm64', str(self.arm)])
             for name, folder in self.extra.items():
                 args.extend(['--' + name, str(folder)])
@@ -70,7 +99,9 @@ class ReleaseTests(unittest.TestCase):
         self.invoke('create')
         extracted = self.root / 'unpacked'
         self.invoke('verify', '--extract', str(extracted))
-        self.assertEqual(len(list(self.output.iterdir())), 14)
+        self.assertEqual(len(list(self.output.iterdir())), 15)
+        self.assertEqual((self.output / self.zip.name).read_bytes(), self.zip.read_bytes())
+        self.assertTrue((extracted / self.mac.name / 'sqlite3').stat().st_mode & 0o111)
         for arch in ('amd64', 'i386', 'arm64', 'armhf', 'riscv64'):
             for suffix in ('', '-musl'):
                 name = f'sqliteodbc-cis-linux-{arch}{suffix}-{VERSION}.tar.gz'
@@ -87,7 +118,8 @@ class ReleaseTests(unittest.TestCase):
     def test_list_for_download_and_attestation(self):
         for version, count in [('0.8.0', 5), ('0.9.0', 6), ('0.10.0-alpha.1', 10),
                                ('0.10.0-alpha.4.test.1234.1', 14), ('0.10.0', 14),
-                               ('0.11.0-test.1234.1', 14), (VERSION, 14)]:
+                               ('0.11.0-test.1234.1', 14), ('0.11.0', 14), ('0.12.0-alpha.6', 14),
+                               ('0.12.0-rc.1.test.1234.1', 15), (VERSION, 15)]:
             argv = ['release-assets.py', 'list', '--version', version]
             with patch.object(sys, 'argv', argv), redirect_stdout(io.StringIO()) as out:
                 assets['main']()
@@ -103,6 +135,41 @@ class ReleaseTests(unittest.TestCase):
                 self.invoke('create')
                 self.assertEqual(files, sorted(p.name for p in self.output.iterdir()))
 
+    def test_mac_requires_both_architectures(self):
+        self.make_mac(cpu=0x01000007)
+        with self.assertRaisesRegex(ValueError, 'repeated Mac slice'):
+            self.invoke('create')
+
+    def test_mac_requires_native_receipt(self):
+        self.receipt = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'macOS receipt differs'):
+            self.invoke('create')
+
+    def test_mac_wrong_revision(self):
+        self.make_mac(commit='b' * 40)
+        with self.assertRaisesRegex(ValueError, 'Wrong commit'):
+            self.invoke('create')
+
+    def test_mac_bad_permissions(self):
+        self.make_mac(executable=False)
+        with self.assertRaisesRegex(ValueError, 'lacks execute permission'):
+            self.invoke('create')
+
+    def test_mac_missing_from_download(self):
+        self.invoke('create')
+        (self.output / self.zip.name).unlink()
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'Unexpected files'):
+            self.invoke('verify')
+
+    def test_mac_extra_member(self):
+        self.invoke('create')
+        with zipfile.ZipFile(self.output / self.zip.name, 'a') as archive:
+            archive.writestr('../extra', b'x')
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'macOS ZIP contents'):
+            self.invoke('verify')
+
     def test_snapshot_requires_execute_permission(self):
         (self.extra['riscv64-musl'] / 'cis-snapshot').chmod(0o644)
         with self.assertRaisesRegex(ValueError, 'cis-snapshot lacks execute permission'):
@@ -114,6 +181,7 @@ class ReleaseTests(unittest.TestCase):
         for arch, source in dict(amd64=self.linux, arm64=self.arm, **self.extra).items():
             shutil.copytree(source, root / arch)
         args = ['release-assets.py', 'create', str(self.output), '--version', VERSION, '--commit', COMMIT,
+                '--macos', str(self.zip), '--macos-sha256', self.receipt,
                 '--windows', str(self.win), '--linux-root', str(root), '--run', '1234']
         with patch.object(sys, 'argv', args), redirect_stdout(io.StringIO()):
             (root / 'riscv64-musl').rename(root / 'other')
@@ -237,7 +305,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_unexpected_archive_entry(self):
         self.invoke('create')
-        with zipfile.ZipFile(next(self.output.glob('*.zip')), 'a') as archive:
+        with zipfile.ZipFile(next(self.output.glob('*windows*.zip')), 'a') as archive:
             archive.writestr('extra.txt', b'not part of this build')
         self.refresh()
         with self.assertRaisesRegex(ValueError, 'ZIP contents'):

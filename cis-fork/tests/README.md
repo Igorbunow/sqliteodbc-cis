@@ -22,6 +22,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | Scope | Procedure or record |
 | --- | --- |
 | Current packages | [Windows](WINDOWS-ACCEPTANCE.md), [Linux driver and deployment](DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression) |
+| Experimental macOS | [Native Universal 2 tests](#macos-universal-2) and [manual DSN check](../packaging/MACOS.md) |
 | Windows history | [Earlier releases](WINDOWS-RELEASES.md) and [initial driver qualification](WINDOWS-EARLY.md) |
 | API and driver managers | [ODBC audits](ODBC-ACCEPTANCE.md), [diagnostics](DIAGNOSTIC-ACCEPTANCE.md), [default C types](DEFAULT-CTYPE-ACCEPTANCE.md), [SQLNativeSql](SQLNATIVESQL-ACCEPTANCE.md), [NOSCAN](NOSCAN-ACCEPTANCE.md) |
 | International clients | [Generate a database](../unicode/INTERNATIONAL.md#reproduction), [provider tests](../unicode/INTERNATIONAL.md#application-checks), [language coverage](../unicode/INTERNATIONAL.md#language-index) |
@@ -32,6 +33,29 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 Historical reports record failures, retries and machine-specific commands.
 Use the matching revision for a replay. Use a private directory, synthetic
 data and a reversible setup for any installation or registry experiment.
+
+## macOS Universal 2
+
+Use the same ZIP and its external `SHA256SUMS` in a directory named
+`universal` on each Mac. Verify the source and the external checksums
+against the trusted build first. Run from the matching repository root
+with the [build prerequisites](../../docs/BUILDING.md#experimental-macos-build).
+For a CI test version set `CIS_BUILD_VERSION` to the package version
+shown in its verified build record. Local builds default to `cis-fork/VERSION`.
+
+~~~bash
+bash cis-fork/tests/test_macos.sh universal "$(uname -m)"
+~~~
+
+Each native job has one minute for inspection and execution after building
+and transferring the ZIP. It rejects translation, checks both deployment
+targets and dependency paths, verifies signatures and checksums, and
+runs a [native ODBC client](macos_odbc.c) against a private DSN. Expect
+BIGINT 9007199254740993, UTF-8 and UTF-16 東京🚀, an isql query, a committed insert, a rolled-back
+delete, NFKC and an independent CLI read with integrity check `ok`.
+For an isolated check of the release layout and branch selection run
+`python3 -B cis-fork/tests/test_release_assets.py` and
+`python3 -B cis-fork/tests/test_publication_source.py` on Debian.
 
 ## Test selection
 

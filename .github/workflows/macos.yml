@@ -41,7 +41,7 @@ jobs:
       - name: Build the Intel slice
         run: |
           test "$(uname -m)" = x86_64
-          brew install unixodbc
+          brew list --versions unixodbc || brew install unixodbc
           bash cis-fork/packaging/build-macos.sh build intel
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -52,7 +52,7 @@ jobs:
 
   universal:
     needs: intel
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     outputs:
       sha256: ${{ steps.verify.outputs.sha256 }}
@@ -67,7 +67,7 @@ jobs:
       - name: Build the Apple Silicon slice and combine both architectures
         run: |
           test "$(uname -m)" = arm64
-          brew install unixodbc
+          brew list --versions unixodbc || brew install unixodbc
           bash cis-fork/packaging/build-macos.sh build arm
           bash cis-fork/packaging/build-macos.sh combine intel arm universal
       - name: Test the ZIP on Apple Silicon
@@ -97,7 +97,7 @@ jobs:
         with:
           name: mac-candidate-${{ github.run_id }}-${{ github.run_attempt }}
           path: universal
-      - run: brew install unixodbc
+      - run: brew list --versions unixodbc || brew install unixodbc
       - name: Test the identical ZIP on Intel
         id: verify
         timeout-minutes: 1

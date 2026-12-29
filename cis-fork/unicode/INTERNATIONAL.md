@@ -405,7 +405,9 @@ the x64 manager preserved all 70 samples with OEMCP=1, including Hindi.
 UTF-8 SQLExecDirectA filters and chunked reads passed. The native x86
 and x64 probes passed with both StepAPI settings and strict mode off and
 on. Recheck each legacy system profile with Beta UTF-8 disabled.
-macOS and four-byte SQLWCHAR configurations remain unverified. Client
+The [experimental macOS smoke test](../tests/README.md#macos-universal-2) checks
+one UTF-16 round trip. The full language matrix on macOS and four-byte
+SQLWCHAR configurations remain unverified. Client
 rendering, [dialog language](../README.md#windows-interface-language) and live editing require separate checks.
 
 ## Windows CHAR data in 0.12.0-alpha.1

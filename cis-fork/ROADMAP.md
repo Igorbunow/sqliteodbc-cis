@@ -13,6 +13,7 @@ describe local builds. A published package needs its own identity check.
 | --- | --- | --- |
 | Linux | [Ten packages and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression) | ARM and RISC-V used emulation in this run. |
 | Windows | [Installed x86/x64 and GUI checks](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
+| Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Verify the shared ZIP on both CPUs. macOS 14, iODBC, Rosetta and notarization remain outside the native CI claim. |
 | International applications | [Client evidence](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | Check live clients against the exact release DLL. CP936 direct placement and individual font dependencies remain unresolved. |
 | Localization | [Language selection](README.md#windows-interface-language) | Review translations with fluent users and check additional DPI settings. |
 
@@ -21,7 +22,7 @@ describe local builds. A published package needs its own identity check.
 - Prioritize native tests for cross-built packages. Record architecture,
   ABI, manager, read/write behavior, rollback, upgrade and removal.
 - Consider additional platforms only with a reproducible build and a
-  target test environment. macOS, four-byte SQLWCHAR and legacy Windows
+  target test environment. Four-byte SQLWCHAR and legacy Windows
   require separate qualification.
 - Review persistent locale-sensitive ordering separately from runtime
   ICU sort keys. Define versioning, migration and interoperability first.

@@ -39,7 +39,7 @@ leaves other connections free to use their own settings.
 | Files | A main database and existing attach options | Named multi-file profiles with per-file modes, typed TEMP views and optional table and column grants |
 | Search | SQLite behavior plus upstream options such as `ILike` | Versioned Unicode 16 functions and collation, opt-in read-only search, optional ICU sort keys and explicit normalization |
 | Engine | Capabilities depend on how SQLite was built or loaded | Matched driver and shell with FTS3/4/5, R-Tree, STAT4, DBSTAT and percentile functions in the bundled profile |
-| Distribution | [Historical upstream packages and instructions](../sqliteodbc-0.99991/README) | [Windows and Linux targets](PLATFORMS.md), private unixODBC launcher, snapshot publisher, DBC converters and reproducible acceptance suites |
+| Distribution | [Historical upstream packages and instructions](../sqliteodbc-0.99991/README) | [Windows, Linux and experimental macOS targets](PLATFORMS.md), private unixODBC launcher, snapshot publisher, DBC converters and reproducible acceptance suites |
 
 See [ODBC behavior](../cis-fork/ODBC_API.md), [connection policies](../cis-fork/COMPATIBILITY.md)
 and [SQL features](SQLITE.md) for limits. The manager, driver and SQLite

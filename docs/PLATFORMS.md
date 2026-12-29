@@ -55,6 +55,20 @@ different manager. The package keeps the system installer library. See the
 [manager and codec matrix](../cis-fork/packaging/LINUX.md#character-sets-pooling-and-file-dsns)
 for pooling, FILEDSN, SAVEFILE and differences between glibc and musl.
 
+## macOS (experimental)
+
+Use the [Universal 2 ZIP](../cis-fork/packaging/MACOS.md) for **Intel x86_64**
+and **Apple Silicon arm64**. Both the driver and SQLite shell target macOS
+14 or later. Each process uses the slice and [Homebrew unixODBC](https://formulae.brew.sh/formula/unixodbc)
+installation of its own architecture. The package uses a two-byte SQLWCHAR.
+The [native checks](../cis-fork/tests/README.md#macos-universal-2) run
+on newer systems. macOS 14 itself, Rosetta, specific applications and
+distribution through Gatekeeper remain unqualified.
+
+This experimental ZIP contains ad hoc signatures, without a Developer ID
+identity or Apple notarization. The GitHub release attestation identifies
+the build workflow. It does not provide a trusted macOS publisher identity.
+
 ## Application evidence
 
 | Caller | What to use as a reference |
@@ -64,8 +78,8 @@ for pooling, FILEDSN, SAVEFILE and differences between glibc and musl.
 | Altium Designer 22.9.1 DbLib | [Browsing through MSDASQL](../cis-fork/README.md#altium-designer-dblib-on-windows-x64). The tested table browser offered no editing commands. |
 
 Evidence describes the combinations in each report. The repository also
-contains historical upstream ports. This fork has no qualified macOS,
-iODBC, four-byte SQLWCHAR or SQLite 2 package in this matrix.
+contains historical upstream ports. This matrix has no qualified iODBC,
+four-byte SQLWCHAR or SQLite 2 package.
 
 ## Feature requirements
 
@@ -86,6 +100,7 @@ install any earlier release to follow the examples.
 | Linux example using the packaged `cis-odbc` launcher | 0.9.0 with the launcher and a matching libc |
 | Windows ARM64 option and all ten Linux targets | 0.10.0 |
 | Multi-file views, access grants and `cis-snapshot` | 0.11 series or later with these components |
+| Experimental macOS Universal 2 | 0.12 series with the experimental ZIP and a compatible native unixODBC installation |
 | Strict Windows ANSI conversion | 0.12.0-alpha.1 for the option, alpha.2 for the checkbox |
 | Selective Capture runner on Windows | Driver 0.12.0-alpha.4 and a source tree containing `capture_catalog.py`. For Japanese tooltip trials check for seven proposed values. |
 | Seven Windows dialog languages | 0.12.0-alpha.5 |

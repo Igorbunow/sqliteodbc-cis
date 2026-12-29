@@ -11,6 +11,18 @@ test builds have different scopes. For exact test conditions use the
 [Current candidate](#0120-rc1) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
 
+## After RC1 (unreleased)
+
+- Added an [experimental macOS Universal 2 ZIP](cis-fork/packaging/MACOS.md)
+  for Intel and Apple Silicon with native unixODBC checks. The ZIP joins the
+  release manifest, checksums and attestation list.
+- Corrected the source branch used by the publication helper. The offline
+  plan and the live path now use the same version series.
+- Reorganized the guides and acceptance evidence, made packaged links
+  revision-aware and added checks for navigation and reusable commands.
+- Extended the Capture runner and documented the Korean searches and
+  Japanese tooltip trial, including rollback.
+
 ## 0.12.0-rc.1
 
 **Release candidate.** These notes describe the development line.

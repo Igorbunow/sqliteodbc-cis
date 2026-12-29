@@ -14,6 +14,10 @@ loads the driver into that process. The driver opens a file using its
 bundled SQLite engine. No database server is required. A successful
 SQLite shell query tests the file but does not exercise this ODBC path.
 
+On macOS start with the [experimental package test](../cis-fork/packaging/MACOS.md).
+It creates a temporary data source using Homebrew unixODBC. The Python
+walkthrough below covers Windows and Linux.
+
 ## 1. Create the sample
 
 Save this as `create_demo.py` in a new working directory. Run it once
