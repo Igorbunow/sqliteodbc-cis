@@ -14,6 +14,10 @@ loads the driver into that process. The driver opens a file using its
 bundled SQLite engine. No database server is required. A successful
 SQLite shell query tests the file but does not exercise this ODBC path.
 
+For Windows XP, 98 or 2000, follow the
+[isolated guest instructions](PLATFORMS.md#try-an-experimental-package).
+The regular Windows installer and the Python exercise below target newer systems.
+
 On macOS start with the [experimental package test](../cis-fork/packaging/MACOS.md).
 It creates a temporary data source using Homebrew unixODBC. The Python
 walkthrough below covers Windows and Linux.
@@ -49,7 +53,9 @@ configuration and the reader. Keep the sample outside the driver directory.
 ### Windows
 
 1. Download the [combined installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/latest)
-   and verify the download against the release checksums. For upgrades
+   named `sqliteodbc-cis-windows-<version>.exe`. The EXE marked
+   `xp-experimental` has its own setup and registration. Verify the
+   download against the release checksums. For upgrades
    read the [installer instructions](../cis-fork/README.md#combined-windows-installer)
    before changing the installation. Match the driver to the client.
 2. On Windows x64 open `%SystemRoot%\System32\odbcad32.exe` for an x64

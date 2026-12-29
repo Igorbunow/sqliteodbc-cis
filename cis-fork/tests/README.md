@@ -21,6 +21,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 
 | Scope | Procedure or record |
 | --- | --- |
+| Full GitHub test | [Download and verify the 18 files](../../docs/BUILDING.md#check-a-full-test-run) and [RC3 results](../ROADMAP.md#rc3-full-github-test) |
 | Current packages | [Windows](WINDOWS-ACCEPTANCE.md), [Linux driver and deployment](DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) |
 | Experimental 98 and 2000 | [Build and Wine](../../docs/LOCAL-BUILDS.md#experimental-windows-98-and-2000-build), [offline guest procedure](../packaging/WINDOWS-LEGACY.md), [recorded checks](WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3) |
 | Experimental XP | [Local build and Wine](../../docs/LOCAL-BUILDS.md#experimental-windows-xp-build), [VM procedure](../packaging/WINDOWS-XP.md), [recorded checks](WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc3) |
@@ -45,6 +46,23 @@ with the [build prerequisites](../../docs/BUILDING.md#experimental-macos-build).
 For a CI test version set `CIS_BUILD_VERSION` to the package version
 shown in its verified build record. Local builds default to `cis-fork/VERSION`.
 
+For a full release or test download the outer manifest covers all
+assets. To check only the Universal 2 ZIP on another Mac, copy that
+ZIP and the matching, verified line of the outer manifest to a fresh
+directory. Set `assets` to the directory with the verified downloads
+and run these commands from the repository root.
+
+~~~bash
+set -e
+mkdir universal
+zipname=$(awk '$2 ~ /^sqliteodbc-cis-macos-universal2-experimental-.*[.]zip$/ {print $2}' "$assets/SHA256SUMS")
+test -n "$zipname" && test -f "$assets/$zipname" || exit 1
+cp "$assets/$zipname" universal/
+awk -v file="$zipname" '$2 == file' "$assets/SHA256SUMS" > universal/SHA256SUMS
+~~~
+
+From the matching checkout, run
+
 ~~~bash
 bash cis-fork/tests/test_macos.sh universal "$(uname -m)"
 ~~~
@@ -54,8 +72,8 @@ schedules the Intel test separately. On Apple Silicon run the same command
 locally. Record the outer SHA-256, OS, CPU and final PASS line. A queued,
 skipped or cancelled job leaves native coverage open.
 
-The [first native result](../ROADMAP.md#evidence-reviewed) records
-the digest, OS, CPU, manager and elapsed time for the development build.
+The [RC3 native result](../ROADMAP.md#rc3-full-github-test) records
+the digest, OS, CPU, manager and elapsed time for the combined test.
 The native job has one minute for inspection and execution after building
 and transferring the ZIP. It rejects translation, checks both deployment
 targets and dependency paths, verifies signatures and checksums, and

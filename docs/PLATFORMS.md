@@ -25,6 +25,33 @@ Availability of WAL or mmap does not enable either by default. The Linux
 DBC tools have a [separate build](../cis-fork/tools/dbc/README.md#building-from-the-repository-root-on-debian). Native qualification
 and installation details follow below.
 
+## Try an experimental package
+
+Look for the following names under **Assets** on the
+[release page](https://github.com/Igorbunow/sqliteodbc-cis/releases).
+The version follows the name. Choose all files from the same release
+and compare their SHA-256 digests with its `SHA256SUMS`. These packages
+are available for feedback even when native testing is still pending.
+
+| Name contains | Choose this file | First check |
+| --- | --- | --- |
+| `windows-legacy-experimental` | ZIP for x86 only. Extract to a short ASCII path and use just `win98` or `win2000`. | [Run cischeck before registration](../cis-fork/packaging/WINDOWS-LEGACY.md) |
+| `windows-xp-experimental` | ZIP for the portable checks or EXE for installation. Both contain x86 and x64. | [Start with check-xp from the ZIP](../cis-fork/packaging/WINDOWS-XP.md#first-test-from-the-zip) |
+| `macos-universal2-experimental` | ZIP for either CPU on macOS 14+. Use a native terminal and matching Homebrew unixODBC. | [Connect using a private DSN](../cis-fork/packaging/MACOS.md) |
+| `linux-armhf` or `linux-riscv64` | Experimental tar.gz for the matching ABI and libc. | [Check the private manager](../cis-fork/packaging/LINUX.md#private-installation-and-rollback) |
+
+The XP, 98 and 2000 files are unsigned. Verify on a modern host and
+transfer to an isolated offline guest with a restorable snapshot. Use
+disposable local data and keep live instruments disconnected. The signing
+status in the main build record applies to the regular Windows package.
+
+Please [report results](https://github.com/Igorbunow/sqliteodbc-cis/issues/new)
+including successful tests. Include the filename and SHA-256, OS build
+and service pack, native or emulated CPU, client name and bitness,
+driver manager and version, steps, expected result and actual output.
+Use synthetic examples. Remove private database paths, credentials,
+business data and identifying details from logs and screenshots.
+
 ## Windows
 
 Choose the combined EXE for installation. The Windows ZIP includes the
@@ -99,7 +126,7 @@ installation of its own architecture. The package uses a two-byte SQLWCHAR.
 [Debian builds](BUILDING.md#on-debian) verify both slices statically.
 The [Intel smoke test](../cis-fork/tests/README.md#macos-universal-2)
 is independent and depends on runner availability. Check the exact ZIP
-digest and result. The [first cross-built trial](../cis-fork/ROADMAP.md#evidence-reviewed)
+digest and result. The [RC3 Actions ZIP](../cis-fork/ROADMAP.md#rc3-full-github-test)
 passed on Intel macOS 15.8.3. Apple Silicon execution, macOS 14 itself,
 Rosetta, specific applications and
 distribution through Gatekeeper remain unqualified.

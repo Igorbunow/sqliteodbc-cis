@@ -42,6 +42,10 @@ uses the x86 driver even on an x64 desktop. On Linux match the C library too.
 | macOS | Experimental Universal 2 ZIP for Intel and Apple Silicon, targeting macOS 14 or later. | [Homebrew unixODBC and a private data source](cis-fork/packaging/MACOS.md) |
 | Linux | amd64, i386 and arm64 with glibc or musl. Experimental armhf and riscv64 with both libraries. | [Private installation with unixODBC](cis-fork/packaging/LINUX.md#private-installation-and-rollback) |
 
+For the experimental downloads, [choose the archive and report a test](docs/PLATFORMS.md#try-an-experimental-package).
+The XP installer is separate from regular Windows setup. One legacy ZIP
+contains both 98 and 2000 profiles. One Mac ZIP covers both CPUs.
+
 Read the [platform and client matrix](docs/PLATFORMS.md) for native tests,
 emulation and unverified configurations. Windows ARM64 still needs native
 qualification. Linux packages include a private driver manager. The system

@@ -653,10 +653,21 @@ from the Debian job. It copies those exact bytes, checks the manifest,
 source, SQLite version and both Mach-O headers, and includes the ZIP in
 the shared checksums and attestation.
 
-After a successful manual packaging run, the [Intel workflow](../.github/workflows/macos-intel.yml)
-downloads the artifact from that run and attempt. It checks the source
-commit and ZIP digest. This independent workflow requires the trigger
-on the default branch. See [GitHub workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
+The same run calls the [XP](../.github/workflows/windows-xp.yml)
+and [98/2000](../.github/workflows/windows-legacy.yml) builders with
+the common package version and source commit. Each reports the SHA-256
+of its own manifest. The packager checks both receipts, both ZIP layouts
+and the XP installer payload. It retains the original files and records
+the manifest digests as `xp_sha256` and `legacy_sha256` in `build-info.txt`.
+Both trials use SQLite 3.53.4. The main Windows signing step covers
+only the combined installer and its payload.
+
+Manual **test** runs on `development/**` call the
+[Intel workflow](../.github/workflows/macos-intel.yml) directly.
+It downloads the same run and attempt's Universal 2 ZIP, compares
+its digest with the Debian job and runs the one-minute smoke test.
+Other successful manual packaging runs use an independent workflow
+once the trigger is on the default branch. See [GitHub workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
 A Mac queue cannot delay the draft. Record any failure or missing result
 and compare the logged SHA-256 with the draft before claiming a native
 pass. Apple Silicon testing remains manual.
@@ -664,6 +675,67 @@ pass. Apple Silicon testing remains manual.
 The [asset list](../cis-fork/packaging/release-assets.py) is shared by packaging,
 attestation, draft creation and `publ.sh`. Inspect it offline with
 `python3 -B cis-fork/packaging/release-assets.py list --version "$(cat cis-fork/VERSION)"`.
+
+### Check a full test run
+
+In Actions select **Windows, Linux and experimental macOS Universal 2**,
+then **Run workflow** on the intended development branch. Choose
+`test` and `bundled`. This creates test artifacts and provenance without
+a tag or draft. Download the `sqliteodbc-cis-packages-…` artifact promptly.
+The development bundle expires after one day. Extract the outer wrapper
+into an empty directory. Keep its **18** files together and keep the
+inner archives intact.
+
+On Debian use the [local build prerequisites](LOCAL-BUILDS.md), an
+authenticated GitHub CLI with `gh attestation verify` and a checkout at
+the commit shown by Actions. Set `run` to the numeric
+run ID, `attempt` to its attempt number, `branch` to the development
+branch name and `assets` to the absolute path of the extracted directory.
+Use a fresh Bash shell in the repository root for both blocks.
+The commands below use the version and commit from the trusted checkout.
+
+~~~bash
+set -euo pipefail
+: "${run:?}" "${attempt:?}" "${branch:?}" "${assets:?}"
+repo=Igorbunow/sqliteodbc-cis
+rev=$(git rev-parse HEAD)
+base=$(cat cis-fork/VERSION)
+case "$base" in
+  *-*) export CIS_BUILD_VERSION="$base.test.$run.$attempt" ;;
+  *) export CIS_BUILD_VERSION="$base-test.$run.$attempt" ;;
+esac
+work=$(mktemp -d)
+python3 -B cis-fork/packaging/release-assets.py verify "$assets" \
+  --version "$CIS_BUILD_VERSION" --commit "$rev" --mode test --run "$run" --extract "$work/check"
+for file in "$assets"/*; do
+  gh attestation verify "$file" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/build-win64.yml" \
+    --source-ref "refs/heads/$branch" --source-digest "$rev" --deny-self-hosted-runners
+done
+~~~
+
+The main installer also appears inside the regular Windows ZIP. The XP
+installer is separate. To repeat the PE and Mac checks, download
+`windows-xp-experimental-…`, `windows-legacy-experimental-…` and
+`macos-universal2-experimental-…` from the same attempt. Extract each
+outer wrapper into its own directory under `$work`, named `xp`, `legacy`
+and `macos` respectively. Retain the exported version from above.
+
+~~~bash
+for dir in xp legacy macos; do
+  (cd "$work/$dir" && sha256sum -c SHA256SUMS)
+  (cd "$assets" && sha256sum -c "$work/$dir/SHA256SUMS")
+done
+python3 -B cis-fork/tests/test_windows_xp.py "$work/xp"
+python3 -B cis-fork/tests/test_windows_legacy.py "$work/legacy"
+python3 -B cis-fork/packaging/build-macos-cross.py --verify "$work/macos"
+~~~
+
+Use [the platform guide](PLATFORMS.md#try-an-experimental-package) for
+runtime tests. A successful packaging job alone does not establish
+native execution on the target operating system.
+
+### Preview publication
 
 Preview the publication source offline with `bash publ.sh --auto --plan`.
 Without an explicit tag the source branch is `development/X.Y.Z` from the

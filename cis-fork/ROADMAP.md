@@ -7,15 +7,16 @@
 The [candidate](VERSION) focuses on international clients, private Linux
 driver manager behavior and Windows configuration. Evaluate the exact
 artifacts proposed for release. The Linux and Windows results below
-describe local builds. A published package needs its own identity check.
+describe local builds unless marked as [GitHub results](#rc3-full-github-test).
+A published package needs its own identity check.
 
 | Area | Evidence | Remaining boundary |
 | --- | --- | --- |
 | Linux | [Ten packages and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) | ARM and RISC-V used emulation in this run. |
 | Windows | [RC3 checks](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc3-acceptance) and [native RC3 upgrade](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc3-results) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
-| Experimental 98 and 2000 | [One x86 ZIP, two profiles](tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3) | Offline guest testing, MDAC and actual clients remain open. Test artifacts only. |
-| Experimental XP | [Independent ZIP and setup](tests/WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc3) | Native x86 SP3 and x64 SP2 remain open. Test artifacts only, outside the stable manifest. |
-| Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. Report native results separately. iODBC, Rosetta and notarization remain outside this trial. |
+| Experimental 98 and 2000 | [One x86 ZIP, two profiles](tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3) | Native guest testing, MDAC and actual clients remain open. |
+| Experimental XP | [Independent ZIP and setup](tests/WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc3) | Native x86 SP3 and x64 SP2 remain open. The installer is unsigned. |
+| Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. The [RC3 test ZIP](#rc3-full-github-test) passed on Intel. iODBC, Rosetta and notarization remain outside this trial. |
 | International applications | [Client evidence](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | Check live clients against the exact release DLL. CP936 direct placement and individual font dependencies remain unresolved. |
 | Localization | [Language selection](README.md#windows-interface-language) | Review translations with fluent users and check additional DPI settings. |
 
@@ -24,8 +25,8 @@ describe local builds. A published package needs its own identity check.
 RC1 covered international data paths
 on Linux and Windows with the documented exceptions. Stable acceptance is still open.
 RC3 includes a new combined installer and separate legacy experiments.
-The experimental Mac ZIP is part of the proposed release. The XP and
-98/2000 workflows create test artifacts only.
+The proposed release includes the [experimental packages](../docs/PLATFORMS.md#try-an-experimental-package)
+for macOS, XP and 98/2000. Each also has a standalone trial workflow.
 Keep all artifact hashes and results tied to the actual source revision.
 
 ### Evidence reviewed
@@ -35,7 +36,7 @@ Keep all artifact hashes and results tied to the actual source revision.
 | Windows RC3 | [Native upgrade from RC2](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc3-results) passed on x64 with both installed clients, all 38 x64 stages, international and UI checks. [ARM64 ANSI manager errors](tests/WINDOWS-ACCEPTANCE.md#combined-windows-rc3) reproduced in the simulator. |
 | Windows 98 and 2000 | [Local and Actions ZIPs](tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3), Wine registration, connections, rollback, removal and 2000 utilities. |
 | Linux RC3 | [15 strict suites per target](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression), RC2 upgrade and rollback, converter and concurrent writer checks. |
-| macOS RC3 | Universal 2 ZIP from `6b6b925`, SHA-256 `7c805205f68ecfb63479d46e15ef4d14336fd555a31a1f99aaf765c73ff87993`. Minimum 14.0, linkage and 86 exports checked per slice. No native RC3 run. |
+| macOS RC3 local | Universal 2 ZIP from `6b6b925`, SHA-256 `7c805205f68ecfb63479d46e15ef4d14336fd555a31a1f99aaf765c73ff87993`. Minimum 14.0, linkage and 86 exports checked per slice. Native results below apply only to the Actions ZIP. |
 | Windows RC2 | [Source and receipts](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc2-acceptance). [Installed x86 and x64](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc2-results) and all 38 x64 stages passed. The ARM64 Wine ANSI catalog issue reproduces on RC1 and RC2. Live CAD remains open. |
 | macOS RC2 | Debian produced a Universal 2 ZIP with SHA-256 `63845093ad03798e5a7d8f725c1a50c79a5d417582b35610f61e138473b95172` from `6021f01`. Both CPUs passed checks for minimum 14.0, linkage and 86 ODBC exports. No native RC2 run. |
 | RC1 identity | Rechecked all ten Linux manifests and the combined Windows manifest from `4aa5957`. The setup and x86/x64 driver hashes match the [Windows record](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance). |
@@ -56,14 +57,64 @@ seconds. Apple Silicon execution and macOS 14 itself remain unverified.
 The offline 15-file packaging test retained this ZIP byte for byte with
 synthetic Windows and Linux inputs.
 
+### RC3 full GitHub test
+
+[Run 52630038746](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52630038746)
+built `0.12.0-rc.3.test.52630038746.1` from
+[`9a35885`](https://github.com/Igorbunow/sqliteodbc-cis/commit/9a3588597f8922ab8aca804edbafda45b24b6434)
+with bundled SQLite. The [full test procedure](../docs/BUILDING.md#check-a-full-test-run)
+verified all 18 assets against the same GitHub attestation, source branch,
+commit, workflow and attempt. The download matched the Actions wrapper
+digest. All archive manifests passed. This unsigned Windows test run
+created no tag, draft or release.
+
+| Test file | SHA-256 |
+| --- | --- |
+| Actions wrapper | `64f6b3cff46e5bb320a693f406171b7d22d0eca71f8f85946a5520954036f936` |
+| SHA256SUMS | `43ed74ac1c5ec7a63c6ba6710b66856ccd6db7d874c67d3371b9752c059f40e7` |
+| Combined setup | `0212a908be887a30238b798b34a5778124193ed7b4f9415e49ca239953c411c7` |
+| XP setup | `015536afeb83f234e855a7eedcbce8c14419e5523a3285919465aa19ed96935b` |
+| XP ZIP | `b5a84f88888199c1ded4740239acf3ba3c8cec642e0b2c19633bc52d9aaf1619` |
+| 98/2000 ZIP | `35e7993439ac0361fd183eca95d6dc75fdbf2ec007281ba4ec1b7eb6b114d251` |
+| Universal 2 ZIP | `5dced764833b127e791d80ca6f8511c81173f1376087ce28aafde8888366be8e` |
+
+All four experimental files matched the separate job outputs byte for
+byte. The [Intel job](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52630038746/job/162866882095)
+ran this exact ZIP on macOS 15.8.3 with unixODBC 2.3.14 in five seconds.
+It passed DSN, transaction, BIGINT, UTF-8 and UTF-16 checks. Both CPU
+slices passed static checks on Debian for 14.0, dependencies and 86
+driver exports. Native macOS 14 and Apple Silicon remain open.
+
+GitHub ran the routine Linux profile with strict regression on glibc
+amd64 and i386. All ten downloaded packages also passed the relocated
+package test with the bundled manager on Debian or in isolated Alpine
+userspaces, using QEMU for ARM and RISC-V. All ten final archives matched
+the respective job payloads except for the change from local to test
+mode and the corresponding manifest update.
+
+The Windows checks inspected the combined installer, all 15 programs
+and six shared documents. The XP installer payload matched its portable
+files. In disposable Wine prefixes the XP tests passed with x86 and x64
+clients, including installation, locked-file handling and removal. The 98 and 2000 tests
+passed registration, ODBC A/W connections, transactions and removal.
+The 2000 profile also passed WAL, CLI, BIGINT, DBC and snapshot checks.
+The regular setup passed the x86-only installation and removal test.
+Both client architectures shared snapshots and rolled back a publication
+in the combined Wine installation. Changes to selected components, both
+removal orders and architecture refusals passed. Removal with a locked
+DLL restored the installation. Removal after closing the file left the
+product directory absent. Native Windows acceptance above used a separate
+local build.
+
 ### Before publishing
 
 1. Review the candidate and finalize the stable version and notes.
    Preview the [branch and expected asset set](../docs/BUILDING.md#github-actions-builds).
    The stable package set consists of the Windows installer and ZIP,
-   ten Linux archives, the experimental Mac ZIP, build record and
-   checksum manifest. All 15 assets require provenance checks.
-2. Test the complete packaging workflow on the selected source. For the
+   ten Linux archives, experimental Mac ZIP, experimental XP installer
+   and ZIP, experimental 98/2000 ZIP, build record and checksum manifest.
+   All 18 assets require provenance checks.
+2. Repeat the complete packaging test on the stable source. For the
    actual draft inspect archive contents, source identities, signing
    status and timestamp. Match the Mac ZIP digest to the Linux
    build and check the status of any independent native test.

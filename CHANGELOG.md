@@ -13,6 +13,9 @@ test builds have different scopes. For exact test conditions use the
 
 ## 0.12.0-rc.3
 
+* Included the experimental XP installer and ZIP and the 98/2000 ZIP
+  in the shared checksums and GitHub attestations alongside macOS Universal 2.
+  See [package selection and feedback](docs/PLATFORMS.md#try-an-experimental-package).
 * Added an experimental [Windows 98 and 2000 x86 ZIP](cis-fork/packaging/WINDOWS-LEGACY.md)
   with two separate profiles from shared sources. Both use SQLite
   3.53.4, have their own ODBC registration and include an offline probe.

@@ -11,6 +11,7 @@ before changing compatibility settings or selecting a production file.
 | --- | --- |
 | [First connection](GETTING-STARTED.md) | A disposable SQLite file, a named data source, a Python reader and expected output |
 | [Platforms and clients](PLATFORMS.md) | Windows architecture choices, Linux libc variants, tested clients and limits |
+| [Experimental downloads](PLATFORMS.md#try-an-experimental-package) | File names, first tests on XP, 98/2000, Mac and Linux, and feedback |
 | [Windows](../cis-fork/README.md) | Installer components, DSN editor, presets, languages, diagnostics and recovery |
 | [Linux](../cis-fork/packaging/LINUX.md) | Package verification, private prefix, manager selection, character sets and rollback |
 | [Experimental macOS](../cis-fork/packaging/MACOS.md) | Universal 2 ZIP, Homebrew unixODBC, private data source and test reports |
@@ -43,7 +44,7 @@ before changing compatibility settings or selecting a production file.
 | [Local builds](LOCAL-BUILDS.md) | Clean host setup, target selection, QEMU, Wine and offline verification |
 | [Windows 98 and 2000](LOCAL-BUILDS.md#experimental-windows-98-and-2000-build) | [Package differences](PLATFORMS.md#compare-packages), one ZIP, two profiles and [guest checks](../cis-fork/packaging/WINDOWS-LEGACY.md) |
 | [XP experiment](LOCAL-BUILDS.md#experimental-windows-xp-build) | Separate SQLite profile, ZIP, installer, Wine and [native XP procedure](../cis-fork/packaging/WINDOWS-XP.md) |
-| [Build guide](BUILDING.md) | Debian prerequisites, cross-compilers, packaging and CI |
+| [Build guide](BUILDING.md) | Debian prerequisites, cross-compilers, packaging and [verification of a full Actions run](BUILDING.md#check-a-full-test-run) |
 | [Test directory](../cis-fork/tests/README.md) | Choose a regression, read acceptance reports or reproduce a finding |
 | [Contributing](../CONTRIBUTING.md) | Report a result, propose a patch or review translations |
 | [Roadmap](../cis-fork/ROADMAP.md) | Remaining work and release criteria |
