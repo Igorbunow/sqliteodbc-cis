@@ -448,6 +448,9 @@ across two runs matched SQLite. Both Резистор and зис found ML-02 eve
 though the grid showed large gaps between the Russian letters.
 The [two-part schematic and its exports](../tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-exports-on-alpha4)
 retained both CP932 descriptions despite garbled Property Editor cells.
+In the [RC1 font trials](../tests/ORCAD-UNICODE-ACCEPTANCE.md#native-cp932-font-trial-on-rc1)
+four substitutions restored the inactive cells. Seven also restored both
+yellow tooltips. Both rollbacks passed on the test station.
 This result covers the tested characters on the Japanese code page.
 
 ## Application checks

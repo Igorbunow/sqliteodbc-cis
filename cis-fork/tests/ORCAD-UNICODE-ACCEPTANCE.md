@@ -42,7 +42,7 @@ fixture rows. Follow the links for the run details.
 
 | ACP / runner | Windows format and system locale | Display and fonts | Contains search | Z | P | Saved properties and limits |
 | --- | --- | --- | --- | --- | --- | --- |
-| [932](#jp01-repeat-after-windows-restart) E / Placement | ja-JP 日本語 (日本) | Japanese UI, [MS UI Gothic grid](../README.md#japanese-text-in-cis-explorer), [charset 128 trial](#jp01-system-font-substitution-trial) for idle cells | 電 found ML-03 and ML-04 | Yes | Open | JP01 old and new text readable after restart. Profile alone was unreliable. [RC1 idle cells passed, tooltips garbled with four mappings](#native-cp932-font-trial-on-rc1) |
+| [932](#jp01-repeat-after-windows-restart) E / Placement | ja-JP 日本語 (日本) | Japanese UI on alpha.4, English on RC1. [MS UI Gothic grid](../README.md#japanese-text-in-cis-explorer) | [Q2, Q4 and Q6 passed on RC1](#native-cp932-font-trial-on-rc1) | Yes | Open | [JP01](#jp01-system-font-substitution-trial) readable after restart. Profile alone was unreliable. Four mappings fixed idle cells, [seven also fixed both tooltips](#japanese-tooltip-repeat-and-rollback) |
 | [936](#cp936-repeat-with-matching-regional-format-and-system-locale) CN936 | zh-CN 中文(简体，中国) | Default | 6 filters passed | Failed | Yes | ORCIS-6184 persisted. [Link existing R](#cn936-linking-an-existing-symbol). Live ML-04 and ML-02 only in repeat |
 | [950](#native-cp950-display-searches-and-property-transfer) CP950 | zh-TW 中文(繁體，台灣) | Default, widen Description | 8 passed including Big5 A5 5C B2 76 | Yes | Yes | Saved ML-05 via Z and ML-07 via P. Check footprint separately |
 | [949](#native-cp949-question-marks-and-thread-locale-control) CP949 | ko-KR 한국어(대한민국) | Default, match both locales | [8/8 in Capture on RC1](#native-cp949-searches-on-rc1) | Yes | Yes | KR01 new values intact. Back up and relink old question marks. No reopen image |
@@ -190,8 +190,32 @@ by Capture. Undo removed all four additions. After the second restart
 both registry views matched the baseline and all 34 measurement lines
 matched the original log. The recovery files were archived.
 
-The [seven-entry Japanese trial](../CAPTURE-LOCALES.md#check-the-result)
-adds those three names. Its tooltip result and native rollback are open.
+#### Japanese tooltip repeat and rollback
+
+The [script at f7de88a](https://github.com/Igorbunow/sqliteodbc-cis/commit/f7de88a1fa4774b0fecd18ce1704a4d858ad840d)
+passed the [five Windows steps](../CAPTURE-LOCALES.md#automated-font-trial)
+with `--locale ja-JP --profile tips`. The baseline matched the previous
+trial. Both locale settings remained `ja-JP`, ACP 932 and UI 0409.
+This repeat checked saved Description values in Property Editor only.
+It required no new catalog, connection, query or placement.
+
+All seven names were initially absent in both registry views. The script
+created seven `REG_SZ` mappings to `MS UI Gothic,128`. After restart all
+seven GDI probes selected charset 128 for requests with charset 0. This
+included Segoe UI, MS Shell Dlg and MS Shell Dlg 2. Each probe measured
+the same width for CP932 and Unicode for both samples.
+
+Both screenshots showed the expected text in the idle cell **and** its
+yellow tooltip. The Japanese image showed `電子 10k` as expected for ML-04.
+Its crop omitted PartNumber. The other image showed R5, ML-02 and
+`Резистор 10k` with wide Cyrillic spacing. This confirms the combined
+profile on this station. The minimum set of substitutions remains unknown.
+
+Undo removed exactly the seven journaled values in reverse order. After
+the second restart all seven were absent again in both views. All 34 lines
+of the measurement log matched the saved baseline. The tool archived the
+baseline and write journal and left no active trial. The rollback check
+covers the tested registry names and GDI measurements.
 
 ### Historical alpha.4 station procedure
 

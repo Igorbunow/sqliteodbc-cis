@@ -567,8 +567,7 @@ and check Description without editing it. In our [fresh profile test](tests/ORCA
 both 電子 10k and Резистор 10k were readable, with wide Cyrillic spacing.
 Courier New produced garbled text. On reopening the original test
 profile, MS UI Gothic also failed. A fresh size 10 profile failed too.
-The setting is experimental. No reliable fix or size requirement has
-been established for Property Editor. Keep the original profile intact.
+The INI setting alone was unreliable. Keep the original profile intact.
 
 Hover over the value or select the cell without typing to check the text.
 In the [two-part design](tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-exports-on-alpha4)
@@ -587,6 +586,15 @@ covers one CP932 installation. It does not establish the minimum set
 of substitutions. Test the normal local fonts first. For multi-locale
 testing, restore and verify the original settings before changing
 languages. See the [repeatable test procedure](tests/ORCAD-UNICODE-ACCEPTANCE.md#switching-test-locales).
+
+**Readable cells but garbled yellow tooltips.** The four substitutions
+left both Property Editor tooltips garbled on RC1. In the
+[seven-entry test](tests/ORCAD-UNICODE-ACCEPTANCE.md#japanese-tooltip-repeat-and-rollback)
+both `電子 10k` and `Резистор 10k` displayed correctly in the cells and
+tooltips. The [font guide](CAPTURE-LOCALES.md#font-trials) gives the
+exact values and rollback steps for a disposable test system. Use the
+default `tips` profile for this check. The four-entry `base` profile covers
+idle cells only.
 
 These results cover the tested CP932 inputs. Case folding, unrestricted
 Unicode and database writes require separate checks. With StrictOEMCP

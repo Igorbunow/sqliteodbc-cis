@@ -137,12 +137,12 @@ value before the test. If your baseline differs, stop and keep it intact.
 | MS Shell Dlg 2,0 | MS UI Gothic,128 | Tahoma,177 | Tahoma,178 | Tahoma,222 |
 
 The default `tips` profile creates **7, 7, 6 or 5** values respectively.
-For Japanese the first four rows fixed idle properties on
-[RC1](tests/ORCAD-UNICODE-ACCEPTANCE.md#native-cp932-font-trial-on-rc1).
-**The last three Japanese rows are experimental.** The four-row run left
-the yellow Property Editor tooltips garbled. Check them separately.
-For Hebrew the first four fixed idle cells and all seven together fixed
-tooltips. We did not isolate the smallest effective subset.
+For Japanese and Hebrew the first four rows fixed idle properties.
+The yellow Property Editor tooltips were still garbled. **All seven
+together fixed the tooltips too** on the test station. See the
+[Japanese repeat and rollback](tests/ORCAD-UNICODE-ACCEPTANCE.md#japanese-tooltip-repeat-and-rollback)
+and [Hebrew result](tests/ORCAD-UNICODE-ACCEPTANCE.md#hebrew-tooltip-result-on-the-disposable-station).
+We did not isolate the smallest effective subset.
 
 For the original Japanese or Hebrew cell-only trial use just the first
 four rows. With Python select `--profile base`. For a manual trial or
@@ -270,9 +270,10 @@ changing any Windows locale or scaling settings.
 and the previous rollback passed, run the [five font steps](#automated-font-trial)
 with `--locale ja-JP --profile tips`. At step 3 reopen that same design.
 In Property Editor select Color and hover over the **Description value**
-without clicking it. Capture the yellow tooltip and the idle cell together
-for ML-02 (`Резистор 10k`) and ML-04 (`電子 10k`). Wider Cyrillic spacing
-is possible. Record a missing tip separately. No new DSN, query, placement
+without clicking it. Compare the yellow tooltip and the idle cell against
+ML-02 (`Резистор 10k`) and ML-04 (`電子 10k`). Include PartNumber in each
+screenshot if possible. Wider Cyrillic spacing is normal on this station.
+Record a missing tip separately. No new DSN, query, placement
 or database refresh is needed. Finish steps 4 and 5 even if a tip fails.
 
 The original [Japanese](tests/ORCAD-UNICODE-ACCEPTANCE.md#jp01-system-font-substitution-trial),
@@ -281,5 +282,7 @@ The original [Japanese](tests/ORCAD-UNICODE-ACCEPTANCE.md#jp01-system-font-subst
 and [Thai](tests/ORCAD-UNICODE-ACCEPTANCE.md#thai-font-result-and-recovery)
 trials used manual files or earlier language-specific scripts. The shared
 tool uses stricter baseline checks. Its offline tests simulate the registry.
-On Windows the Japanese four-entry cycle passed through `restored`.
-The expanded Japanese tooltip profile still needs a visual check.
+On Windows both Japanese trials passed through `restored`. In the
+seven-entry trial all seven GDI checks reported `128 MATCH`. After undo
+and restart all seven names were absent again and all 34 measurement
+lines matched the baseline.

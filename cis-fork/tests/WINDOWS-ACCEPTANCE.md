@@ -91,8 +91,11 @@ temporary DSN was removed. The trace did not account for every close.
 
 The [CP932 repeat](ORCAD-UNICODE-ACCEPTANCE.md#native-cp932-font-trial-on-rc1)
 passed three Contains searches, both DSN cleanups and the four-entry
-font rollback. Idle properties became readable. Property Editor tooltips
-remained garbled with that profile.
+font rollback. Four mappings fixed idle properties. In the separate
+[seven-entry repeat](ORCAD-UNICODE-ACCEPTANCE.md#japanese-tooltip-repeat-and-rollback)
+both Property Editor tooltips also matched the catalog. Undo removed all
+seven additions. After restart both registry views and all 34 measurement
+lines matched the baseline.
 
 ## Windows 0.12.0-alpha.6 Unicode queries
 

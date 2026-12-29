@@ -17,6 +17,12 @@ language index](../unicode/INTERNATIONAL.md#language-index). The original
 [acceptance notes](ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
 describe historical runs. The pinned kit is only for historical reproduction.
 
+For native Windows examples see [eight Korean searches](ORCAD-UNICODE-ACCEPTANCE.md#native-cp949-searches-on-rc1)
+and [three selected Japanese searches](ORCAD-UNICODE-ACCEPTANCE.md#native-cp932-font-trial-on-rc1).
+If only the Japanese Property Editor tooltips need checking and both parts
+are saved, use the [font procedure](../CAPTURE-LOCALES.md#check-the-result)
+on a disposable system. Skip catalog creation and placement.
+
 ## 1. Try one query offline
 
 List the available locale tags, code pages and numbered inputs. Then
