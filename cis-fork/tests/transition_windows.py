@@ -65,14 +65,19 @@ ALPHA125 = PACKS / 'cis-acfc760'
 ALPHA125_SETUP = ALPHA125 / 'sqliteodbc-cis-windows-0.12.0-alpha.5.exe'
 ALPHA126 = PACKS / 'cis-f93edb0'
 ALPHA126_SETUP = ALPHA126 / 'sqliteodbc-cis-windows-0.12.0-alpha.6.exe'
-INTERNATIONAL_KITS = (ALPHA121, ALPHA122, ALPHA124, ALPHA125, ALPHA126)
+RC12 = PACKS / 'cis-4aa5957'
+RC12_SETUP = RC12 / 'sqliteodbc-cis-windows-0.12.0-rc.1.exe'
+RC12_UI = HERE.parent / 'ui-icu-4aa5957'
+RC12_UI_PIN = '5c363ef1a855493fa674d7c4a1f47a57c1022f3b28e72197e8b7e76859824658'
+INTERNATIONAL_KITS = (ALPHA121, ALPHA122, ALPHA124, ALPHA125, ALPHA126, RC12)
 PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115, ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 SNAPSHOT_KITS = (ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
             DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112,
             ALPHA114: ALPHA113, ALPHA115: ALPHA114, ALPHA116: ALPHA115, RC11: ALPHA116, DRAFT11: RC11, ALPHA121: DRAFT11,
-            ALPHA122: ALPHA121, ALPHA124: ALPHA122, ALPHA125: ALPHA124, ALPHA126: ALPHA125}
+            ALPHA122: ALPHA121, ALPHA124: ALPHA122, ALPHA125: ALPHA124, ALPHA126: ALPHA125,
+            RC12: ALPHA126}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
@@ -80,7 +85,7 @@ INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              ALPHA114: ALPHA114_SETUP, ALPHA115: ALPHA115_SETUP,
              ALPHA116: ALPHA116_SETUP, RC11: RC11_SETUP, DRAFT11: DRAFT11_SETUP, ALPHA121: ALPHA121_SETUP,
              ALPHA122: ALPHA122_SETUP, ALPHA124: ALPHA124_SETUP, ALPHA125: ALPHA125_SETUP,
-             ALPHA126: ALPHA126_SETUP}
+             ALPHA126: ALPHA126_SETUP, RC12: RC12_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
@@ -88,8 +93,9 @@ LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          ALPHA114: '0.11.0-alpha.4', ALPHA115: '0.11.0-alpha.5',
          ALPHA116: '0.11.0-alpha.6', RC11: '0.11.0-rc.1', DRAFT11: '0.11.0', ALPHA121: '0.12.0-alpha.1',
          ALPHA122: '0.12.0-alpha.2', ALPHA124: '0.12.0-alpha.4', ALPHA125: '0.12.0-alpha.5',
-         ALPHA126: '0.12.0-alpha.6'}
+         ALPHA126: '0.12.0-alpha.6', RC12: '0.12.0-rc.1'}
 REMOVERS = {
+    RC12: 'fb7410ed24b6a3140e752c28d0bde23994650708eb317cf25186c4db3d65d20e',
     ALPHA126: '69dc6e930c5c473512fd2b113a95d748140d65c327083c87338d76664949e2f0',
     ALPHA125: 'c5a25a24e087f8a0e14dc8f85a5efb02c9c1ca34bf218c59eb1e7330893df2ac',
     ALPHA124: 'e9b076620a6ec0600ab003899ec0354d9777bbf362a84a721ed1c066acb8bde4',
@@ -115,6 +121,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    RC12: ('a0924d84a9a909fa980081839bd34e2469eaab1aac39504b8cdef83fa2e2530e',
+           '4aa59577fefdd9c50e12c5bd6239825ee1facb03', '0.12.0-rc.1', 'local'),
     ALPHA126: ('d4e4a3ad4590f716d71a046f5fe878b470c09b178da0a2d0061aec905d929f4a',
                'f93edb0fde0261755397de47f2eb444205b13781', '0.12.0-alpha.6', 'local'),
     ALPHA125: ('f9893ba6bf2497ae9871d101bdbb8f54e2762fbff3b5ba2e265d240412e2c5f7',
@@ -806,18 +814,23 @@ def source_label(candidate):
     return PACKAGES[previous][2] if previous in (DRAFT, DRAFT09) else LABEL[previous]
 
 
-def upgrade_pair(root, log, pin, files, candidate):
-    """Upgrade one verified pair. Never remove an installed target on a retry."""
+def upgrade_pair(root, log, pin, files, candidate, *, rollback=False):
+    """Switch one verified pair. Never remove an installed target on a retry."""
     require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, *PROFILE_KITS),
             'Expected a combined upgrade target')
-    previous = PREVIOUS[candidate]
+    # Both directions verify the same two manifests, including on a setup retry.
+    pair = candidate
+    previous = PREVIOUS[pair]
+    if rollback:
+        require(pair == RC12, 'Expected the RC1 recovery pair')
+        previous, candidate = candidate, previous
     data = HERE.parents[1] / 'acceptance' / HERE.name
     view = reg.KEY_WOW64_64KEY
 
     def checkpoint(package):
         verify(HERE, 'TEST-SHA256SUMS', pin)
         verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
-        packages(candidate)
+        packages(pair)
         if package is None:
             # Setup validates its inventory under the setup mutex. Never remove
             # a path here or trust a leftover executable just because it exists.
@@ -848,7 +861,7 @@ def upgrade_pair(root, log, pin, files, candidate):
             checkpoint(previous)
             require(profile_snapshot(name) == before and digest(marker) == original,
                     'User DSN or marker changed before removal')
-            label = source_label(candidate)
+            label = LABEL[previous] if rollback else source_label(candidate)
             print(f'1/2 Remove {label}. Close clients and select all five removal boxes.', flush=True)
             wizard(root / 'uninstall.exe', '/CISREMOVE=all')
             wait_combined_removal()
@@ -889,7 +902,7 @@ def international(root, log, pin, files, candidate, *, cp932=False):
                         f'Incomplete {arch} {mode} StepAPI={step}')
                 if cp932:
                     require('Testing CP932' in output, f'{arch} {mode} StepAPI={step} skipped CP932')
-    if candidate in (ALPHA122, ALPHA124, ALPHA125, ALPHA126):
+    if candidate in (ALPHA122, ALPHA124, ALPHA125, ALPHA126, RC12):
         print('Testing Compatibility on a temporary User DSN. Let the dialogs close automatically.', flush=True)
     child = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8',
                             str(HERE / 'test_windows_international.py'), pin], cwd=log, timeout=600,
@@ -968,6 +981,10 @@ def main():
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
     mode.add_argument('--capture-grid', action='store_true',
                       help='Compare a read-only Capture CIS grid with known UTF-8 bytes on ACP 932.')
+    mode.add_argument('--rc12', action='store_const', const=RC12, dest='upgrade',
+                      help='Upgrade 0.12.0-alpha.6 to RC1 and run the full regression on Russian ACP 1251.')
+    mode.add_argument('--rollback-rc12', action='store_true',
+                      help='Restore 0.12.0-alpha.6 from RC1 and check both ODBC clients.')
     mode.add_argument('--alpha126', action='store_const', const=ALPHA126, dest='upgrade',
                       help='Upgrade alpha.5 to alpha.6 and test Unicode search and sorting on ACP 1251.')
     mode.add_argument('--alpha125', action='store_const', const=ALPHA125, dest='upgrade',
@@ -1056,6 +1073,25 @@ def main():
                     from capture_grid_encoding import trial
                     trial(log, verified_live_driver(HERE.name), data / 'template.DBC')
                     return 0
+                if args.rollback_rc12:
+                    restored = upgrade_pair(root, log, args.manifest, files, RC12, rollback=True)
+                    marker = create_marker(log)
+                    original = digest(marker)
+                    for arch in ARCHES:
+                        with profile(marker, root / arch / abi.DLL) as name:
+                            connect(arch, name, log)
+                    require(digest(marker) == original, 'Recovery marker changed')
+                    state(root, ALPHA126)
+                    status = {True: 'rollback', None: 'resumed setup', False: 'runtime only'}[restored]
+                    print(f'PASS Windows {LABEL[ALPHA126]} {status}, x64 and x86 installed clients')
+                    return 0
+                if args.upgrade == RC12:
+                    verify(RC12_UI, 'TEST-SHA256SUMS', RC12_UI_PIN)
+                    kernel = C.windll.kernel32
+                    page, locale = kernel.GetACP(), kernel.GetThreadLocale() & 0xffff
+                    print('Python ACP', page, 'thread locale', hex(locale))
+                    require(page == 1251 and locale == 0x0419 and kernel.AreFileApisANSI(),
+                            'RC1 regression requires ACP 1251, Russian regional format and ANSI file APIs')
                 if args.upgrade in (ALPHA124, ALPHA125, ALPHA126):
                     page = C.windll.kernel32.GetACP()
                     print('Python ACP', page)
@@ -1081,7 +1117,7 @@ def main():
                     if candidate in INTERNATIONAL_KITS:
                         require({'test_windows_international.py', 'test_international.py',
                                  'international_data.py'} <= files.keys(), 'Missing multilingual suite')
-                    if candidate in (ALPHA122, ALPHA124, ALPHA125, ALPHA126):
+                    if candidate in (ALPHA122, ALPHA124, ALPHA125, ALPHA126, RC12):
                         require('test_windows_compatibility.py' in files, 'Missing Compatibility checks')
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
                     if candidate in PROFILE_KITS:
@@ -1099,6 +1135,13 @@ def main():
                         print(f'PASS Windows {target} CP932 {status}, snapshots, international and ABI tests')
                         return 0
                     combined_x64(root, log, args.manifest, files, candidate=candidate)
+                    if candidate == RC12:
+                        verify(RC12_UI, 'TEST-SHA256SUMS', RC12_UI_PIN)
+                        print('Testing DSN and DBC languages and system ICU. Let the dialogs close.', flush=True)
+                        subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8',
+                                        RC12_UI / 'test_windows_ui_state.py', RC12_UI_PIN,
+                                        '--rc12', '--icu', '--screens'], cwd=log, check=True, timeout=600)
+                        state(root, candidate)
                     if upgraded is None:
                         print(f'PASS Windows {target} resumed setup and regression. No removal was repeated.')
                     elif upgraded:
@@ -1132,6 +1175,10 @@ def main():
                 traceback.print_exc()
                 if args.capture_grid:
                     print('FAIL Capture grid. Restore your previous DBC if needed and keep the logs.')
+                    return 1
+                if args.rollback_rc12:
+                    print('FAIL alpha.6 recovery. Keep this log. Never install over a partial installation.')
+                    print('If setup was cancelled after removal, rerun --rollback-rc12 to resume setup.')
                     return 1
                 if args.upgrade:
                     previous, target = PREVIOUS[args.upgrade], LABEL[args.upgrade]

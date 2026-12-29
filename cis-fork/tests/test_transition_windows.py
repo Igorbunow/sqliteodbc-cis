@@ -1,4 +1,5 @@
 """Offline Windows transition checks. No real registry, UAC or installer."""
+from contextlib import nullcontext
 from pathlib import Path
 import stat
 import tempfile
@@ -61,7 +62,8 @@ class RemovalTests(unittest.TestCase):
 class InternationalTests(unittest.TestCase):
     def test_candidate_identity(self):
         for target, previous in ((transition.ALPHA121, transition.DRAFT11),
-                                 (transition.ALPHA122, transition.ALPHA121)):
+                                 (transition.ALPHA122, transition.ALPHA121),
+                                 (transition.RC12, transition.ALPHA126)):
             self.assertEqual(transition.PREVIOUS[target], previous)
             self.assertIn(target, transition.INTERNATIONAL_KITS)
             self.assertIn(target, transition.SNAPSHOT_KITS)
@@ -69,6 +71,46 @@ class InternationalTests(unittest.TestCase):
             self.assertEqual(transition.INSTALLER[target].parent, target)
             self.assertRegex(transition.REMOVERS[target], '^[a-f0-9]{64}$')
             self.assertRegex(transition.PACKAGES[target][0], '^[a-f0-9]{64}$')
+
+    def test_rc12_switch_and_resume(self):
+        root, log = Path('installed'), Path('logs')
+        rc, alpha = transition.RC12, transition.ALPHA126
+        reg = SimpleNamespace(KEY_WOW64_64KEY=64, REG_SZ=1)
+        for rollback, source, target in ((False, alpha, rc), (True, rc, alpha)):
+            for start, result in ((source, True), (None, None), (target, False)):
+                with self.subTest(rollback=rollback, start=start):
+                    installed = (transition.LABEL.get(start), reg.REG_SZ)
+                    wizard, packages, state = Mock(), Mock(), Mock()
+                    with patch.multiple(transition, create=True, reg=reg, wizard=wizard, packages=packages,
+                                        state=state, verify=Mock(), exists=Mock(return_value=bool(start)),
+                                        value=Mock(return_value=installed), create_marker=Mock(),
+                                        digest=Mock(return_value='unchanged'), connect=Mock(),
+                                        profile=Mock(return_value=nullcontext('test')),
+                                        profile_snapshot=Mock(return_value={}), wait_combined_removal=Mock(),
+                                        abi=SimpleNamespace(DLL='driver.dll')):
+                        self.assertIs(transition.upgrade_pair(root, log, 'pin', {'FIXTURE-SHA256SUMS': 'pin'},
+                                                              rc, rollback=rollback), result)
+                    self.assertGreater(packages.call_count, 0)
+                    for check in packages.call_args_list:
+                        self.assertEqual(check.args, (rc,))
+                    self.assertEqual(state.call_args_list[0].args, (root, start))
+                    self.assertEqual(state.call_args.args, (root, target))
+                    calls = [entry.args[0] for entry in wizard.call_args_list]
+                    expected = [] if start == target else [transition.INSTALLER[target]]
+                    if start == source:
+                        expected.insert(0, root / 'uninstall.exe')
+                    self.assertEqual(calls, expected)
+
+    def test_rc12_rejects_unverified_source_before_removal(self):
+        reg = SimpleNamespace(KEY_WOW64_64KEY=64, REG_SZ=1)
+        for rollback in (False, True):
+            with patch.multiple(transition, create=True, reg=reg, wizard=Mock(), verify=Mock(),
+                                exists=Mock(return_value=True), value=Mock(return_value=('other', 1)),
+                                packages=Mock(), state=Mock(side_effect=RuntimeError('unknown installation'))):
+                with self.assertRaisesRegex(RuntimeError, 'unknown installation'):
+                    transition.upgrade_pair(Path('installed'), Path('logs'), 'pin',
+                                            {'FIXTURE-SHA256SUMS': 'pin'}, transition.RC12, rollback=rollback)
+                transition.wizard.assert_not_called()
 
     def test_both_architectures_and_required_terminators(self):
         files = {arch + '/probe.exe': 'pin' for arch in transition.ARCHES}

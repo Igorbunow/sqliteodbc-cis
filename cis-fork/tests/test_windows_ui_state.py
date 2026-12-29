@@ -1,4 +1,4 @@
-"""Check language switching on the installed alpha.6 dialogs using disposable inputs."""
+"""Check language switching on the installed alpha.6 or RC1 dialogs using disposable inputs."""
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import ctypes as C
 from ctypes import wintypes as W
@@ -27,6 +27,12 @@ BINARIES = {
     'x86/sqlite3odbc-cis.dll': 'a6126a7e6b2a333019e7ba23aacbec94b0f903138d9a8674f7a433b757a0a84a',
     'x86/cis-dbc-gui.exe': '20cb0114cf6bc9001baa67028caa06c5ff657fa8808c5df206e22d3314c153c0',
 }
+RC12_BINARIES = {
+    'x64/sqlite3odbc-cis.dll': '95cd177d2b8086636d4072459e47bb3e7a81de047723f4c75855f1dda819f1c3',
+    'x64/cis-dbc-gui.exe': '25b22c295f4fa14c0ae3dd7b11bd5009d8a0c219aaeac64d6fb84b407edd417d',
+    'x86/sqlite3odbc-cis.dll': '38c599a0f94e3bc1a621f31255b4062c6c159565910bb2ae813f00fc93db8130',
+    'x86/cis-dbc-gui.exe': '6720e8e5d338be0c1fcf286675d2eb944736d824298e034cef82c4c0a232027d',
+}
 
 
 def check(ok, message):
@@ -34,7 +40,7 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def verify(base, pin, icu):
+def verify(base, pin, icu, *, rc12=False):
     manifest = (ROOT / 'TEST-SHA256SUMS').read_bytes()
     check(sha256(manifest).hexdigest() == pin, 'Unexpected test manifest')
     names = set()
@@ -47,10 +53,12 @@ def verify(base, pin, icu):
     scripts = {p.name for p in ROOT.glob('*.py')}
     check(names - PROBES == scripts | {'cis_strings.inc'}, 'Unexpected kit inventory')
     check(not icu or PROBES <= names, 'Missing probe hashes')
-    for name, digest in BINARIES.items():
+    binaries = RC12_BINARIES if rc12 else BINARIES
+    version = '0.12.0-rc.1' if rc12 else 'alpha.6'
+    for name, digest in binaries.items():
         if icu or name != 'x86/sqlite3odbc-cis.dll':
-            check(sha256((base / name).read_bytes()).hexdigest() == digest, f'Expected alpha.6 {name}')
-    print('PASS kit and installed alpha.6 files', pin)
+            check(sha256((base / name).read_bytes()).hexdigest() == digest, f'Expected {version} {name}')
+    print(f'PASS kit and installed {version} files', pin)
 
 
 def catalog_text(key):
@@ -365,9 +373,9 @@ class Dialogs:
               'DBC Cancel changed files')
 
 
-def run(pin, images, icu):
+def run(pin, images, icu, *, rc12=False):
     base = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
-    verify(base, pin, icu)
+    verify(base, pin, icu, rc12=rc12)
     failed = check_icu(base) if icu else []
     sys.path.insert(0, str(ROOT))
     from test_international import profile
@@ -382,7 +390,7 @@ def run(pin, images, icu):
             print('PASS Cancel retained original DSN')
         for arch in ('x64', 'x86'):
             ui.dbc(base, arch, folder / (arch + '.DBC'))
-    verify(base, pin, icu)
+    verify(base, pin, icu, rc12=rc12)
     if ui.auto == 0 and ui.langid & 1023 not in (0, 9):
         print('PASS English fallback on an unsupported display language')
     else:
@@ -396,15 +404,16 @@ def main():
     if sys.platform != 'win32' or not sys.flags.isolated or C.sizeof(C.c_void_p) != 8:
         raise SystemExit('Use 64-bit Windows Python with -I and the test manifest hash')
     options = set(sys.argv[2:])
-    if len(sys.argv) < 2 or options - {'--screens', '--icu'}:
-        raise SystemExit('Supply the test manifest hash and optionally --screens and --icu')
+    if len(sys.argv) < 2 or options - {'--screens', '--icu', '--rc12'}:
+        raise SystemExit('Supply the test manifest hash and optionally --screens, --icu and --rc12')
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
     path = folder / 'ui.log'
     print('Log', path, flush=True)
     with path.open('x', encoding='utf-8', buffering=1) as log, redirect_stdout(log), redirect_stderr(log):
         try:
-            run(sys.argv[1], folder if '--screens' in options else None, '--icu' in options)
+            run(sys.argv[1], folder if '--screens' in options else None, '--icu' in options,
+                rc12='--rc12' in options)
         except BaseException:
             traceback.print_exc()
             print('FAIL Windows UI state')
