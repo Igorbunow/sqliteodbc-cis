@@ -65,7 +65,8 @@ class InternationalTests(unittest.TestCase):
         for target, previous in ((transition.ALPHA121, transition.DRAFT11),
                                  (transition.ALPHA122, transition.ALPHA121),
                                  (transition.RC12, transition.ALPHA126),
-                                 (transition.RC122, transition.RC12)):
+                                 (transition.RC122, transition.RC12),
+                                 (transition.RC123, transition.RC122)):
             self.assertEqual(transition.PREVIOUS[target], previous)
             self.assertIn(target, transition.INTERNATIONAL_KITS)
             self.assertIn(target, transition.SNAPSHOT_KITS)
@@ -75,7 +76,7 @@ class InternationalTests(unittest.TestCase):
             self.assertRegex(transition.PACKAGES[target][0], '^[a-f0-9]{64}$')
 
     def test_rc12_switch_and_resume(self):
-        for rc in (transition.RC12, transition.RC122):
+        for rc in transition.RC_UI:
             with self.subTest(rc=rc):
                 self.check_switch(rc, transition.PREVIOUS[rc])
 

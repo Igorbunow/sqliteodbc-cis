@@ -73,8 +73,16 @@ RC122 = PACKS / 'cis-6021f01'
 RC122_SETUP = RC122 / 'sqliteodbc-cis-windows-0.12.0-rc.2.exe'
 RC122_UI = HERE.parent / 'ui-icu-6021f01'
 RC122_UI_PIN = 'a209d898f76930cb427c8091a8b7df33b7cd6403abaf80116dd332ee977cfecd'
-RC_UI = {RC12: (RC12_UI, RC12_UI_PIN, '--rc12'), RC122: (RC122_UI, RC122_UI_PIN, '--rc12-2')}
-INTERNATIONAL_KITS = (ALPHA121, ALPHA122, ALPHA124, ALPHA125, ALPHA126, RC12, RC122)
+RC123 = PACKS / 'cis-6b6b925'
+RC123_SETUP = RC123 / 'sqliteodbc-cis-windows-0.12.0-rc.3.exe'
+RC123_UI = HERE.parent / 'ui-icu-6b6b925'
+RC123_UI_PIN = '65194ec579e1385f2ea1c754dced2db111084029ea9face137709a8eb46275b9'
+RC_UI = {
+    RC12: (RC12_UI, RC12_UI_PIN, '--rc12'),
+    RC122: (RC122_UI, RC122_UI_PIN, '--rc12-2'),
+    RC123: (RC123_UI, RC123_UI_PIN, '--rc12-3'),
+}
+INTERNATIONAL_KITS = (ALPHA121, ALPHA122, ALPHA124, ALPHA125, ALPHA126, *RC_UI)
 PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115, ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 SNAPSHOT_KITS = (ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 # Keep the recovery package and the setup wizard tied to the selected target.
@@ -82,7 +90,7 @@ PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
             DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112,
             ALPHA114: ALPHA113, ALPHA115: ALPHA114, ALPHA116: ALPHA115, RC11: ALPHA116, DRAFT11: RC11, ALPHA121: DRAFT11,
             ALPHA122: ALPHA121, ALPHA124: ALPHA122, ALPHA125: ALPHA124, ALPHA126: ALPHA125,
-            RC12: ALPHA126, RC122: RC12}
+            RC12: ALPHA126, RC122: RC12, RC123: RC122}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
@@ -90,7 +98,8 @@ INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              ALPHA114: ALPHA114_SETUP, ALPHA115: ALPHA115_SETUP,
              ALPHA116: ALPHA116_SETUP, RC11: RC11_SETUP, DRAFT11: DRAFT11_SETUP, ALPHA121: ALPHA121_SETUP,
              ALPHA122: ALPHA122_SETUP, ALPHA124: ALPHA124_SETUP, ALPHA125: ALPHA125_SETUP,
-             ALPHA126: ALPHA126_SETUP, RC12: RC12_SETUP, RC122: RC122_SETUP}
+             ALPHA126: ALPHA126_SETUP, RC12: RC12_SETUP, RC122: RC122_SETUP,
+             RC123: RC123_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
@@ -98,8 +107,10 @@ LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          ALPHA114: '0.11.0-alpha.4', ALPHA115: '0.11.0-alpha.5',
          ALPHA116: '0.11.0-alpha.6', RC11: '0.11.0-rc.1', DRAFT11: '0.11.0', ALPHA121: '0.12.0-alpha.1',
          ALPHA122: '0.12.0-alpha.2', ALPHA124: '0.12.0-alpha.4', ALPHA125: '0.12.0-alpha.5',
-         ALPHA126: '0.12.0-alpha.6', RC12: '0.12.0-rc.1', RC122: '0.12.0-rc.2'}
+         ALPHA126: '0.12.0-alpha.6', RC12: '0.12.0-rc.1', RC122: '0.12.0-rc.2',
+         RC123: '0.12.0-rc.3'}
 REMOVERS = {
+    RC123: '07b5e4f78ceba9ebb3050b9d85baaeadc8cfa8b82d1948b6951d2e2443eb4931',
     RC122: '9d883540db88b2c491b9eddabec11dc63413957a79c80be2b88ac1d14bfcf5ab',
     RC12: 'fb7410ed24b6a3140e752c28d0bde23994650708eb317cf25186c4db3d65d20e',
     ALPHA126: '69dc6e930c5c473512fd2b113a95d748140d65c327083c87338d76664949e2f0',
@@ -127,6 +138,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    RC123: ('ea239e76f15b9db72668b1d8c7bb053f04a37b8f5129117e80c3424ea5b84c59',
+            '6b6b92538875e8b511009ca28980f200d5cb869d', '0.12.0-rc.3', 'local'),
     RC122: ('6c2f6f3dac748d13462db2210976ac3d69f2ddc85aeabc17ba1ef68a38910a1d',
             '6021f010266f24d2053d24e6d4b1ba900a3a2f55', '0.12.0-rc.2', 'local'),
     RC12: ('a0924d84a9a909fa980081839bd34e2469eaab1aac39504b8cdef83fa2e2530e',
@@ -910,7 +923,7 @@ def international(root, log, pin, files, candidate, *, cp932=False):
                         f'Incomplete {arch} {mode} StepAPI={step}')
                 if cp932:
                     require('Testing CP932' in output, f'{arch} {mode} StepAPI={step} skipped CP932')
-    if candidate in (ALPHA122, ALPHA124, ALPHA125, ALPHA126, RC12, RC122):
+    if candidate in (ALPHA122, ALPHA124, ALPHA125, ALPHA126, *RC_UI):
         print('Testing Compatibility on a temporary User DSN. Let the dialogs close automatically.', flush=True)
     child = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8',
                             str(HERE / 'test_windows_international.py'), pin], cwd=log, timeout=600,
@@ -989,6 +1002,10 @@ def main():
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
     mode.add_argument('--capture-grid', action='store_true',
                       help='Compare a read-only Capture CIS grid with known UTF-8 bytes on ACP 932.')
+    mode.add_argument('--rc12-3', action='store_const', const=RC123, dest='upgrade',
+                      help='Upgrade 0.12.0 RC2 to RC3 and run the full regression on Russian ACP 1251.')
+    mode.add_argument('--rollback-rc12-3', action='store_const', const=RC123, dest='rollback_rc12',
+                      help='Restore 0.12.0 RC2 from RC3 and check both ODBC clients.')
     mode.add_argument('--rc12-2', action='store_const', const=RC122, dest='upgrade',
                       help='Upgrade 0.12.0 RC1 to RC2 and run the full regression on Russian ACP 1251.')
     mode.add_argument('--rollback-rc12-2', action='store_const', const=RC122, dest='rollback_rc12',
@@ -1131,7 +1148,7 @@ def main():
                     if candidate in INTERNATIONAL_KITS:
                         require({'test_windows_international.py', 'test_international.py',
                                  'international_data.py'} <= files.keys(), 'Missing multilingual suite')
-                    if candidate in (ALPHA122, ALPHA124, ALPHA125, ALPHA126, RC12, RC122):
+                    if candidate in (ALPHA122, ALPHA124, ALPHA125, ALPHA126, *RC_UI):
                         require('test_windows_compatibility.py' in files, 'Missing Compatibility checks')
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
                     if candidate in PROFILE_KITS:
