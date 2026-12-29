@@ -10,6 +10,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+from time import monotonic
 import traceback
 
 ROOT = Path(__file__).resolve().parent
@@ -150,6 +151,31 @@ def compare(folder, mode, expected):
     print('PASS Excel', mode, len(values), 'rows, case and Vietnamese tone', *flags)
 
 
+def refresh(folder, cmd):
+    # Preserve cell verification even if the host stalls after writing the JSON.
+    started = monotonic()
+    print('Starting Excel helper', datetime.now(timezone.utc).isoformat())
+    with (folder / 'powershell.log').open('xb') as output:
+        try:
+            child = subprocess.run(cmd, cwd=folder, stdin=subprocess.DEVNULL,
+                                   stdout=output, stderr=subprocess.STDOUT,
+                                   timeout=60, check=False)
+            code = child.returncode
+        except subprocess.TimeoutExpired:
+            code = None
+    status = f'exit code {code}' if code is not None else 'timeout after 60 seconds'
+    print('PowerShell', status, f'elapsed {monotonic() - started:.1f}s')
+    report = folder / 'import.log'
+    lines = report.read_text(encoding='utf-8-sig', errors='replace').splitlines() if report.exists() else []
+    last = lines[-1] if lines else 'No Excel progress recorded'
+    print('Last helper event', last)
+    if code != 0:
+        return f'PowerShell {status}. Last event: {last}'
+    if not last.endswith(' PASS QueryTable refreshes and Excel shutdown'):
+        return f'Excel shutdown unconfirmed. Last event: {last}'
+    return None
+
+
 def run(folder, pin):
     verify(pin)
     sys.path.append(str(ROOT))
@@ -164,9 +190,7 @@ def run(folder, pin):
         with ExitStack() as stack:
             for mode in MODES:
                 cmd.extend(['-' + mode, stack.enter_context(profile(path, dll, mode))])
-            with (folder / 'powershell.log').open('xb') as output:
-                child = subprocess.run(cmd, cwd=folder, stdout=output, stderr=subprocess.STDOUT,
-                                       timeout=240, check=False)
+            helper_error = refresh(folder, cmd)
     finally:
         require(digest(path) == before, 'Source database changed')
         print('PASS unchanged catalog')
@@ -177,7 +201,10 @@ def run(folder, pin):
         except Exception as exc:
             print('FAIL', mode, str(exc))
             failures.append(mode)
-    require(not failures and child.returncode == 0, 'Review import.log and powershell.log')
+    if helper_error:
+        print('FAIL helper', helper_error)
+        failures.append(helper_error)
+    require(not failures, 'Excel check failed: ' + ', '.join(failures))
     require(installation() == (excel, dll), 'Installation changed')
     verify(pin)
 

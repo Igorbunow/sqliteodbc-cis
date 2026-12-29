@@ -107,9 +107,24 @@ removed and the database hash stayed unchanged.
 Independent read-only SQLite verification matched the synthetic catalog
 and passed integrity checks. Replaying the saved JSON through the corrected
 controller matched all 201 data rows, including the two LIKE results per
-row. This verifies the original Excel imports. The corrected controller
-was tested against those captures on Debian. A fresh Windows run of the
-controller and x86 Excel coverage remain separate checks.
+row. This verifies the original Excel imports.
+
+Run `20261229T075617.771217Z` used the corrected header check. The three
+JSON captures and source database were byte-identical to the first run.
+The helper logged the return from Excel.Quit and completed its script in
+about two seconds. Python timed out after 240 seconds waiting for the
+PowerShell process. The run removed all three DSNs and verified the
+unchanged catalog. It failed before comparing the cells. Offline replay
+of the second run verified all 201 data rows again. The original logs
+cannot establish whether Excel itself exited or why PowerShell stalled.
+
+The next helper explicitly releases the Excel COM objects, records UTC
+timestamps and process IDs, and waits up to 15 seconds for the test
+Excel instance to exit. The controller limits the PowerShell helper to
+60 seconds and checks captured cells even on timeout. Acceptance requires
+a confirmed Excel exit, a successful helper exit, all three exact sheets,
+DSN cleanup and an unchanged database. The new shutdown checks still
+need a native Windows run. x86 Excel is also unverified.
 
 ## Windows 0.12.0-alpha.5 shared language catalog
 
