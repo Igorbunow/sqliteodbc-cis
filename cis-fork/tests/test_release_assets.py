@@ -48,6 +48,36 @@ class ReleaseTests(unittest.TestCase):
         self.mac = self.root / assets['macos_name'](VERSION)
         self.zip = self.mac.with_suffix(self.mac.suffix + '.zip')
         self.make_mac()
+        self.trials = assets['windows_trials'](VERSION)
+        self.receipts = {}
+        for key in self.trials:
+            self.make_trial(key)
+
+    def make_trial(self, key, *, commit=COMMIT, sqlite='3.53.4'):
+        name = self.trials[key]
+        target, files = assets['TRIALS'][key]
+        folder = self.root / key
+        folder.mkdir(exist_ok=True)
+        pkg = self.root / name
+        self.fixture(pkg, files, target,
+                     f'sqlite_profile=windows-xp\nsqlite_version={sqlite}\nauthenticode=unsigned')
+        info = pkg / 'build-info.txt'
+        info.write_text(info.read_text().replace('mode=local', 'mode=experimental').replace(COMMIT, commit))
+        assets['write_sums'](pkg, files)
+        with zipfile.ZipFile(folder / (name + '.zip'), 'w') as archive:
+            for path in pkg.rglob('*'):
+                if path.is_file():
+                    archive.write(path, path.relative_to(self.root))
+        if key == 'xp':
+            (folder / (name + '.exe')).write_bytes(b'XP setup')
+        assets['write_sums'](folder, assets['trial_assets'](key, name))
+        self.receipts[key] = sha256((folder / 'SHA256SUMS').read_bytes()).hexdigest()
+
+    def trial_inputs(self):
+        options = []
+        for key, receipt in self.receipts.items():
+            options.extend(['--' + key, str(self.root / key), '--' + key + '-sha256', receipt])
+        return options
 
     def make_mac(self, *, cpu=0x0100000c, commit=COMMIT, executable=True):
         self.fixture(self.mac, assets['MAC_FILES'], 'macos-universal2',
@@ -85,6 +115,7 @@ class ReleaseTests(unittest.TestCase):
         args = ['release-assets.py', action, str(self.output), '--commit', commit,
                 '--version', VERSION, '--run', '1234', *options]
         if action == 'create':
+            args.extend(self.trial_inputs())
             args.extend(['--macos', str(self.zip), '--macos-sha256', self.receipt])
             args.extend(['--windows', str(self.win), '--linux', str(self.linux), '--arm64', str(self.arm)])
             for name, folder in self.extra.items():
@@ -99,7 +130,10 @@ class ReleaseTests(unittest.TestCase):
         self.invoke('create')
         extracted = self.root / 'unpacked'
         self.invoke('verify', '--extract', str(extracted))
-        self.assertEqual(len(list(self.output.iterdir())), 15)
+        self.assertEqual(len(list(self.output.iterdir())), 18)
+        for key, name in self.trials.items():
+            for file in assets['trial_assets'](key, name):
+                self.assertEqual((self.output / file).read_bytes(), (self.root / key / file).read_bytes())
         self.assertEqual((self.output / self.zip.name).read_bytes(), self.zip.read_bytes())
         self.assertTrue((extracted / self.mac.name / 'sqlite3').stat().st_mode & 0o111)
         for arch in ('amd64', 'i386', 'arm64', 'armhf', 'riscv64'):
@@ -110,7 +144,7 @@ class ReleaseTests(unittest.TestCase):
         tools = list(extracted.rglob('cis-snapshot'))
         self.assertEqual(len(tools), 10)
         self.assertTrue(all(tool.stat().st_mode & 0o111 for tool in tools))
-        self.assertEqual(len(list(extracted.rglob('cis-snapshot.exe'))), 3)
+        self.assertEqual(len(list(extracted.rglob('cis-snapshot.exe'))), 6)
         self.assertTrue(next(extracted.rglob('sqlite3')).stat().st_mode & 0o111)
         self.assertTrue(next(extracted.rglob('cis-odbc')).stat().st_mode & 0o111)
         self.assertIn('mode=local', (self.win / 'build-info.txt').read_text())
@@ -119,7 +153,8 @@ class ReleaseTests(unittest.TestCase):
         for version, count in [('0.8.0', 5), ('0.9.0', 6), ('0.10.0-alpha.1', 10),
                                ('0.10.0-alpha.4.test.1234.1', 14), ('0.10.0', 14),
                                ('0.11.0-test.1234.1', 14), ('0.11.0', 14), ('0.12.0-alpha.6', 14),
-                               ('0.12.0-rc.1.test.1234.1', 15), (VERSION, 15)]:
+                               ('0.12.0-rc.1.test.1234.1', 15), ('0.12.0-rc.2', 15),
+                               ('0.12.0-rc.3.test.1234.1', 18), (VERSION, 18), ('0.13.0', 18)]:
             argv = ['release-assets.py', 'list', '--version', version]
             with patch.object(sys, 'argv', argv), redirect_stdout(io.StringIO()) as out:
                 assets['main']()
@@ -134,6 +169,41 @@ class ReleaseTests(unittest.TestCase):
             if version == VERSION:
                 self.invoke('create')
                 self.assertEqual(files, sorted(p.name for p in self.output.iterdir()))
+
+    def test_trial_receipt(self):
+        self.receipts['legacy'] = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'legacy receipt differs'):
+            self.invoke('create')
+
+    def test_missing_xp(self):
+        del self.receipts['xp']
+        with self.assertRaisesRegex(ValueError, 'Missing xp package'):
+            self.invoke('create')
+
+    def test_trial_commit(self):
+        self.make_trial('xp', commit='b' * 40)
+        with self.assertRaisesRegex(ValueError, 'Wrong commit'):
+            self.invoke('create')
+
+    def test_trial_engine(self):
+        self.make_trial('legacy', sqlite='3.55.0')
+        with self.assertRaisesRegex(ValueError, 'Wrong legacy SQLite profile'):
+            self.invoke('create')
+
+    def test_setup_substitution(self):
+        self.invoke('create')
+        (self.output / (self.trials['xp'] + '.exe')).write_bytes((self.output / SETUP).read_bytes())
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'xp build manifest differs'):
+            self.invoke('verify')
+
+    def test_legacy_extra_member(self):
+        self.invoke('create')
+        with zipfile.ZipFile(self.output / (self.trials['legacy'] + '.zip'), 'a') as archive:
+            archive.writestr('../extra', b'x')
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'Windows ZIP contents'):
+            self.invoke('verify')
 
     def test_mac_requires_both_architectures(self):
         self.make_mac(cpu=0x01000007)
@@ -182,7 +252,7 @@ class ReleaseTests(unittest.TestCase):
             shutil.copytree(source, root / arch)
         args = ['release-assets.py', 'create', str(self.output), '--version', VERSION, '--commit', COMMIT,
                 '--macos', str(self.zip), '--macos-sha256', self.receipt,
-                '--windows', str(self.win), '--linux-root', str(root), '--run', '1234']
+                '--windows', str(self.win), '--linux-root', str(root), '--run', '1234', *self.trial_inputs()]
         with patch.object(sys, 'argv', args), redirect_stdout(io.StringIO()):
             (root / 'riscv64-musl').rename(root / 'other')
             with self.assertRaisesRegex(ValueError, 'exactly the selected'):

@@ -19,6 +19,14 @@ WINDOWS_LEGACY = COMMON | {'README-upstream.txt', 'DBC.md', 'EXPAT-LICENSE.txt',
     f'{arch}/{name}' for arch in ('x64', 'x86')
     for name in ('sqlite3odbc-cis.dll', 'sqlite3.exe', 'cis-dbc.exe', 'cis-dbc-gui.exe', 'build.log')}
 WINDOWS = WINDOWS_LEGACY | {name.replace('x64/', 'arm64/', 1) for name in WINDOWS_LEGACY if name.startswith('x64/')}
+TRIAL_DOCS = COMMON | {'DBC.md', 'EXPAT-LICENSE.txt'}
+TRIAL_TOOLS = {'sqlite3odbc-cis.dll', 'sqlite3.exe', 'cis-dbc.exe', 'cis-dbc-gui.exe', 'cis-snapshot.exe'}
+TRIALS = {
+    'xp': ('windows-xp-x86-x64', TRIAL_DOCS | {
+        f'{cpu}/{file}' for cpu in ('x86', 'x64') for file in TRIAL_TOOLS | {'check-xp.exe'}}),
+    'legacy': ('windows-legacy-x86', TRIAL_DOCS | {'win98/sqlite3odbc-cis.dll', 'win98/cischeck.exe'} |
+               {f'win2000/{file}' for file in TRIAL_TOOLS | {'cischeck.exe'}}),
+}
 MAC_PROGRAMS = {'sqlite3', 'sqlite3odbc-cis.dylib'}
 MAC_FILES = COMMON | MAC_PROGRAMS
 LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example'}
@@ -61,11 +69,23 @@ def macos_name(version):
     return 'sqliteodbc-cis-macos-universal2-experimental-' + version
 
 
+def windows_trials(version):
+    """RC3 introduced the unsigned XP and 98/2000 assets alongside the regular setup."""
+    if not macos_name(version) or re.fullmatch(r'0\.12\.0-rc\.[12](?:\.test\..+)?', version):
+        return {}
+    return {key: f'sqliteodbc-cis-windows-{key}-experimental-{version}' for key in TRIALS}
+
+
+def trial_assets(key, name):
+    return {name + '.zip', name + '.exe'} if key == 'xp' else {name + '.zip'}
+
+
 def asset_names(version):
     """Return the complete public layout independently of the files on disk."""
     win = 'sqliteodbc-cis-windows-' + version
     mac = macos_name(version)
-    return sorted([INFO, SUMS, win + '.exe', win + '.zip'] + ([mac + '.zip'] if mac else []) +
+    trials = [file for key, name in windows_trials(version).items() for file in trial_assets(key, name)]
+    return sorted(trials + [INFO, SUMS, win + '.exe', win + '.zip'] + ([mac + '.zip'] if mac else []) +
                   [f'sqliteodbc-cis-linux-{target}-{version}.tar.gz' for target in linux_targets(version)])
 
 
@@ -163,9 +183,8 @@ def verify_macos(archive_path, dest, args, sqlite):
     require(field(info, 'minimum') == '14.0', 'Unexpected macOS deployment target')
 
 
-def unpack(assets, folder, win, linux_packages, windows_files, linux_files):
+def unpack_windows(assets, folder, win, windows_files):
     """Write only expected regular files into a new directory. Never follow archive links."""
-    folder.mkdir()
     expected = {f'{win}/{name}' for name in windows_files | {SUMS}}
     with zipfile.ZipFile(assets / (win + '.zip')) as archive:
         require(sorted(archive.namelist()) == sorted(expected), 'Unexpected Windows ZIP contents')
@@ -174,6 +193,12 @@ def unpack(assets, folder, win, linux_packages, windows_files, linux_files):
             path = folder / entry.filename
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(archive.read(entry))
+    check(folder / win, windows_files)
+
+
+def unpack(assets, folder, win, linux_packages, windows_files, linux_files):
+    folder.mkdir()
+    unpack_windows(assets, folder, win, windows_files)
     for linux in linux_packages:
         expected = {f'{linux}/{name}' for name in linux_files | {SUMS}}
         with tarfile.open(assets / (linux + '.tar.gz'), 'r:gz') as archive:
@@ -188,6 +213,32 @@ def unpack(assets, folder, win, linux_packages, windows_files, linux_files):
                     path.chmod(0o755)
 
 
+def copy_trials(args, trials):
+    for key, name in trials.items():
+        source = getattr(args, key)
+        receipt = getattr(args, key + '_sha256')
+        require(source and source.is_dir() and not source.is_symlink(), f'Missing {key} package')
+        files = trial_assets(key, name)
+        check(source, files)
+        require(sha256((source / SUMS).read_bytes()).hexdigest() == receipt, f'{key} receipt differs')
+        for file in files:
+            shutil.copyfile(source / file, args.assets / file)
+
+
+def verify_trials(args, root, trials, lines):
+    for key, name in trials.items():
+        target, files = TRIALS[key]
+        unpack_windows(args.assets, root, name, files)
+        info = identity(root / name, args, 'experimental', target)
+        require(field(info, 'sqlite_profile') == 'windows-xp' and field(info, 'sqlite_version') == '3.53.4',
+                f'Wrong {key} SQLite profile')
+        require(field(info, 'authenticode') == 'unsigned', f'Wrong {key} signing status')
+        # Keep the independent builder receipt in the attested build record.
+        manifest = ''.join(line + '\n' for line in sums(args.assets, trial_assets(key, name)))
+        require(sha256(manifest.encode('ascii')).hexdigest() == field(lines, key + '_sha256'),
+                f'{key} build manifest differs')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('list', 'create', 'verify'))
@@ -198,6 +249,9 @@ def main():
     parser.add_argument('--mode', choices=('test', 'release'), default='release')
     parser.add_argument('--run', help='GitHub Actions run ID')
     parser.add_argument('--windows', type=Path)
+    for key in TRIALS:
+        parser.add_argument('--' + key, type=Path, help='Directory with the experimental files and SHA256SUMS')
+        parser.add_argument('--' + key + '-sha256', help='SHA-256 of the experimental SHA256SUMS file')
     parser.add_argument('--macos', type=Path, help='Universal 2 ZIP checked by the Linux builder')
     parser.add_argument('--macos-sha256', help='ZIP receipt from the Linux builder')
     parser.add_argument('--linux-root', type=Path, help='Parent of one build directory per Linux target')
@@ -240,6 +294,11 @@ def main():
     linux_files = linux_files_for(args.version)
     outer = set(asset_names(args.version)) - {SUMS}
     assets = args.assets
+    trials = windows_trials(args.version)
+    for key in TRIALS:
+        if args.action != 'create' or key not in trials:
+            require(getattr(args, key) is None and getattr(args, key + '_sha256') is None,
+                    f'Unexpected {key} input')
     mac = macos_name(args.version)
     if mac and args.action == 'create':
         require(args.macos and args.macos.name == mac + '.zip' and
@@ -268,6 +327,8 @@ def main():
             signed, stamp = signature(identity(stage / win, args, args.mode), args.mode)
             sqlite = field(identity(stage / next(iter(linux_packages)), args, args.mode), 'sqlite_version')
             assets.mkdir()
+            copy_trials(args, trials)
+            receipts = ''.join(f"{key}_sha256={getattr(args, key + '_sha256')}\n" for key in trials)
             if mac:
                 data = args.macos.read_bytes()
                 require(sha256(data).hexdigest() == args.macos_sha256, 'macOS receipt differs')
@@ -283,7 +344,7 @@ def main():
             (assets / INFO).write_text(
                 f'package={args.version}\nmode={args.mode}\ncommit={args.commit}\ntree=clean\n'
                 f'sqlite_source=bundled\nsqlite_version={sqlite}\nrun={RUN}{args.run}\n'
-                f'authenticode={signed}\nauthenticode_timestamp={stamp}\n', encoding='ascii')
+                f'authenticode={signed}\nauthenticode_timestamp={stamp}\n{receipts}', encoding='ascii')
             write_sums(assets, outer)
         check(assets, outer)
         lines = identity(assets, args, args.mode)
@@ -294,7 +355,7 @@ def main():
         unpack(assets, root, win, linux_packages, windows_files, linux_files)
         if mac:
             verify_macos(assets / (mac + '.zip'), root / mac, args, field(lines, 'sqlite_version'))
-        check(root / win, windows_files)
+        verify_trials(args, root, trials, lines)
         wi = identity(root / win, args, args.mode, windows_target)
         require((root / win / setup).read_bytes() == (assets / setup).read_bytes(), 'Installer differs')
         require(signature(wi, args.mode) == signature(lines, args.mode), 'Signing status differs')

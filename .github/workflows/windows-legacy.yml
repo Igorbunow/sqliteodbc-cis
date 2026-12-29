@@ -2,6 +2,15 @@ name: Experimental Windows 98 and 2000 x86
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      package_version:
+        required: true
+        type: string
+    outputs:
+      sha256:
+        description: SHA-256 of the checked legacy manifest
+        value: ${{ jobs.legacy.outputs.sha256 }}
   push:
     branches: ['development/**']
     paths:
@@ -18,10 +27,14 @@ permissions:
 
 jobs:
   legacy:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[legacy-test]')
+    if: inputs.package_version != '' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[legacy-test]')
     runs-on: ubuntu-24.04
     container: debian:13
     timeout-minutes: 15
+    env:
+      CIS_BUILD_VERSION: ${{ inputs.package_version || '' }}
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
       - name: Install the cross compilers and packaging tools
         run: |
@@ -39,11 +52,13 @@ jobs:
           python3 -B cis-fork/tests/test_sqlite_sources.py
           bash cis-fork/packaging/build-windows-legacy.sh dist/legacy
       - name: Inspect the final archive and both PE sets
+        id: verify
         timeout-minutes: 1
         run: |
           python3 -B cis-fork/tests/test_windows_legacy.py dist/legacy
           cd dist/legacy
           sha256sum -c SHA256SUMS
+          echo "sha256=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

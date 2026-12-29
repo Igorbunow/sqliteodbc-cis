@@ -22,6 +22,7 @@ jobs:
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'workflow_dispatch' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
+       !startsWith(github.event.workflow_run.head_branch, 'development/') &&
        github.event.workflow_run.path == '.github/workflows/build-win64.yml' &&
        github.event.workflow_run.conclusion == 'success')
     runs-on: macos-15-intel
