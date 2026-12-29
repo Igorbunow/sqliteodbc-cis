@@ -1,5 +1,10 @@
 # SQLite ODBC CIS for Linux
 
+**0.12.0-rc.1 release candidate.** Use the included `deploy-linux.py`
+for [private installation and rollback](#private-installation-and-rollback).
+It recognizes the bundled unixODBC 2.3.12-cis5 manager. Keep the previous
+package and test with copies of your data before upgrading.
+
 Check target and libc in build-info.txt. Select the **client process**
 architecture and C library, including when running an i386 application
 on an amd64 kernel. The CLI, driver, Python used for deployment,

@@ -6,6 +6,13 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
+**0.12.0-rc.1 release candidate.** See the [multilingual client guide](unicode/INTERNATIONAL.md)
+for Unicode input, locale-specific comparisons and normalization.
+The Windows DSN editor and DBC tool share the language preference.
+Strict OEM conversion and NFC for LIKE are opt-in. For Linux private
+installs and rollback, use the [cis5-aware helper](packaging/LINUX.md#private-deployment-with-cis5)
+from this package. Test upgrades on copies and keep the previous installer.
+
 **0.11.0.** Use Files in Windows DSN setup to attach existing databases
 with individual RO or RW modes and define typed, read-only TEMP views.
 Access applies independent table and column grants. Both switches
