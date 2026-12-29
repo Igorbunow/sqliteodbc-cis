@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native macOS build and Universal 2 assembly. Works with the system Bash 3.2.
+# macOS build and Universal 2 assembly. Works with the system Bash 3.2.
 set -euo pipefail
 export LC_ALL=C MACOSX_DEPLOYMENT_TARGET=14.0
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,14 +20,27 @@ trap 'rm -rf "$work"' EXIT
 
 # Keep the driver linked to the stable Homebrew opt path for its own CPU.
 build_slice() {
-    local out=$1 prefix lib dep
+    local out=$1 prefix lib dep sdk_prefix bottle
     case "$arch" in
         arm64) prefix=/opt/homebrew/opt/unixodbc ;;
         x86_64) prefix=/usr/local/opt/unixodbc ;;
         *) exit 1 ;;
     esac
     lib=$prefix/lib/libodbcinst.2.dylib
-    [[ $(brew --prefix unixodbc) == "$prefix" && -f $lib ]]
+    sdk_prefix=$prefix
+    if [[ $arch != "$(uname -m)" ]]; then
+        [[ $(uname -m) == x86_64 && $arch == arm64 ]]
+        # Fetch a verified ARM bottle without installing it on the Intel host.
+        brew fetch --bottle-tag=arm64_sonoma unixodbc
+        bottle=$(brew --cache --bottle-tag=arm64_sonoma unixodbc)
+        sdk_prefix=$work/arm-sdk
+        mkdir "$sdk_prefix"
+        tar -xf "$bottle" -C "$sdk_prefix" --strip-components 2
+    else
+        [[ $(brew --prefix unixodbc) == "$prefix" ]]
+    fi
+    [[ -f $sdk_prefix/include/sql.h ]]
+    lipo "$sdk_prefix/lib/libodbcinst.2.dylib" -verify_arch "$arch"
     mkdir "$out"
     for table in casefold case-mapping normalization; do
         python3 -B "$unicode/generate-$table.py" --check
@@ -37,24 +50,39 @@ build_slice() {
     local flags=(-std=gnu11 -O2 -arch "$arch" -mmacosx-version-min=14.0 -Isqlite3)
     clang "${flags[@]}" -Wall -Wextra -c "$unicode/cis_unicode.c" "$unicode/cis_cli_init.c"
     # linux-odbc.rsp contains the shared unixODBC ABI and SQLite defines.
-    clang "${flags[@]}" -I"$prefix/include" @"$here/linux-odbc.rsp" \
+    clang "${flags[@]}" -I"$sdk_prefix/include" @"$here/linux-odbc.rsp" \
         -DDRIVER_VER_INFO="\"$(cat "$src/VERSION")\"" -c "$src/sqlite3odbc.c"
     grep -Fq 'SQLITE_SHELL_INIT_PROC();' sqlite3/shell.c
     clang "${flags[@]}" @"$here/sqlite-features.rsp" -DSQLITE_SHELL_INIT_PROC=cis_cli_init -c sqlite3/shell.c
     clang "${flags[@]}" @"$here/sqlite-features.rsp" -c sqlite3/sqlite3.c
+    # A _SQL* wildcard also re-exports SQLGetPrivateProfileString from libodbcinst.
+    (cd "$root/cis-fork/tests" && python3 -B -c '
+from test_odbc_inventory import UNIX_EXPORTS
+for name in sorted(UNIX_EXPORTS):
+    print("_" + name)
+') >driver.exports
     clang -arch "$arch" -dynamiclib -Wl,-install_name,"@rpath/$driver" -Wl,-headerpad_max_install_names \
-        '-Wl,-exported_symbol,_SQL*' sqlite3odbc.o sqlite3.o cis_unicode.o "$lib" -o "$out/$driver"
+        -Wl,-exported_symbols_list,driver.exports sqlite3odbc.o sqlite3.o cis_unicode.o "$sdk_prefix/lib/libodbcinst.2.dylib" -o "$out/$driver"
     clang -arch "$arch" shell.o sqlite3.o cis_cli_init.o cis_unicode.o -o "$out/sqlite3"
     dep=$(otool -L "$out/$driver" | awk '$1 ~ /\/libodbcinst\.2\.dylib$/ {print $1}')
     [[ -n $dep ]]
     if [[ $dep != "$lib" ]]; then
         install_name_tool -change "$dep" "$lib" "$out/$driver"
     fi
+    nm -gUj "$out/$driver" | sort >actual.exports
+    diff -u driver.exports actual.exports
+    echo "PASS $(wc -l <driver.exports) unixODBC exports on $arch"
     {
         printf 'commit=%s\npackage=%s\narch=%s\n' "$commit" "$version" "$arch"
         printf 'macos=%s\nsdk=%s\n' "$(sw_vers -productVersion)" "$(xcrun --show-sdk-version)"
         clang --version
-        brew list --versions unixodbc
+        printf 'build_host=%s\n' "$(uname -m)"
+        if [[ -n ${bottle:-} ]]; then
+            printf 'arm64_sonoma_bottle=%s\n' "$(basename "$bottle")"
+            shasum -a 256 "$bottle" | awk '{print "bottle_sha256=" $1}'
+        else
+            brew list --versions unixodbc
+        fi
     } >"$out/slice.txt"
 }
 
@@ -98,6 +126,7 @@ assemble() {
 
 case "$1" in
     build) build_slice "$root/$2" ;;
+    build-arm64) arch=arm64 build_slice "$root/$2" ;;
     combine) assemble "$root/$2" "$root/$3" "$root/$4" ;;
-    *) echo "Use build OUT or combine INTEL ARM OUT with repository-relative paths" >&2; exit 2 ;;
+    *) echo "Use build OUT, build-arm64 OUT or combine INTEL ARM OUT with repository-relative paths" >&2; exit 2 ;;
 esac

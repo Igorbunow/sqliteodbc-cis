@@ -91,6 +91,13 @@ SQLTablesW
 SQLTransact
 """.split()
 
+# Both Unix drivers export the Windows entry points and six narrow wrappers.
+UNIX_EXPORTS = frozenset(EXPORTS) | {
+    'SQLColumnPrivileges', 'SQLGetDiagRec', 'SQLGetInfo',
+    'SQLGetStmtAttr', 'SQLSetStmtAttr', 'SQLTablePrivileges',
+}
+
+
 def windows_cancel_ids(major, minor, service_pack):
     """Prefer the SDK ID for this release. A serviced manager can differ."""
     return (1022, 1550) if (major, minor, service_pack) < (6, 1, 1) else (1550, 1022)

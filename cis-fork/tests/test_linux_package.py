@@ -16,7 +16,7 @@ from test_engine_features import VERSION, digest, run as compare_engines
 from test_engine_options import scalar
 from test_linux_multifile import verify as verify_multifile
 from test_linux_preview import verify as verify_preview
-from test_odbc_inventory import EXPORTS
+from test_odbc_inventory import UNIX_EXPORTS
 from test_port_libraries import DRIVER, ROOT, check_connect, info_text, profiles
 
 # Package name, musl interpreter suffix and Alpine libc suffix.
@@ -29,8 +29,6 @@ UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
 FILES = {LIBRARY, 'sqlite3', 'cis-snapshot', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
          'odbc.ini.example', 'build-info.txt', 'deploy-linux.py',
          'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
-UNIX_EXPORTS = {'SQLColumnPrivileges', 'SQLGetDiagRec', 'SQLGetInfo',
-                'SQLGetStmtAttr', 'SQLSetStmtAttr', 'SQLTablePrivileges'}
 
 
 @lru_cache(maxsize=1)
@@ -132,7 +130,7 @@ def elf(path, driver):
         require(header[16:18] == b'\x03\x00' and f'[{LIBRARY}]' in dynamic, 'Wrong shared object name')
         symbols = subprocess.check_output(['nm', '-D', '--defined-only', path], text=True)
         names = {row.split()[-1] for row in symbols.splitlines()}
-        delta = names ^ (set(EXPORTS) | UNIX_EXPORTS)
+        delta = names ^ UNIX_EXPORTS
         require(not delta, f'Unexpected export differences {sorted(delta)}')
         print('PASS ODBC exports', len(names))
     require(needed == expected, f'{path.name} dependencies {needed}')
