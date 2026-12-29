@@ -21,6 +21,7 @@ DRIVERS = {
     0x14c: ('x86', 'a6126a7e6b2a333019e7ba23aacbec94b0f903138d9a8674f7a433b757a0a84a'),
     0x8664: ('x64', 'c40e4fd624747e4970db09548d867054c78cde6244b2361c0c7ae0db5f4652a3'),
 }
+COLUMNS = ('PartNumber', 'Description', 'CaseHit', 'ToneHit')
 MODES = {'Plain': (0, 0), 'Fold': (1, 0), 'Nfc': (1, 1)}
 
 
@@ -128,12 +129,19 @@ def catalog(path):
 
 def compare(folder, mode, expected):
     values = json.loads((folder / (mode + '.json')).read_text(encoding='utf-8-sig'))
-    require(isinstance(values, list) and len(values) == len(expected), f'{mode} row count')
+    require(isinstance(values, list), f'{mode} expected a JSON array')
+    # Excel 16.0 build 17932 included FieldNames in ResultRange.Value2.
+    # Accept only the exact first-row labels. Never infer a header from the count.
+    if values and values[0] == {name: name for name in COLUMNS}:
+        print('Excel', mode, 'verified column headers')
+        values = values[1:]
+    require(len(values) == len(expected),
+            f'{mode} expected {len(expected)} data rows, got {len(values)}')
     flags = tuple('yes' if bit else 'no' for bit in MODES[mode])
     bad = []
     for row, (part, description) in zip(values, sorted(expected.items())):
-        actual = row['PartNumber'], row['Description'], row['CaseHit'], row['ToneHit']
-        # A byte-for-byte comparison catches normalization, missing spaces and substitutions.
+        actual = tuple(row[name] for name in COLUMNS)
+        # Exact string comparison catches normalization, missing spaces and substitutions.
         if actual != (part, description, *flags):
             bad.append((part, description, flags, actual))
     for failure in bad[:8]:

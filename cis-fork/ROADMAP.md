@@ -1326,14 +1326,15 @@ persistent index semantics stay unchanged. The [native Windows upgrade](tests/WI
 passed 38 stages, all four forms and the x64 ICU probes.
 [Direct Calc SDBC](unicode/INTERNATIONAL.md#direct-calc-sdbc-on-debian)
 passed on Debian amd64 with an explicit UTF-8 connection.
+The [desktop Excel import](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-alpha6)
+on x64 preserved 67 rows per mode. All three captures passed after the
+controller accounted for the field names returned by Excel.
 
 ### Remaining international checks
 
-1. Run the [desktop Excel import](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-alpha6)
-   on the installed alpha.6 package and compare all three sheets.
-2. Check fallback on an unsupported Windows display language, enlarged
+1. Check fallback on an unsupported Windows display language, enlarged
    scaling and retention of unsaved edits on native Windows.
-3. Recheck all ten Linux targets with 33 comparison pairs, 12 combined
+2. Recheck all ten Linux targets with 33 comparison pairs, 12 combined
    cases, all four normalization forms and the available or missing ICU
    path before release. Keep macOS, four-byte SQLWCHAR and untested
    locale ordering outside the verified scope.

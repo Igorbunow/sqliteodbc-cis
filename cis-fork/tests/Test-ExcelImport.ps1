@@ -30,7 +30,7 @@ function Import-Catalog($Book, [string]$Mode, [string]$Dsn) {
     if (-not $query.Refresh($false) -or $query.Refreshing -or $query.FetchedRowOverflow) {
         throw "Incomplete refresh for $Mode"
     }
-    # ResultRange omits headers. Use the underlying values, even for clipped glyphs.
+    # Preserve the full range, including any field names, for the controller.
     $values = $query.ResultRange.Value2
     if ($values.Rank -ne 2 -or $values.GetLength(1) -ne 4) {
         throw "Unexpected result dimensions for $Mode"
@@ -46,7 +46,7 @@ function Import-Catalog($Book, [string]$Mode, [string]$Dsn) {
     }
     $json = ConvertTo-Json -InputObject @($rows) -Depth 4
     [IO.File]::WriteAllText((Join-Path (Get-Location) "$Mode.json"), $json, [Text.Encoding]::UTF8)
-    Write-ImportLog "READ $Mode $($values.GetLength(0)) rows"
+    Write-ImportLog "READ $Mode $($values.GetLength(0)) raw rows in ResultRange"
 }
 
 $excel = $null

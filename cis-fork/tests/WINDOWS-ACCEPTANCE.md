@@ -93,8 +93,23 @@ NoWCHAR=0, OEMCP=0, ForceOEMCP=0 and StepAPI=0. Each sheet must preserve
 all 67 Component keys and descriptions in order, including combining
 marks, supplementary characters and trailing spaces. The fixture omits
 empty strings and embedded NUL. Keep the timestamped logs and JSON cell
-values. Native Excel is pending. SQL checks on Debian and a simulated
-PowerShell object model cover the harness only.
+values. The controller accepts a range with or without field names.
+It skips only an exact first row of PartNumber, Description, CaseHit
+and ToneHit. It then requires 67 data rows and checks every cell.
+
+Run `20261229T074629.301434Z` on Excel 16.0 build 17932 x64 and the
+installed x64 alpha.6 DLL refreshed all three QueryTables. Excel returned
+68 rows per range with FieldNames enabled. The original controller
+counted the header as data and reported three row count failures.
+The workbook closed without saving, all three temporary DSNs were
+removed and the database hash stayed unchanged.
+
+Independent read-only SQLite verification matched the synthetic catalog
+and passed integrity checks. Replaying the saved JSON through the corrected
+controller matched all 201 data rows, including the two LIKE results per
+row. This verifies the original Excel imports. The corrected controller
+was tested against those captures on Debian. A fresh Windows run of the
+controller and x86 Excel coverage remain separate checks.
 
 ## Windows 0.12.0-alpha.5 shared language catalog
 
