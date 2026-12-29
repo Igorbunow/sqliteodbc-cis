@@ -397,6 +397,7 @@ actual SQL path. A successful Python or Mono check cannot qualify a CAD client.
 | Debian amd64 clients | pyodbc 5.2.0 and Mono System.Data.Odbc passed 70 samples. The pyodbc converter passed 81 including long reads. Calc via pyodbc passed 68 values without embedded NUL. Direct LibreOffice SDBC could not map the private libraries for execution on this host. |
 | KiCad 10.0.9 on Debian amd64 | The database symbol chooser loaded the demo with the bundled manager and driver. INT-ja and INT-kk showed the descriptions and resistor footprint. The saved schematic preserved INT-supplementary exactly even where preview glyphs were missing. |
 | Windows 0.12.0-alpha.1, `308a535`, Wine 10.0 | x86 and x64 passed the C probes directly, through the manager and after installation. Each path exercised StepAPI 0 and 1 with legacy and strict conversion on CP1250–1258, 874, 932, 936, 949, 950 and OEM 437. ARM64 package inspection only. |
+| [Windows 0.12.0-alpha.4 on ACP 1251](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha4-cp1251-results) | Native x64 passed 38 stages and six catalogue routes with 70 samples and 26 pairs each. The x86/x64 probes passed 120 conversion checks. The operator verified shared language switching in the two Windows tools. |
 
 The expanded suite passed all six routes on Debian amd64 with glibc,
 C.UTF-8 and the same test.6 package. Its 33 pairs add Devanagari and

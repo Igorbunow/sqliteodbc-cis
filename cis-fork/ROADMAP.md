@@ -1305,14 +1305,15 @@ The [CP65001 driver test](tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regressio
 passed on installed alpha.4, including both bitnesses and all 70 active
 CHAR samples on x64. Capture rendering is a separate check.
 
+The [native CP1251 regression](tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha4-cp1251-results)
+passed all 38 stages. The operator confirmed [English, Russian and Automatic](tests/WINDOWS-ACCEPTANCE.md#native-alpha4-interface-language)
+in both Windows tools, including shared preference and persistence.
+
 ### Remaining international checks
 
-1. Restore ACP 1251 and Russian regional format for the full Windows
-   regression on installed alpha.4.
-2. Verify language switching and persistence in both Windows tools on
-   native Windows. Check English fallback, manual Russian and back to
-   automatic without losing pending edits.
-3. Recheck all target packages with the expanded 33 comparison pairs
+1. Keep fallback on an unsupported Windows display language and native
+   retention of unsaved edits separate from the completed switching test.
+2. Recheck all target packages with the expanded 33 comparison pairs
    before release. Record actual application results separately. Direct
    Calc SDBC and Excel import still need a working test environment.
    Keep macOS, four-byte SQLWCHAR and linguistic ordering unqualified.

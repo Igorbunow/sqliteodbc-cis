@@ -46,7 +46,8 @@ Run 20261227T190154.059266Z passed all ten Custom cases and the
 StrictOEMCP prompt checks. Each of the six DirectW, ManagerW and ManagerA
 runs with StepAPI 0/1 passed 70 samples and 26 comparison pairs. The
 active legacy CHAR test round-tripped ten representable samples including
-Japanese and kana. The separate ACP 1251 regression remains deferred.
+Japanese and kana. The [ACP 1251 regression](#native-windows-alpha4-cp1251-results)
+ran separately after the UTF-8 checks.
 See the [Capture results](ORCAD-UNICODE-ACCEPTANCE.md#installed-alpha4-grid-check-on-acp-932)
 for the application-specific display failure.
 
@@ -72,7 +73,7 @@ in each of seven databases including Legacy.db. All nine logged temporary
 DSNs had matching removal entries. The ten Custom checks and StrictOEMCP
 prompt isolation passed. Capture was outside this run.
 
-The CP1251 regression is pending. Keep the original 73-file kit unchanged.
+To reproduce both runs, keep the original 73-file kit unchanged.
 Place [windows_utf8.py](windows_utf8.py) in a sibling directory of
 `tests/cis-0ee7773`. Both runs reuse its 70 samples and 26 pairs.
 
@@ -92,6 +93,43 @@ Place [windows_utf8.py](windows_utf8.py) in a sibling directory of
    from the kit. Expect runtime only on the existing alpha.4 installation.
    Stop if unexpected setup is proposed. Review the new transition.log
    and international.log. Record the two results separately.
+
+### Native Windows alpha.4 CP1251 results
+
+Run `20261229T051516.224185Z` exercised the installed alpha.4 pair on
+Windows build 22622 with Python 3.14.11, ACP 1251, OEM 866 and thread
+LCID 0x0419. No upgrade was repeated. Both DLL hashes matched. The
+snapshot, six catalog paths, installed x86/x64 clients and 38-stage
+combined x64 regression passed. The 84 runtime inputs stayed unchanged.
+The known ANSI diagnostic field length XFAIL counts remained 6, 9 and
+42, as on [alpha.2](#native-windows-alpha2-acceptance).
+
+All eight combinations of architecture, StepAPI and StrictOEMCP passed
+14 thread pages and OEM 866 each, totaling 120 conversion checks without
+skips. The international run `20261229T051520.629264Z` passed ten Custom
+scenarios, prompt isolation and all six x64 routes with 70 samples and
+26 comparison pairs per route. The active OEMCP=1 path tested eight
+exactly representable samples, including empty text.
+
+Independent read-only checks confirmed all seven logged database hashes,
+SQLite integrity, 428 stored values and 65 table/column pairs in each
+of the four W databases. All eight temporary international DSN creation
+entries had matching removal records.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| transition.log | `c721db00b962520e22a461dd4c1610caafde9691123f8a738f7906520f3aa21a` |
+| international.log | `96397b1e0a93e02d832beb81c2c8b493ce594afbcb2758fed16026bd2f653721` |
+
+### Native alpha.4 interface language
+
+The operator manually confirmed English, Russian and Automatic in both
+the DSN editor and `cis-dbc-gui.exe`. The [language preference](../README.md#windows-interface-language)
+was shared and persisted after reopening. The automated checks inspected
+the current language in the DSN editor and connection prompt without
+changing the preference. The manual report did not distinguish process
+architectures, fallback on an unsupported Windows display language or
+retention of unsaved edits during a switch.
 
 ## Windows UI preview 0.12.0-alpha.4 (local x64)
 
@@ -115,7 +153,8 @@ cancel the DSN edit. Expect English in the DBC tool. Select both fields,
 switch to Russian, check the selection, then restore the initial preference.
 Automatic should use the Windows UI language independently of the system
 locale for non-Unicode programs. Verify English fallback on an unsupported
-display language. Native Windows, x86 and ARM64 checks remain pending.
+display language. See the [native manual results](#native-alpha4-interface-language)
+for the checks completed after this preview.
 
 ## Windows 0.12.0-alpha.2 local checks
 
