@@ -83,8 +83,10 @@ afterwards. Leave the system locale for non-Unicode programs, ACP and
 regional format alone. The test reads the real user UI language and DPI.
 A supported display language or 96 DPI leaves the respective check `OPEN`.
 
-Put the script and its Python dependencies in the same directory as the
-pinned `TEST-SHA256SUMS`. Run from that directory with its trusted digest.
+Put the script, its Python dependencies, the matching `cis_strings.inc`
+and the pinned `TEST-SHA256SUMS` in the same directory. Run from there
+with the trusted digest. See the [ICU option](#follow-up-on-labels-and-system-icu)
+for the additional native clients.
 
 ```powershell
 py -3-64 -I -B -X utf8 .\test_windows_ui_state.py $manifestSHA256 --screens
@@ -105,7 +107,76 @@ or exclude clipping. A Wine rehearsal with Korean LANGID `0x0412` at 144 DPI
 passed all 24 transitions and English fallback. A separate pass restored
 a pre-existing German preference. The virtual desktop showed legible
 Settings labels and buttons. Wine returned blank PrintWindow images.
-Native Windows evidence for this run is pending.
+
+### Native Windows UI results on alpha.6
+
+Both runs used the installed combined build from `f93edb0` and the
+[original controller](https://github.com/Igorbunow/sqliteodbc-cis/blob/ba2364c0967c39190fc49d1a5366ee5abe063239/cis-fork/tests/test_windows_ui_state.py).
+The manifest digest was
+`e386defc697b51fe26a63753d0b38cadcf75dde8b10c60cab1a0fa6c8dbe2089`.
+The x64 DLL and the x64 and x86 DBC tools matched before and after each run.
+
+| UTC run | Windows display language | System scale | Automatic | Transitions |
+| --- | --- | --- | --- | --- |
+| `20261229T085453.625953Z` | English (United States), 0x0409 | 120 DPI, 125% | English by selection. Fallback left open. | 24/24 |
+| `20261229T090119.071179Z` | Korean (한국어), 0x0412 | 144 DPI, 150% | English fallback in all three windows | 24/24 |
+
+All seven translations and Automatic preserved unsaved Timeout and
+StrictOEMCP in the x64 DSN editor. Cancel retained the registry values.
+Both DBC editors inherited Automatic and preserved the path and both
+BIGINT selections. Neither DBC file changed. Both runs removed the
+temporary User DSN and restored the original `auto` preference. These
+checks identify the display language. They do not measure the ANSI
+code page or the regional format.
+
+The x64 DSN window reported 120 and 144 DPI. Both DBC windows reported
+96 DPI at both scales. Their bitmaps contain a 560 × 420 logical window
+with unused space around it. The 12 Settings captures showed readable
+English and German controls with no overlapping buttons or clipped
+captions. Three captures lacked text. The 125% DSN Automatic image
+omitted the second help paragraph and the saved status. The 125% x86
+DBC German and 150% x64 DBC Automatic images omitted the saved status.
+In those two DBC pairs the other architecture showed the status and
+all other pixels matched. The original controller checked the stored
+preference but did not read these two labels. The images alone cannot
+distinguish a capture artifact from an on-screen paint issue.
+
+### Follow-up on labels and system ICU
+
+Keep the current Windows settings. The updated controller reads the
+full note and saved status from the visible controls on each transition
+and checks them against the matching `sqliteodbc-0.99991/cis_strings.inc`.
+It requests a standard PrintWindow rendering for visual comparison.
+An `OPEN` display-language or scale line applies only to the current run.
+
+For the optional ICU check build `windows_installed.c` with i686 and
+x86_64 MinGW GCC using `-municode -static-libgcc -Wall -Wextra -Werror
+-Wl,--no-insert-timestamp` and link with `-lodbc32`. Name the clients
+`installed-x86.exe` and `installed-x64.exe`. Include both clients, the
+catalog and the Python files in the pinned manifest. Supply the trusted
+digest to the controller.
+
+~~~powershell
+py -3-64 -I -B -X utf8 .\test_windows_ui_state.py $manifestSHA256 --screens --icu
+~~~
+
+Both clients connect through their Windows driver manager to
+`:memory:` and verify the loaded driver path. The query compares ä
+with z in German and Swedish, checks French canonical equivalence and
+expects ア (U+30A2) before い (U+3044) in Japanese, reversing the binary
+order of this pair. This is one kana comparison. The probe records
+the system ICU version when available. If ICU is missing it requires
+the explicit SQL error and marks the comparisons `OPEN`. It then reuses
+the statement for NFC and BIGINT in either case.
+
+In isolated Wine with a Korean UI and 144 DPI all 24 note and status
+checks passed. A deliberate mismatch in a separate copy of the expected
+German status failed on control 1734 and restored the original preference.
+Both ODBC clients returned the expected HY000 without ICU, then passed
+the reuse query. Wine returned blank PrintWindow images. The same SQL
+passed in the CLI and all six ODBC routes on Linux amd64 test.7 with ICU
+76.1 (glibc) and 78.3 (musl). Native Windows results for this follow-up
+are pending.
 
 ### Desktop Excel import on alpha.6
 

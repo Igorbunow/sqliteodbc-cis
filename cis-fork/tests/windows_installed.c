@@ -4,6 +4,7 @@
 #include <sql.h>
 #include <sqlext.h>
 #include <stdint.h>
+#include <string.h>
 #include <stdio.h>
 #include <wchar.h>
 
@@ -40,6 +41,55 @@ static int visibility(SQLHENV env, const WCHAR *own, const WCHAR *other, int pre
     return 0;
 }
 
+/* Only the explicit "icu" mode runs this query. Probe the platform after
+ * the driver call so the test cannot help the driver locate the library. */
+static int check_icu(SQLHSTMT st)
+{
+    /* U+30A2 (katakana A) follows U+3044 (hiragana I) in binary order.
+     * The Japanese sort keys should reverse this one comparison. */
+    SQLWCHAR query[] =
+        L"SELECT (cis_sortkey_icu(char(228),'de-DE') < cis_sortkey_icu('z','de-DE')), "
+        L"(cis_sortkey_icu(char(228),'sv-SE') > cis_sortkey_icu('z','sv-SE')), "
+        L"(cis_sortkey_icu(char(233),'fr') = cis_sortkey_icu(char(101,769),'fr')), "
+        L"(char(12450) > char(12356) AND typeof(cis_sortkey_icu(char(12450),'ja'))='blob' "
+        L"AND cis_sortkey_icu(char(12450),'ja') < cis_sortkey_icu(char(12356),'ja'))";
+    const char *checks[] = {"de-DE", "sv-SE", "fr", "ja kana"};
+    SQLRETURN rc = SQLExecDirectW(st, query, SQL_NTS);
+    HMODULE icu = LoadLibraryExW(L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!icu) icu = LoadLibraryExW(L"icuin.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!icu || !GetProcAddress(icu, "ucol_open")) {
+        SQLWCHAR state[6], message[512];
+        CHECK(rc == SQL_ERROR);
+        OK(SQLGetDiagRecW(SQL_HANDLE_STMT, st, 1, state, NULL, message, 512, NULL));
+        CHECK(wcsstr(message, L"CIS system ICU collation unavailable") != NULL);
+        printf("OPEN system ICU unavailable, expected SQL error %.5ls\n", state);
+    } else {
+        typedef void (__cdecl *Version)(unsigned char *);
+        FARPROC address = GetProcAddress(icu, "u_getVersion");
+        if (address) {
+            Version get_version;
+            unsigned char v[4] = {0};
+            memcpy(&get_version, &address, sizeof(get_version));
+            get_version(v);
+            printf("System ICU %u.%u.%u.%u\n", v[0], v[1], v[2], v[3]);
+        }
+        CHECK(rc == SQL_SUCCESS);
+        OK(SQLFetch(st));
+        for (SQLUSMALLINT i = 0; i < 4; ++i) {
+            SQLINTEGER value = 0;
+            SQLLEN length = 0;
+            OK(SQLGetData(st, i + 1, SQL_C_SLONG, &value, sizeof(value), &length));
+            printf("ICU %s result %ld\n", checks[i], (long)value);
+            CHECK(length == sizeof(value) && value == 1);
+        }
+        CHECK(SQLFetch(st) == SQL_NO_DATA);
+        printf("PASS system ICU comparisons\n");
+    }
+    if (icu) CHECK(FreeLibrary(icu));
+    OK(SQLFreeStmt(st, SQL_CLOSE));
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     SQLHENV env;
@@ -64,7 +114,8 @@ int wmain(int argc, wchar_t **argv)
         return 0;
     }
     int system_dsn = argc == 5;
-    CHECK((argc == 2 || system_dsn) && sizeof(SQLLEN) == sizeof(void *));
+    int icu = argc == 3 && !wcscmp(argv[2], L"icu");
+    CHECK((argc == 2 || icu || system_dsn) && sizeof(SQLLEN) == sizeof(void *));
     if (system_dsn) {
         CHECK(!wcscmp(argv[2], L"absent") || !wcscmp(argv[2], L"present") ||
               !wcscmp(argv[2], L"maintenance"));
@@ -111,6 +162,7 @@ int wmain(int argc, wchar_t **argv)
     driver = GetModuleHandleW(L"sqlite3odbc-cis.dll");
     CHECK(driver && GetModuleFileNameW(driver, path, MAX_PATH) && !_wcsicmp(path, argv[1]));
     OK(SQLAllocHandle(SQL_HANDLE_STMT, db, &st));
+    if (icu) CHECK(!check_icu(st));  /* Reuse this statement for NFC and BIGINT. */
     SQLWCHAR *query = system_dsn ? L"SELECT n FROM marker" :
                       L"SELECT 9007199254740993 WHERE cis_nfc_u16_0(char(1077,776))=char(1105)";
     OK(SQLExecDirectW(st, query, SQL_NTS));

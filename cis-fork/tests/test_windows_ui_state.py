@@ -4,6 +4,7 @@ import ctypes as C
 from ctypes import wintypes as W
 from datetime import datetime, timezone
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import struct
@@ -19,9 +20,11 @@ TAGS = ('auto', 'en', 'ru', 'de', 'es', 'ja', 'zh-Hans', 'zh-Hant')
 OPEN = ('Open DBC…', 'Открыть DBC…', 'DBC öffnen…', 'Abrir DBC…',
         'DBC を開く…', '打开 DBC…', '開啟 DBC…')
 ORDER = (2, 3, 4, 5, 6, 7, 1, 0)
+PROBES = {'installed-x86.exe', 'installed-x64.exe'}
 BINARIES = {
     'x64/sqlite3odbc-cis.dll': 'c40e4fd624747e4970db09548d867054c78cde6244b2361c0c7ae0db5f4652a3',
     'x64/cis-dbc-gui.exe': '2397a953520de5828ac11427efbb33f5048aabcc0a4d730b72203ece7d21a1c7',
+    'x86/sqlite3odbc-cis.dll': 'a6126a7e6b2a333019e7ba23aacbec94b0f903138d9a8674f7a433b757a0a84a',
     'x86/cis-dbc-gui.exe': '20cb0114cf6bc9001baa67028caa06c5ff657fa8808c5df206e22d3314c153c0',
 }
 
@@ -31,19 +34,50 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def verify(base, pin):
+def verify(base, pin, icu):
     manifest = (ROOT / 'TEST-SHA256SUMS').read_bytes()
     check(sha256(manifest).hexdigest() == pin, 'Unexpected test manifest')
     names = set()
     for line in manifest.decode('ascii').splitlines():
         digest, name = line.split('  ', 1)
-        check(Path(name).name == name and name.endswith('.py') and name not in names, 'Invalid kit')
+        allowed = name.endswith('.py') or name == 'cis_strings.inc' or name in PROBES
+        check(Path(name).name == name and allowed and name not in names, 'Invalid kit')
         names.add(name)
         check(sha256((ROOT / name).read_bytes()).hexdigest() == digest, f'Changed {name}')
-    check(names == {p.name for p in ROOT.glob('*.py')}, 'Unexpected script inventory')
+    scripts = {p.name for p in ROOT.glob('*.py')}
+    check(names - PROBES == scripts | {'cis_strings.inc'}, 'Unexpected kit inventory')
+    check(not icu or PROBES <= names, 'Missing probe hashes')
     for name, digest in BINARIES.items():
-        check(sha256((base / name).read_bytes()).hexdigest() == digest, f'Expected alpha.6 {name}')
+        if icu or name != 'x86/sqlite3odbc-cis.dll':
+            check(sha256((base / name).read_bytes()).hexdigest() == digest, f'Expected alpha.6 {name}')
     print('PASS kit and installed alpha.6 files', pin)
+
+
+def catalog_text(key):
+    """Read the seven literal strings for this control from the pinned source."""
+    source = (ROOT / 'cis_strings.inc').read_text(encoding='utf-8')
+    rows = source.split('CIS_STRING(CIS_T_' + key + ',\n')[1].splitlines()[:len(TAGS) - 1]
+    check(len(rows) == len(TAGS) - 1 and rows[-1].endswith(')'), 'Catalog layout')
+    return [json.loads(row.strip()[1:-1]) for row in rows]
+
+
+def check_icu(base):
+    failed = []
+    with tempfile.TemporaryDirectory(prefix='cis-icu-') as tmp:
+        for arch, bits in (('x86', 32), ('x64', 64)):
+            print('Checking installed ODBC', arch)
+            try:
+                result = subprocess.run([ROOT / f'installed-{arch}.exe',
+                                         base / arch / 'sqlite3odbc-cis.dll', 'icu'],
+                                        cwd=tmp, timeout=45, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, encoding='ascii', errors='replace')
+                print(result.stdout, end='')
+                if result.returncode or f'PASS installed ODBC {bits}-bit' not in result.stdout:
+                    failed.append(arch)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                print(error)
+                failed.append(arch)
+    return failed
 
 
 def preference():
@@ -92,6 +126,8 @@ def settings(name):
 class Dialogs:
     def __init__(self, images):
         self.images = images
+        self.notes = catalog_text('LANGUAGE_NOTE')
+        self.saved = catalog_text('LANGUAGE_SAVED')
         from test_windows_compatibility import automatic
         self.langid = C.windll.kernel32.GetUserDefaultUILanguage()
         self.auto = automatic(self.langid)
@@ -166,7 +202,9 @@ class Dialogs:
             redraw(hwnd, None, None, 0x585)  # Paint the frame and children before collecting pixels.
             print('Rendering Settings', name)
             time.sleep(.55)
-            if not render(hwnd, dc, 2):
+            # Request a synchronous window repaint. Inspect the actual strings
+            # independently because a nonblank bitmap can still omit a label.
+            if not render(hwnd, dc, 0):
                 print('OPEN take a manual Settings screenshot', name)
                 return
             gdi.GdiFlush()
@@ -199,6 +237,12 @@ class Dialogs:
         pos = choice - 1 if choice else self.auto
         check(self.send(combo, 0x147) == choice and self.text(button) == APPLY_LANGUAGE[pos],
               'Settings translation ' + TAGS[choice])
+        for control, expected in ((1733, self.notes[pos]), (1734, self.saved[pos])):
+            label = self.item(hwnd, control)
+            actual = self.text(label)
+            check(self.visible(label) and actual == expected,
+                  f'{TAGS[choice]} control {control}: expected {expected!r}, got {actual!r}')
+        print('PASS visible note and saved status', TAGS[choice], 'as', TAGS[pos + 1])
         stored = preference()[1]
         check(stored and stored[0] == TAGS[choice], 'Shared language preference')
         return pos
@@ -240,8 +284,8 @@ class Dialogs:
                     pos = self.apply(hwnd, choice)
                     check(self.text(hwnd) == DSN_TITLE[pos], 'DSN title')
                     if not seen:
-                        self.bounds(hwnd, [1731, 1732, 1733, 2])
-                    if choice in (3, 0):
+                        self.bounds(hwnd, [1731, 1732, 1733, 1734, 2])
+                    if choice in (3, 0) or (choice == 1 and self.auto != 0):
                         self.capture(hwnd, 'dsn-' + TAGS[choice])
                     page(0)
                     check(self.visible(timeout) and self.text(timeout) == '13791', 'Unsaved timeout')
@@ -264,7 +308,6 @@ class Dialogs:
         if errors:
             raise errors[0]
         check(not saved and tuple(seen) == ORDER, 'Incomplete ConfigDSN check')
-
 
     def dbc(self, base, arch, fixture):
         from test_dbc_bigint import DATA
@@ -298,9 +341,9 @@ class Dialogs:
                 if choice == ORDER[0]:
                     check(self.send(self.item(hwnd, 1731), 0x147) == 0, 'Missing shared Automatic')
                     check(self.text(self.item(hwnd, 1732)) == APPLY_LANGUAGE[self.auto], 'Inherited label')
-                    self.bounds(hwnd, [1731, 1732, 1733, 2])
+                    self.bounds(hwnd, [1731, 1732, 1733, 1734, 2])
                 pos = self.apply(hwnd, choice)
-                if choice in (3, 0):
+                if choice in (3, 0) or (choice == 1 and self.auto != 0):
                     self.capture(hwnd, f'dbc-{arch}-{TAGS[choice]}')
                 self.send(tab, 0x100, 0x25)  # Left to fields
                 check(self.text(self.item(hwnd, 107)) == OPEN[pos], 'Translated DBC button')
@@ -322,9 +365,10 @@ class Dialogs:
               'DBC Cancel changed files')
 
 
-def run(pin, images):
+def run(pin, images, icu):
     base = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
-    verify(base, pin)
+    verify(base, pin, icu)
+    failed = check_icu(base) if icu else []
     sys.path.insert(0, str(ROOT))
     from test_international import profile
     ui = Dialogs(images)
@@ -338,27 +382,29 @@ def run(pin, images):
             print('PASS Cancel retained original DSN')
         for arch in ('x64', 'x86'):
             ui.dbc(base, arch, folder / (arch + '.DBC'))
-    verify(base, pin)
+    verify(base, pin, icu)
     if ui.auto == 0 and ui.langid & 1023 not in (0, 9):
         print('PASS English fallback on an unsupported display language')
     else:
         print('OPEN English fallback on an unsupported display language')
     print('PASS' if ui.dpi > 96 else 'OPEN', 'enlarged system scale')
     print('Visual clipping and glyph coverage need a separate visual check.')
+    check(not failed, f'ICU probe or statement reuse failed for {failed}')
 
 
 def main():
     if sys.platform != 'win32' or not sys.flags.isolated or C.sizeof(C.c_void_p) != 8:
         raise SystemExit('Use 64-bit Windows Python with -I and the test manifest hash')
-    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ['--screens']):
-        raise SystemExit('Supply the test manifest hash and optionally --screens')
+    options = set(sys.argv[2:])
+    if len(sys.argv) < 2 or options - {'--screens', '--icu'}:
+        raise SystemExit('Supply the test manifest hash and optionally --screens and --icu')
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
     path = folder / 'ui.log'
     print('Log', path, flush=True)
     with path.open('x', encoding='utf-8', buffering=1) as log, redirect_stdout(log), redirect_stderr(log):
         try:
-            run(sys.argv[1], folder if '--screens' in sys.argv[2:] else None)
+            run(sys.argv[1], folder if '--screens' in options else None, '--icu' in options)
         except BaseException:
             traceback.print_exc()
             print('FAIL Windows UI state')
