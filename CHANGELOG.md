@@ -14,8 +14,11 @@ test builds have different scopes. For exact test conditions use the
 ## After RC1 (unreleased)
 
 - Added an [experimental macOS Universal 2 ZIP](cis-fork/packaging/MACOS.md)
-  for Intel and Apple Silicon with native unixODBC checks. The ZIP joins the
-  release manifest, checksums and attestation list.
+  for Intel and Apple Silicon, built on Debian with static verification.
+  The ZIP joins the release manifest, checksums and attestation list.
+  The native Intel test runs separately. Apple Silicon needs native testing.
+- Documented [local builds and emulation](docs/LOCAL-BUILDS.md) and added
+  an isolated launcher for the Windows ARM64 Wine probe.
 - Corrected the source branch used by the publication helper. The offline
   plan and the live path now use the same version series.
 - Reorganized the guides and acceptance evidence, made packaged links

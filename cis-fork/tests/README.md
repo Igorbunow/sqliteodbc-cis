@@ -47,7 +47,14 @@ shown in its verified build record. Local builds default to `cis-fork/VERSION`.
 bash cis-fork/tests/test_macos.sh universal "$(uname -m)"
 ~~~
 
-Each native job has one minute for inspection and execution after building
+The Debian builder checks both slices without executing them. GitHub
+schedules the Intel test separately. On Apple Silicon run the same command
+locally. Record the outer SHA-256, OS, CPU and final PASS line. A queued,
+skipped or cancelled job leaves native coverage open.
+
+The [first native result](../ROADMAP.md#evidence-reviewed) records
+the digest, OS, CPU, manager and elapsed time for the development build.
+The native job has one minute for inspection and execution after building
 and transferring the ZIP. It rejects translation, checks both deployment
 targets and dependency paths, verifies signatures and checksums, and
 runs a [native ODBC client](macos_odbc.c) against a private DSN. Expect

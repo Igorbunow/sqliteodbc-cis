@@ -2,6 +2,7 @@
 
 [Documentation](README.md) · [Testing](../cis-fork/tests/README.md) · [Contributing](../CONTRIBUTING.md)
 
+For a new machine start with [local setup and emulators](LOCAL-BUILDS.md).
 Run from a clean checkout on Debian 13. Use the same Bash session for
 related commands. Start with `CIS_BUILD_VERSION` unset to use
 [`cis-fork/VERSION`](../cis-fork/VERSION) for both paths and binaries. Use separate output directories
@@ -108,7 +109,7 @@ python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse
 
 ### Linux i386 and musl test builds
 
-The 0.10 development builds use the same bundled SQLite, Unicode tables
+The current builds use the same bundled SQLite, Unicode tables
 and private patched manager on all ten [Linux targets](../cis-fork/packaging/LINUX.md).
 Use the target's Python, pyodbc, libodbcinst and libltdl for runtime
 checks. Use an independent prefix per architecture and libc.
@@ -329,9 +330,8 @@ curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$n
 echo "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be  $tools/$name.tar.xz" | sha256sum -c -
 tar -C "$tools" -xf "$tools/$name.tar.xz"
 export CIS_LLVM_MINGW_BIN="$tools/$name/bin"
-export PATH="$CIS_LLVM_MINGW_BIN:$PATH"
 out="$PWD/dist/cis-winarm64-$(cat cis-fork/VERSION)"
-bash cis-fork/packaging/build-winarm64.sh "$out"
+PATH="$CIS_LLVM_MINGW_BIN:$PATH" bash cis-fork/packaging/build-winarm64.sh "$out"
 (cd "$out" && sha256sum -c SHA256SUMS)
 ~~~
 
@@ -358,7 +358,7 @@ Each case checks cleanup, the loaded path, SQLLEN, BIGINT, rollback,
 Unicode, interrupted BLOB transfer, catalogs, metrics and independent
 database readback. No driver installation is required.
 
-For emulation supply `--wine /absolute/path/to/launcher` on Linux.
+For emulation use the [Linux launcher and guest setup](LOCAL-BUILDS.md#wine-arm64-with-qemu).
 Use a separate ARM64 Wine prefix, a UTF-8 locale and QEMU user mode
 with `QEMU_CPU=cortex-a72`. The launcher receives an absolute host
 executable path followed by its arguments. Expose the temporary
@@ -451,7 +451,7 @@ the matching driver versions, exports, dialogs, machine types and every
 embedded program and document against the staged files.
 
 ~~~bash
-CIS_LLVM_MINGW_BIN=/path/to/llvm-mingw/bin bash cis-fork/packaging/build-windows.sh
+bash cis-fork/packaging/build-windows.sh
 ~~~
 
 The unsigned local installer is `sqliteodbc-cis-windows-<version>.exe`
@@ -551,30 +551,95 @@ installer, CLI and ODBC tests on that OS. The combined installer requires Window
 
 ## Experimental macOS build
 
-Use a clean checkout of the same commit on two native Macs with Xcode
-command line tools, Python 3, Bash and the matching Homebrew unixODBC.
-The [build script](../cis-fork/packaging/build-macos.sh) shares the Unix
-ODBC definitions, bundled SQLite profile and Unicode tables with Linux.
-The deployment target is 14.0 on both CPUs. The standard Homebrew paths
-are part of the driver dependency contract.
+The driver and CLI target **macOS 14.0 or newer**. Intel is x86_64
+(also called amd64), Apple Silicon is arm64. A single Universal 2
+archive covers both. The two builders use the same driver, Unicode
+tables, SQLite sources and flags, with native Homebrew unixODBC paths
+for each CPU. The Sonoma link inputs set the current support floor.
+Lowering the deployment target alone cannot qualify older systems.
+
+### On Debian
+
+Start with a [clean clone](LOCAL-BUILDS.md#start-a-clean-checkout).
+Install the Debian 13 tools below. No Mac, Xcode installation, Zig
+compiler, Wine, Docker or QEMU is needed.
+
+~~~bash
+sudo apt-get install --no-install-recommends ca-certificates git python3 clang-19 lld-19 llvm-19
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/sqliteodbc-cis/macos"
+builder=cis-fork/packaging/build-macos-cross.py
+python3 -B "$builder" --sources "$cache" --fetch universal
+python3 -B "$builder" --verify universal
+(cd universal && sha256sum -c SHA256SUMS)
+~~~
+
+The [cross-builder](../cis-fork/packaging/build-macos-cross.py) checks
+SHA-256 before extracting the Darwin headers and system link stubs
+from the [Zig source archive](https://ziglang.org/download/) and the
+headers and installer libraries from both [Homebrew unixODBC](https://formulae.brew.sh/formula/unixodbc)
+Sonoma bottles. It requests an anonymous read token from ghcr.io.
+The exact filenames and digests are in `PINS` and the package record.
+No downloaded compiler or Homebrew executable runs on Debian. The linker
+uses a private copy of each installer library. Neither bottle is shipped.
+
+For offline builds copy the three verified archives to the cache and
+omit `--fetch`. Choose a new output directory. A mismatch stops even
+with `--fetch` enabled. Preserve the suspect file for investigation
+and fetch into an empty cache. `--verify` needs only the matching source
+checkout and LLVM tools. It reads the final ZIP, validates both manifests
+and identities, extracts both Mach-O slices independently and checks the
+deployment target, signature load command, dependency paths and ODBC
+exports. Only a Mac can run the native test and Apple's signature verifier.
+Keep the unchanged ZIP and its external `SHA256SUMS` together.
+
+### On macOS
+
+Install the Xcode Command Line Tools with `xcode-select --install` if
+needed. Use a native terminal with [Homebrew](https://brew.sh/), Git,
+Python 3, Bash, zip and unzip. Check the architecture and paths before
+building. The default Homebrew prefix is `/usr/local` on Intel or
+`/opt/homebrew` on Apple Silicon.
+
+~~~bash
+uname -m
+xcrun --show-sdk-version
+brew install unixodbc
+brew --prefix unixodbc
+python3 --version
+~~~
+
+Use a clean checkout at the same commit on both Macs. The
+[native builder](../cis-fork/packaging/build-macos.sh) uses new paths
+relative to the repository root.
 
 1. On Intel run `bash cis-fork/packaging/build-macos.sh build intel`.
 2. On Apple Silicon run `bash cis-fork/packaging/build-macos.sh build arm`.
-3. Transfer the trusted Intel output as `intel/` in the same checkout on
-   Apple Silicon. Run `bash cis-fork/packaging/build-macos.sh combine intel arm universal`.
-   Use new output directories at every step. This checks the input revisions
-   and architectures, merges both binaries with `lipo`, signs them ad hoc
-   and creates one ZIP with an internal and external SHA-256 manifest.
-4. Transfer the unchanged `universal/` to Intel. Run the [native tests](../cis-fork/tests/README.md#macos-universal-2)
-   on both systems. For an application trial use the [private DSN instructions](../cis-fork/packaging/MACOS.md).
+3. Transfer the trusted Intel output as `intel/` to the second checkout.
+   Run `bash cis-fork/packaging/build-macos.sh combine intel arm universal`.
+   This checks source identities, uses lipo, applies ad hoc signatures
+   and creates the ZIP and its checksum manifest.
+4. Transfer the same `universal/` back to Intel. Run the
+   [native probe](../cis-fork/tests/README.md#macos-universal-2) on
+   each CPU. Use the [private DSN example](../cis-fork/packaging/MACOS.md)
+   for a manual check.
 
-The [Mac workflow](../.github/workflows/macos.yml) runs as part of packaging
-and also accepts manual dispatch once it is on the default branch.
-During development, a push to a `development/` branch needs both a change
-matching the workflow path filters and `[macos-test]` in the tip commit
-message to start the standalone jobs. Use the final
-`macos-universal2-experimental-…` artifact only. The other two uploads
-are intermediate files. Rerun all jobs together so the attempt IDs match.
+With only an Intel Mac you can try `bash cis-fork/packaging/build-macos.sh build-arm64 arm`
+for step 2 if Homebrew offers an ARM64 Sonoma bottle and the installed
+SDK supports arm64. This uses Apple's cross-compiler. It still needs
+an ARM Mac for execution. For a local Intel-only trial run
+`bash cis-fork/packaging/build-macos.sh intel intel intel-kit` after
+step 1, then `bash cis-fork/tests/test_macos.sh intel-kit x86_64 macos-x86_64`.
+
+### Mac automation
+
+The [Mac workflow](../.github/workflows/macos.yml) runs the Debian
+commands above. It accepts manual dispatch once on the default branch.
+During development a push to a `development/` branch needs a change
+matching its path filters and `[macos-test]` in the tip commit message.
+Download the `macos-universal2-experimental-…` artifact and extract
+the Actions wrapper once. Keep the inner ZIP intact. The standalone
+trial schedules Intel after upload. Its package remains available if
+the hosted Mac never starts. Rerun all jobs together to match attempt IDs.
 
 ## GitHub Actions builds
 
@@ -583,11 +648,18 @@ Windows x86, x64 and ARM64 on Debian 13. Linux has one [build job](../cis-fork/p
 per CPU. The five jobs stage separate glibc and musl packages and
 report a digest of both manifests. Packaging checks all five digests
 before restoring executable permissions and extracting the final archives.
-For the experimental Mac asset the workflow requires the SHA-256 digest
-of the same ZIP from both native checks. Packaging copies those exact
-bytes, verifies the manifest, source, SQLite version and both Mach-O
-headers, and includes the ZIP in the shared checksums and attestation.
-A failed native check prevents draft creation.
+For the experimental Mac asset, packaging requires the SHA-256 digest
+from the Debian job. It copies those exact bytes, checks the manifest,
+source, SQLite version and both Mach-O headers, and includes the ZIP in
+the shared checksums and attestation.
+
+After a successful manual packaging run, the [Intel workflow](../.github/workflows/macos-intel.yml)
+downloads the artifact from that run and attempt. It checks the source
+commit and ZIP digest. This independent workflow requires the trigger
+on the default branch. See [GitHub workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
+A Mac queue cannot delay the draft. Record any failure or missing result
+and compare the logged SHA-256 with the draft before claiming a native
+pass. Apple Silicon testing remains manual.
 
 The [asset list](../cis-fork/packaging/release-assets.py) is shared by packaging,
 attestation, draft creation and `publ.sh`. Inspect it offline with

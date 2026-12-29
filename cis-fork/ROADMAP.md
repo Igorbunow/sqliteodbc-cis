@@ -13,9 +13,66 @@ describe local builds. A published package needs its own identity check.
 | --- | --- | --- |
 | Linux | [Ten packages and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression) | ARM and RISC-V used emulation in this run. |
 | Windows | [Installed x86/x64 and GUI checks](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
-| Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Verify the shared ZIP on both CPUs. macOS 14, iODBC, Rosetta and notarization remain outside the native CI claim. |
+| Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. Report native results separately. iODBC, Rosetta and notarization remain outside this trial. |
 | International applications | [Client evidence](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | Check live clients against the exact release DLL. CP936 direct placement and individual font dependencies remain unresolved. |
 | Localization | [Language selection](README.md#windows-interface-language) | Review translations with fluent users and check additional DPI settings. |
+
+## Stable 0.12.0 handoff
+
+RC1 covered international data paths
+on Linux and Windows with the documented exceptions. Stable acceptance is still open.
+The packaged Mac trial and the default release layout changed after RC1.
+Keep all artifact hashes and results tied to the actual source revision.
+
+### Evidence reviewed
+
+| Check | Result and scope |
+| --- | --- |
+| RC1 identity | Rechecked all ten Linux manifests and the combined Windows manifest from `4aa5957`. The setup and x86/x64 driver hashes match the [Windows record](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance). |
+| Linux RC1 | [15 of 15 suites on each target](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression), deployment and concurrent SAVEFILE tests on glibc and musl. The amd64 package passed the express relocation check again. All ten retained CLIs passed a fresh BIGINT, NFKC and integrity check. |
+| Windows RC1 | [38 x64 stages](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc1-results), installed x86/x64 checks and 120 CHAR cases over 15 code pages. The ANSI diagnostic exceptions are recorded. The real upgrade preserved the temporary DSN. The rollback round trip was tested under Wine. |
+| Live applications | [14 Capture profiles](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) across development builds. RC1 covered the eight Korean searches, selected Japanese searches and the tooltip rollback. Some earlier Z/P results remain open. For CP936 use P and link an existing symbol. |
+| After RC1 | At `dffa6c8` the driver preprocessor output matched RC1 with the Linux amd64 and Windows x86/x64 configurations checked. The local bundled Windows x64 build passed without warnings. Its driver and shell code sections matched RC1 and the packaged manuals matched the build. This does not qualify a newly signed DLL. |
+
+The [standalone Mac trial](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52598822405)
+at `be58906` produced a byte-identical Universal 2 ZIP on local Debian
+and GitHub Debian. Its SHA-256 was
+`bc44d2d1c6390ae893498d4f42d91673a3177de8052c0ffdbc795d3711735ab8`.
+Both CLI and driver slices specify minimum 14.0. Each driver exposes
+86 ODBC functions. [Native Intel execution](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52598822405/job/162759907761)
+passed for that digest on macOS 15.8.3 with unixODBC 2.3.14 in six
+seconds. Apple Silicon execution and macOS 14 itself remain unverified.
+The offline 15-file packaging test retained this ZIP byte for byte with
+synthetic Windows and Linux inputs.
+
+### Before publishing
+
+1. Review the candidate and finalize the stable version and notes.
+   Preview the [branch and expected asset set](../docs/BUILDING.md#github-actions-builds).
+   The stable package set consists of the Windows installer and ZIP,
+   ten Linux archives, the experimental Mac ZIP, build record and
+   checksum manifest. All 15 assets require provenance checks.
+2. Test the complete packaging workflow on the selected source. For the
+   actual draft inspect archive contents, source identities, signing
+   status and timestamp. Match the Mac ZIP digest to the Linux
+   build and check the status of any independent native test.
+   Keep the experimental label and the Homebrew and signing requirements.
+3. Pin the draft Windows installer, x86 and x64 DLLs and the test kit to the new
+   receipts. The existing RC1 transition mode identifies its original
+   installer. Verify upgrade, recovery, installed clients, snapshots,
+   localization and DSN preservation on the candidate. Recheck Linux
+   binaries, private deployment, regression and rollback for changed inputs.
+4. Verify the [live CAD paths](#release-checks) on the draft DLL. Record
+   pass, failure or an explicit coverage limit for each. Compare the
+   baseline diagnostic exceptions and review any change. Do not infer
+   writable DbLib support from browsing or direct placement from linking.
+5. Recheck the same draft and hashes after acceptance. Publication stays
+   separate from building, tagging and testing.
+
+Keep the [Windows shared descriptor workaround](COMPATIBILITY.md#windows-shared-ard-lifetime)
+visible. Detach each statement before freeing a shared ARD. Native Windows
+on Arm, native ARM and RISC-V Linux qualification, additional Windows DPI
+settings and review by fluent speakers remain follow-up work.
 
 ## Candidates for later work
 

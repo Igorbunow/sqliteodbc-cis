@@ -76,6 +76,7 @@ Capture CIS. Its general ODBC behavior is shared across clients. The
 [comparison with SQLite ODBC 0.99991](docs/UPSTREAM.md) explains what
 changed, what remains compatible and how to try both drivers side by side.
 
+[Local builds and emulators](docs/LOCAL-BUILDS.md) ·
 [Build from source](docs/BUILDING.md) · [Tests and results](cis-fork/tests/README.md) ·
 [Roadmap](cis-fork/ROADMAP.md) · [Report a bug](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=bug.md) ·
 [Share a working configuration](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=compatibility.md)

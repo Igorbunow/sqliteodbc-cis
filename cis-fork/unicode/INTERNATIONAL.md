@@ -406,7 +406,9 @@ UTF-8 SQLExecDirectA filters and chunked reads passed. The native x86
 and x64 probes passed with both StepAPI settings and strict mode off and
 on. Recheck each legacy system profile with Beta UTF-8 disabled.
 The [experimental macOS smoke test](../tests/README.md#macos-universal-2) checks
-one UTF-16 round trip. The full language matrix on macOS and four-byte
+one UTF-16 round trip. [Intel macOS 15.8.3](../ROADMAP.md#evidence-reviewed)
+returned 東京🚀 through both SQL_C_CHAR and SQL_C_WCHAR. Apple Silicon
+execution, the full language matrix on macOS and four-byte
 SQLWCHAR configurations remain unverified. Client
 rendering, [dialog language](../README.md#windows-interface-language) and live editing require separate checks.
 

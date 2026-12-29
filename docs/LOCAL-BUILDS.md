@@ -1,0 +1,347 @@
+# Local builds from a clean system
+
+[Project home](../README.md) · [Build details](BUILDING.md) · [Test selection](../cis-fork/tests/README.md#test-selection)
+
+Pick **one** route. Start with Debian 13 amd64 in a fresh VM and Bash,
+or use the [native Mac route](BUILDING.md#on-macos). The commands with
+`sudo` install host dependencies. Run the builds and tests as the ordinary
+user. No signing credentials, release tags or GitHub Actions access are
+required. Package only trusted source revisions.
+
+| Output | Build on Debian | What runs |
+| --- | --- | --- |
+| Linux glibc | [Local GCC](#linux-on-the-host) or [container pair](#linux-in-containers) | Native amd64, i386 compatibility mode, QEMU or native target |
+| Linux musl | [Alpine container](#linux-in-containers) or [target root](BUILDING.md#linux-i386-and-musl-test-builds) | Matching musl userspace |
+| Windows | [MinGW and NSIS](#windows-builds) | [Wine x86 and x64](#wine-on-amd64), [Wine ARM64 with QEMU](#wine-arm64-with-qemu), or the real Windows client |
+| macOS Universal 2 | [Clang and LLD](BUILDING.md#on-debian) | Static verification on Linux, [runtime probe](../cis-fork/tests/README.md#macos-universal-2) on a native Mac |
+
+## Start a clean checkout
+
+~~~bash
+sudo apt-get update
+sudo apt-get install --no-install-recommends ca-certificates git curl python3 xz-utils
+git clone https://github.com/Igorbunow/sqliteodbc-cis.git
+cd sqliteodbc-cis
+~~~
+
+Select a revision that contains the desired build script. For a published
+package use its source commit from the verified build record. To reproduce
+a development build, fetch that branch and check out the recorded commit
+before continuing. For example, enter the source commit from the package
+when prompted, or leave the answer blank to keep the current checkout.
+
+~~~bash
+read -r -p 'Source commit (Enter for HEAD): ' requested
+if [[ -n $requested ]]; then git switch --detach "$requested" || exit 1; fi
+~~~
+
+Use a normal clone with its own `.git` directory,
+a short ASCII path without spaces and a fresh output directory per run.
+
+~~~bash
+set -euo pipefail
+unset CIS_BUILD_VERSION CIS_LINUX_ROOT CIS_ARM64_ROOT CIS_ARM64_MUSL_ROOT CIS_I386_ROOT
+export LC_ALL=C.UTF-8 SQLITE_SOURCE=bundled
+revision=$(git rev-parse HEAD)
+version=$(cat cis-fork/VERSION)
+test -z "$(git status --porcelain)"
+printf '%s %s\n' "$revision" "$version"
+~~~
+
+Use the same shell for the chosen route. Outputs default to the checkout
+version. For an Actions test suffix export the exact `CIS_BUILD_VERSION`
+and set `version=$CIS_BUILD_VERSION` before choosing output paths.
+Keep the source hash, compiler versions, image IDs, test logs and manifests
+together. Package repository updates can change the toolchain. Check
+`SHA256SUMS` **before** unpacking or running transferred binaries, using a
+digest from a trusted source.
+
+## Linux on the host
+
+~~~bash
+sudo apt-get install --no-install-recommends build-essential binutils file pkg-config \
+  autoconf automake libtool libltdl-dev patch unixodbc-dev unixodbc odbcinst python3-pyodbc
+out="$PWD/dist/cis-linux-amd64-$version"
+bash cis-fork/packaging/build-linux.sh amd64 "$out"
+(cd "$out" && sha256sum -c SHA256SUMS)
+bash cis-fork/packaging/ci-linux.sh --check express amd64 "$out" "$revision"
+~~~
+
+The first build needs network access to the pinned private manager
+archives. See [offline inputs and full regression](BUILDING.md#linux-amd64-test-build).
+To retain the legacy FTS fixture for a different target, generate it on
+the Debian host using the SQLite required by the fixture checker.
+
+~~~bash
+fixture_dir=$(mktemp -d)
+export fixture_dir
+(cd cis-fork/tests && python3 -B -c 'import os,pathlib,sqlite3; from test_legacy_fts import make_fixture; print(sqlite3.sqlite_version); make_fixture(pathlib.Path(os.environ["fixture_dir"])/"legacy.db")')
+bash cis-fork/packaging/ci-linux.sh --check full amd64 "$out" "$revision" --fixture "$fixture_dir/legacy.db"
+python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$revision" --manager bundled --first
+~~~
+
+Use [an earlier verified package](BUILDING.md#linux-deployment-check) to
+test rollback. The first-install mode cannot prove an upgrade.
+
+## Linux in containers
+
+The [same script as CI](../cis-fork/packaging/ci-linux.sh) stages one
+glibc and one musl package for a selected CPU. It reads the clone through
+a read-only bind mount and writes to a **new** runner directory. It
+downloads Debian and Alpine packages and the manager sources. Use a local
+Docker Engine in a disposable build environment. Access to a rootful
+Docker daemon is privileged. Use your approved Docker setup. Check that
+the current account can run containers before continuing.
+
+~~~bash
+sudo apt-get install docker.io docker-cli
+docker version
+docker run --rm debian:13 dpkg --print-architecture
+~~~
+
+| Select `cpu` | Host or guest | Test in this path |
+| --- | --- | --- |
+| `amd64` | amd64 Debian and Alpine | Native package checks |
+| `i386` | amd64 with 32-bit execution enabled | Multilib Debian and 32-bit Alpine |
+| `armhf` | amd64 host | ARMv7 hard float cross-toolchain, explicit `qemu-arm` |
+| `riscv64` | amd64 host | RV64GC cross-toolchain, explicit `qemu-riscv64` |
+| `arm64` | arm64 Docker host or an entire arm64 guest as described below | Debian and Alpine arm64 |
+
+For armhf and riscv64 the script builds the target roots inside the
+containers, including the target ODBC libraries. The short check invokes
+the guest's `isql` and SQLite CLI, checks BIGINT 9007199254740993 and
+expects integrity `ok`. No host binfmt registration is needed for these
+explicit QEMU invocations. Use a native arm64 host for the normal arm64
+path. For emulation on amd64 prepare [binfmt](#qemu-for-guest-processes)
+and use `export DOCKER_DEFAULT_PLATFORM=linux/arm64` for this pair only.
+Confirm `docker run --rm debian:13 dpkg --print-architecture` prints
+`arm64`. Emulating a complete compiler is slow.
+
+~~~bash
+cpu=armhf
+export GITHUB_SHA="$revision" CIS_BUILD_VERSION="$version"
+export RUNNER_TEMP="$(mktemp -d)"
+export GITHUB_OUTPUT="$RUNNER_TEMP/results"
+bash cis-fork/packaging/ci-linux.sh "$cpu"
+cat "$GITHUB_OUTPUT"
+for target in "$cpu" "$cpu-musl"; do
+  (cd "$RUNNER_TEMP/packages/$target" && sha256sum -c SHA256SUMS)
+done
+unset DOCKER_DEFAULT_PLATFORM
+~~~
+
+Use a new `RUNNER_TEMP` for every pair. Save the two package directories.
+The suffix selects the [test profile](../cis-fork/tests/README.md#test-selection).
+Even with the full profile, cross-built ARMv7 and RISC-V receive the
+short client test in this script. For all suites use a target environment
+with the same libc, architecture, Python, binutils, unixODBC and pyodbc.
+In particular, use the [corrected ARMv7 client](BUILDING.md#armv7-pyodbc-client).
+
+### QEMU for guest processes
+
+For nested guest processes in a dedicated Debian test VM, install
+[QEMU user mode and binfmt support](https://packages.debian.org/trixie/qemu-user-binfmt).
+This changes host executable handlers. Use a separate VM if that is
+unsuitable. On a native target no handler is needed.
+
+~~~bash
+sudo apt-get install qemu-user qemu-user-binfmt
+grep -H '^flags' /proc/sys/fs/binfmt_misc/qemu-{aarch64,arm,riscv64}
+~~~
+
+For containers check that the required handler is enabled and the flags
+include `F` as in the [Docker QEMU requirements](https://docs.docker.com/build/building/multi-platform/).
+If registration is missing, check the VM's binfmt service before starting.
+These handlers run foreign **Linux** programs. They cannot load Mach-O.
+
+For a quick check with a matching extracted arm64 Debian root, set
+`guest` to that root and `out` to the verified arm64 package. The loader
+and libc must be inside the guest. For ARMv7 or RISC-V substitute
+`qemu-arm` or `qemu-riscv64` and the matching package and root. A matching
+Alpine root works with the corresponding musl package.
+
+~~~bash
+(cd "$out" && sha256sum -c SHA256SUMS)
+qemu-aarch64 -L "$guest" "$out/sqlite3" -batch -bail -init /dev/null :memory: \
+  'SELECT sqlite_version(),9007199254740993,cis_nfkc_u16_0(char(65313)); PRAGMA integrity_check;'
+~~~
+
+Expect the packaged SQLite version, the unchanged integer, `A` and
+`ok`. This checks only the CLI.
+
+## Full Linux regression in a guest
+
+Use a dedicated machine with [Docker](#linux-in-containers) and
+[QEMU registration](#qemu-for-guest-processes) for foreign architectures.
+For example, keep the arm64 pair's `RUNNER_TEMP` and the [host fixture](#linux-on-the-host).
+Start with the glibc package. For musl use the second pair of assignments
+in a new session. The clone, package and fixture are read-only on the host.
+Keep previous evidence outside the fresh clone.
+
+~~~bash
+target=arm64
+image=debian:13
+# For the musl run instead use both assignments below.
+# target=arm64-musl
+# image=alpine:3.25
+out="$RUNNER_TEMP/packages/$target"
+test -f "$out/SHA256SUMS" && test -f "$fixture_dir/legacy.db" || exit 1
+evidence=$(mktemp -d)
+echo "$evidence"
+docker run --rm -it --platform linux/arm64 \
+  -v "$PWD:/source:ro" -v "$out:/input/package:ro" \
+  -v "$fixture_dir/legacy.db:/input/legacy.db:ro" \
+  -v "$evidence:/evidence" "$image" /bin/sh
+~~~
+
+Inside the container install the guest dependencies. These commands
+affect only the temporary container. They also work on a matching
+native ARM64 Docker host.
+
+~~~sh
+set -eu
+if test -f /etc/alpine-release; then
+  apk add --no-cache bash build-base binutils coreutils git python3 python3-dev py3-setuptools \
+    linux-headers unixodbc-dev unixodbc tar gzip xz grep sed gawk findutils curl ca-certificates
+else
+  apt-get update
+  apt-get install -y --no-install-recommends git binutils python3 python3-pyodbc unixodbc \
+    unixodbc-dev odbcinst libltdl7 ca-certificates file
+fi
+cp -R /source /tmp/checkout
+cd /tmp/checkout
+exec bash
+~~~
+
+For Alpine build the [pinned pyodbc client](BUILDING.md#armv7-pyodbc-client)
+in this shell and keep its `PYTHONPATH`. For Debian arm64 use the
+installed pyodbc. On a different CPU choose a matching guest and
+toolchain. ARMv7 requires that client fix on both libc variants.
+Run inside the guest and leave it with `exit` when finished. The log
+directory is copied to the host evidence directory on shell exit.
+
+~~~bash
+set -euo pipefail
+trap 'if test -d cis-fork/tests/logs; then cp -R cis-fork/tests/logs /evidence/; fi' EXIT
+export LC_ALL=C.UTF-8
+out=/input/package
+(cd "$out" && sha256sum -c SHA256SUMS)
+revision=$(git rev-parse HEAD)
+grep -Fx "commit=$revision" "$out/build-info.txt"
+target=$(sed -n 's/^target=linux-//p' "$out/build-info.txt")
+export CIS_BUILD_VERSION="$(sed -n 's/^package=//p' "$out/build-info.txt")"
+python3 -B -c 'import ctypes,pyodbc,sys; print(sys.executable,ctypes.sizeof(ctypes.c_void_p),pyodbc.version,pyodbc.__file__)'
+bash cis-fork/packaging/ci-linux.sh --check full "$target" "$out" "$revision" --fixture /input/legacy.db 2>&1 | tee /evidence/full.log
+python3 -B cis-fork/tests/test_linux_deployment.py "$out" --manager bundled --commit "$revision" --first 2>&1 | tee /evidence/deploy.log
+~~~
+
+Record the guest CPU, libc, manager path and emulator. A host Python
+interpreter cannot test an incompatible guest driver. For cross-builds
+without Docker see [Debian arm64](BUILDING.md#linux-arm64-test-build)
+and [ARMv7 and RISC-V](BUILDING.md#linux-armv7-and-risc-v-test-builds).
+
+## Windows builds
+
+Use the initial checkout variables. Install both GCC toolchains for
+the combined build. NSIS makes the installer and 7-Zip checks its contents.
+
+~~~bash
+sudo apt-get install --no-install-recommends build-essential nsis icoutils 7zip zip \
+  gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 \
+  gcc-mingw-w64-i686-win32 g++-mingw-w64-i686-win32 binutils-mingw-w64-i686
+bash cis-fork/packaging/build-win64.sh
+bash cis-fork/packaging/build-win32.sh
+~~~
+
+The two builds are independent. See [x64 options](BUILDING.md#windows-x64-cross-build)
+and [x86 engine tests](BUILDING.md#windows-x86-test-build). For ARM64
+follow the [pinned LLVM-MinGW download and verification](BUILDING.md#windows-arm64-test-build).
+Keep the extracted directory available until testing is complete. In the
+same shell use the following for the combined installer. Put LLVM-MinGW
+**after** the GCC directories so the x86 and x64 builds select GCC.
+
+~~~bash
+export PATH="$PATH:$CIS_LLVM_MINGW_BIN"
+command -v i686-w64-mingw32-gcc x86_64-w64-mingw32-gcc llvm-readobj
+package="$PWD/dist/cis-windows-$version"
+bash cis-fork/packaging/build-windows.sh "$package"
+(cd "$package" && sha256sum -c SHA256SUMS)
+python3 -B cis-fork/tests/test_windows_package.py "$package" --commit "$revision"
+~~~
+
+This produces the [local installer](BUILDING.md#build-the-combined-installer)
+and all three architecture directories. The checks cover PE headers,
+resources, imports, exports, package identities and installer contents.
+Local builds are unsigned. Use the [Windows procedures](../cis-fork/tests/WINDOWS-ACCEPTANCE.md)
+for native checks.
+
+### Wine on amd64
+
+In a disposable Debian VM with 32-bit execution available, enable i386
+packages and install matched loaders. These commands change the package
+configuration of the VM. The installer test creates its own temporary
+prefixes and starts the probes without a desktop.
+
+~~~bash
+sudo dpkg --add-architecture i386
+sudo apt-get update
+sudo apt-get install --no-install-recommends wine64 wine32:i386
+export WINE32=/usr/lib/wine/wine SERVER32=/usr/lib/wine/wineserver32
+export WINE64=/usr/lib/wine/wine64 SERVER64=/usr/lib/wine/wineserver64
+for tool in "$WINE32" "$SERVER32" "$WINE64" "$SERVER64"; do test -x "$tool"; done
+python3 -B cis-fork/tests/test_wine_installer.py "$package" --commit "$revision" \
+  --wine "$WINE32" --wine64 "$WINE64" --wineserver "$SERVER64" --express-x64
+~~~
+
+Omit `--express-x64` to exercise setup, changes and removal in a mixed
+prefix. Test the pure x86 package selection separately.
+
+~~~bash
+python3 -B cis-fork/tests/test_wine_installer.py "$package" --commit "$revision" \
+  --wine "$WINE32" --wineserver "$SERVER32" --x86-only
+~~~
+
+For the [standalone x86 tests](BUILDING.md#windows-x86-test-build) use a
+separate shell. Initialize a dedicated prefix before starting the clients.
+
+~~~bash
+export WINEARCH=win32 WINEPREFIX="$(mktemp -d)/prefix"
+export WINESERVER=/usr/lib/wine/wineserver32
+export WINEDLLOVERRIDES='winemenubuilder.exe,mscoree,mshtml,winebus.sys,wineusb.sys=d'
+/usr/lib/wine/wine cmd /c ver
+~~~
+
+### Wine ARM64 with QEMU
+
+This optional route runs the **standalone ARM64** CLI, DBC converter
+and ABI probe under Debian ARM64 Wine. Use the [ARM64 build](BUILDING.md#windows-arm64-test-build),
+a dedicated VM with [binfmt](#qemu-for-guest-processes), working user
+namespaces, subordinate IDs and a private test directory. The guest
+requires libc-bin for C.UTF-8. Build a minimal guest with
+[mmdebstrap](https://manpages.debian.org/trixie/mmdebstrap/mmdebstrap.1.en.html).
+The [launcher](../cis-fork/tests/wine-arm64.sh) runs with the guest root
+read-only, no network, a temporary working directory and its own prefix.
+It sets `QEMU_CPU=cortex-a72` because the default CPU stalled in wineboot
+during earlier testing.
+
+~~~bash
+sudo apt-get install --no-install-recommends bubblewrap mmdebstrap uidmap debian-archive-keyring
+trial=$(mktemp -d)
+export CIS_WINE_ARM64_ROOT="$trial/root" CIS_WINE_ARM64_HOME="$trial/home"
+mmdebstrap --mode=unshare --architectures=arm64 --variant=minbase \
+  --include=wine64,libc-bin trixie "$CIS_WINE_ARM64_ROOT" https://deb.debian.org/debian
+mkdir -p "$CIS_WINE_ARM64_ROOT/work" "$CIS_WINE_ARM64_HOME"
+touch "$CIS_WINE_ARM64_HOME/.cis-arm64-trial"
+out="$PWD/dist/cis-winarm64-$version"
+(cd "$out" && sha256sum -c SHA256SUMS)
+probe="$out/win32-abi.exe"
+python3 -B cis-fork/tests/test_winarm64.py "$out/package" --commit "$revision" \
+  --probe "$probe" --probe-sha256 "$(sha256sum "$probe" | cut -d' ' -f1)" \
+  --wine "$PWD/cis-fork/tests/wine-arm64.sh"
+~~~
+
+Append `--manager` for the separate ANSI and Unicode manager cases. Keep
+the result even if the ANSI catalog calls fail. That combination failed
+under Wine in the [earlier ARM64 tests](../cis-fork/tests/WINDOWS-ACCEPTANCE.md).
+Do not infer success on an actual Windows installation from an emulated
+probe. Keep the logs and dispose of the guest and prefix after the run.

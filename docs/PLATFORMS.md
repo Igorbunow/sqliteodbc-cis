@@ -61,8 +61,12 @@ Use the [Universal 2 ZIP](../cis-fork/packaging/MACOS.md) for **Intel x86_64**
 and **Apple Silicon arm64**. Both the driver and SQLite shell target macOS
 14 or later. Each process uses the slice and [Homebrew unixODBC](https://formulae.brew.sh/formula/unixodbc)
 installation of its own architecture. The package uses a two-byte SQLWCHAR.
-The [native checks](../cis-fork/tests/README.md#macos-universal-2) run
-on newer systems. macOS 14 itself, Rosetta, specific applications and
+[Debian builds](BUILDING.md#on-debian) verify both slices statically.
+The [Intel smoke test](../cis-fork/tests/README.md#macos-universal-2)
+is independent and depends on runner availability. Check the exact ZIP
+digest and result. The [first cross-built trial](../cis-fork/ROADMAP.md#evidence-reviewed)
+passed on Intel macOS 15.8.3. Apple Silicon execution, macOS 14 itself,
+Rosetta, specific applications and
 distribution through Gatekeeper remain unqualified.
 
 This experimental ZIP contains ad hoc signatures, without a Developer ID

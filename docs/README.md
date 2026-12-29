@@ -40,6 +40,7 @@ before changing compatibility settings or selecting a production file.
 | Page | Purpose |
 | --- | --- |
 | [Upstream comparison](UPSTREAM.md) | Baseline source, behavior changes, compatibility and migration |
+| [Local builds](LOCAL-BUILDS.md) | Clean host setup, target selection, QEMU, Wine and offline verification |
 | [Build guide](BUILDING.md) | Debian prerequisites, cross-compilers, packaging and CI |
 | [Test directory](../cis-fork/tests/README.md) | Choose a regression, read acceptance reports or reproduce a finding |
 | [Contributing](../CONTRIBUTING.md) | Report a result, propose a patch or review translations |
