@@ -1,5 +1,7 @@
 # Multilingual SQLite catalogues
 
+For OrCAD Capture CIS start with [Windows locales and fonts](../CAPTURE-LOCALES.md).
+
 ## Choosing a client path
 
 Prefer the ODBC W functions for SQL, connection strings, identifiers and

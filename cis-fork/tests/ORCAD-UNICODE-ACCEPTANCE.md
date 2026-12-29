@@ -1,5 +1,9 @@
 # OrCAD CIS Unicode search comparison
 
+**First visit?** Follow the [Windows language and font guide](../CAPTURE-LOCALES.md)
+and [compatibility matrix](#capture-cis-compatibility-matrix). The later
+sections preserve the chronological test record, including failed trials.
+
 For the 0.12.0-alpha.4 [Japanese grid result](#japanese-grid-confirmed-on-alpha4)
 and [configuration steps](../README.md#japanese-text-in-cis-explorer),
 see the Windows x64 checks below.
@@ -1664,7 +1668,9 @@ treats this as a last resort. Restrict experiments to a disposable
 Windows installation with a restorable snapshot. Changes affect other
 applications and users and may change Latin text metrics or rendering.
 Record the previous type, value and absence of each entry in each view.
-The operator's undo file deletes all eight entries. It restores the
+For new trials follow the [shared-key instructions](../CAPTURE-LOCALES.md#font-trials).
+The original files also named a literal WOW6432Node path. The operator's
+undo file deletes all eight entries. It restores the
 starting state only if all were absent and no later changes intervened.
 Restore previous values where applicable, reboot and verify both views
 before testing other locales. The driver and installer do not apply
@@ -2336,8 +2342,9 @@ font is unknown. A group result cannot identify the responsible family.
 4. For manual rollback, open the same key. Delete **only** the values
    created in this run that were absent before and still match the exact
    type and data in the table. For a partial scripted run consult
-   `he-active.json`, `he-active.writes` and the apply log. The journal
-   records attempted names before writing. Preserve any unexpected change.
+   `he-active.json`, `he-active.writes` and the apply log. The historical
+   journal records attempted names. The unified tool records completed
+   writes. Preserve any unexpected change.
    Never delete the key or import the whole branch to undo additions.
    Importing a .reg export alone does not remove newly added values.
 5. Restart again. Confirm all added names are absent in both views.
@@ -2346,6 +2353,11 @@ font is unknown. A group result cannot identify the responsible family.
    be distinguished from test values.
 
 #### Automated test phases
+
+For new runs use the [unified procedure](../CAPTURE-LOCALES.md#automated-font-trial).
+The original commands below still work with **both** `capture_hebrew_fonts.py`
+and `capture_locale_fonts.py` in the same folder. The first file now
+launches the second with Hebrew selected by default.
 
 Use `capture_hebrew_fonts.py` on the test station
 in a sibling directory of `cis-0ee7773` under `tests`. Invoke from the
@@ -2464,7 +2476,8 @@ A separate post-reopen UI check remains open.
 The isolated Thai font experiment targets Tahoma,222 only for missing
 charset-zero entries from the seven-name Hebrew list. Preserve all existing
 entries and compare the original registry and GDI snapshot after rollback.
-This is an unverified station-specific workaround, never a driver default.
+The following repeat tested five additions. The [current tool](../CAPTURE-LOCALES.md#font-trials)
+requires the same two pre-existing values and leaves them in place.
 
 #### Thai font result and recovery
 

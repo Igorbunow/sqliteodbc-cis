@@ -31,8 +31,9 @@ The Linux development build includes the cis4 manager for UTF-16 calls,
 Older managers can corrupt supplementary characters in ANSI SQL even
 in a UTF-8 locale. The [international guide](cis-fork/unicode/INTERNATIONAL.md)
 includes examples, a demo database generator and tested client settings.
-For Capture CIS 25.1, see the [Japanese Windows and grid font setup](cis-fork/README.md#japanese-text-in-cis-explorer)
-verified with the 0.12.0-alpha.4 development driver.
+For Capture CIS 25.1, start with the [Windows language and font guide](cis-fork/CAPTURE-LOCALES.md).
+It covers 14 code pages, the [Japanese grid setup](cis-fork/README.md#japanese-text-in-cis-explorer)
+and reversible font trials for Japanese, Hebrew, Arabic and Thai on a test machine.
 [Share a compatibility result](CONTRIBUTING.md) for a working or failing client.
 
 **Windows.** Close ODBC clients and uninstall the previous CIS version

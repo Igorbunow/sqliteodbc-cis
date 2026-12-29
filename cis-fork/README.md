@@ -461,6 +461,8 @@ Clear it to restore the earlier behavior. Alternatively, use a fresh
 DSN name with a matching DBC. See [connection policies](COMPATIBILITY.md#windows-dsn-connection-policies)
 and [acceptance evidence](tests/ORCAD-UNICODE-ACCEPTANCE.md).
 
+Start with the [Windows language and font guide](CAPTURE-LOCALES.md)
+for step-by-step checks, temporary font substitutions and rollback.
 See the [Capture CIS compatibility matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
 for Windows locale settings, fonts, searches and placement results across 14 code pages.
 

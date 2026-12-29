@@ -5,3 +5,10 @@
 *.db-shm
 *.dbc
 __pycache__/
+
+# Private Capture font trial state
+/cis-fork/tests/*-active.json
+/cis-fork/tests/*-active.writes
+/cis-fork/tests/*-active.undone
+/cis-fork/tests/verified-*.json
+/cis-fork/tests/verified-*.writes
