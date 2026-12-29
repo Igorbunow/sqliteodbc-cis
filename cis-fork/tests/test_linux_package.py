@@ -206,6 +206,14 @@ def main():
         folder = Path(tmp).resolve()
         package = shutil.copytree(args.package, folder / 'moved package')
         if args.manager == 'bundled':
+            if args.regression:
+                # A working driver can still ship a helper that rejects its own manager.
+                prefix = folder / 'private install'
+                subprocess.run([sys.executable, '-B', package / 'deploy-linux.py',
+                                '--prefix', prefix, 'install', package], check=True)
+                require((prefix / 'current/driver.so').resolve(strict=True) == prefix / PACKAGE / LIBRARY,
+                        'Private install did not activate the packaged driver')
+                print('PASS private install with packaged helper')
             # A separate client must resolve the relocated manager by SONAME.
             probe = "import ctypes, pathlib, sys; ctypes.CDLL('libodbc.so.2'); " \
                     "sys.exit(sys.argv[1] not in pathlib.Path('/proc/self/maps').read_text())"

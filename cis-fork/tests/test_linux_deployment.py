@@ -132,6 +132,19 @@ def deployment(home, package, previous, old, manager, bundled):
         else:
             require(not prefix.exists(), 'Rejected first install created a prefix')
 
+    # Keep the manifest valid so only the manager declaration causes the refusal.
+    invalid = shutil.copytree(package, home / 'invalid-manager')
+    info = invalid / 'build-info.txt'
+    original_info = info.read_text()
+    manager_line, = (line for line in original_info.splitlines() if line.startswith('manager='))
+    sums = invalid / 'SHA256SUMS'
+    original_sums = sums.read_text()
+    for replacement in ('manager=unixODBC-2.3.12-cis999', manager_line + '\n' + manager_line):
+        info.write_text(original_info.replace(manager_line, replacement))
+        sums.write_text(original_sums.replace(digest(package / info.name), digest(info)))
+        deploy('install', invalid, refusal='Unexpected manager')
+        rejected()
+
     # Recompute receipts so architecture errors are independent of checksum errors.
     arch, machine = target()
     other, foreign = ('arm64', b'\xb7\x00') if arch.startswith('amd64') else ('amd64', b'\x3e\x00')
