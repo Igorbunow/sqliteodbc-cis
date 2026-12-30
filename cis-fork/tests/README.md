@@ -106,8 +106,12 @@ columns and 30 lines, and a verified [Windows package](../../docs/BUILDING.md#bu
 with x64 and x86 CLIs and `0002-windows-console-input.patch` or its
 successor. No installation is needed. Use the SHA-256 of `SHA256SUMS`
 from your trusted build record. In the following examples substitute
-your package path and that digest. Run the command matching each shell
-from the source root, without a pipe or redirection.
+your package path and that digest. Run both commands from the source
+root in an interactive console without pipes or redirection. The runner
+starts the selected system shell (`cmd.exe` with AutoRun disabled or
+`powershell.exe` without profiles) in the same window and logs its
+command. The window title may still show the outer shell. Each run uses
+a verified temporary copy of the selected CLI and an in-memory database.
 
 ~~~bat
 py -3-64 -I -B -X utf8 cis-fork\tests\test_cli_keyboard.py cmd DIGEST --package "C:\test\windows" --logs "C:\test\logs"
@@ -119,7 +123,8 @@ py -3-64 -I -B -X utf8 cis-fork\tests\test_cli_keyboard.py powershell DIGEST --p
 
 Each invocation starts x64 followed by x86. At the first SQLite prompt
 press Enter on **three empty lines**, then type each line below. Press
-Enter after each. Only the Cyrillic SQL line may be pasted separately.
+Enter once after each line. After `SELECT 40`, type `+2;` at the
+continuation prompt. Only the Cyrillic SQL line may be pasted separately.
 
 ~~~text
 .version
@@ -131,8 +136,11 @@ SELECT 'Привет', length('Привет');
 .quit
 ~~~
 
-Check for nine single main prompts, a single continuation before `+2;`,
-`42`, `Привет|6` and `PLAIN_OK`. The last prompts should be plain.
+With exactly three empty inputs expect nine main prompts and one
+continuation. Confirm the expected bitness in `.version`, then `42`,
+`Привет|6` and `PLAIN_OK` in order. The last prompts should be plain.
+Extra empty Enters are counted separately. Check that each Enter gives
+one new prompt on its own line. Two prompts on one row fail the test.
 Save a screenshot before answering Y for correct output, N for a
 problem or R to repeat that architecture. Use `--arch x86` or `--arch x64`
 to repeat one case later. The runner checks console modes and inspects

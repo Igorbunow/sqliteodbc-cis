@@ -146,8 +146,23 @@ and x64 programs each produced nine single prompts in a Wine
 pseudoterminal. Multiline SQL, Cyrillic, Japanese, a surrogate pair,
 long lines and recovery after a deliberate SQL error passed.
 Redirected input, plain output and result escaping passed separately.
-The four operator keyboard runs in Windows and native ARM64 execution
-remain separate from these results.
+
+On Windows build 22622, the final elevated PowerShell run on 2026-12-30
+(14:15:15 UTC) passed visual review for both x64 and x86. The operator
+confirmed extra empty Enters between commands. Each prompt was on its
+own line. Both version lines matched the CLI bitness, multiline SQL
+returned `42`, Cyrillic returned `Привет|6`, and `.prompt --no-color`
+left plain prompts and `PLAIN_OK`. Both CLIs exited with code zero
+and restored the console modes. Both visual answers were Y.
+
+The final PowerShell log remains `OPEN` for screen inspection. The runner
+expected exactly nine main prompts and scanned only 32 rows. Its shell
+argument only labeled the run. The CMD-labeled screenshots show PowerShell,
+including an x86 session that exited before the SQL checks. The earlier
+syntax errors followed incomplete multiline input. The corrected sequence
+above passed. The revised runner explicitly launches the requested shell.
+Both CLIs passed a Wine `cmd.exe` pseudoterminal check with six empty
+main inputs. Native CMD on Windows and native ARM64 remain unverified.
 
 ## Windows 0.13.0-alpha.1 driver identity
 
