@@ -9,6 +9,11 @@ test station, with follow-up checks on 0.12.0-rc.1. They cover one
 legacy code page at a time. See the [results by language](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
 for search, Z placement, P linking and reopen evidence.
 
+For a visual check of the **field names** themselves, follow the
+[localized CAD examples](../docs/CAD.md#capture-language-examples).
+The [Russian walkthrough](../docs/capture/ru-RU.md) includes the wizard,
+a saved configuration, a query and two property tooltips.
+
 To generate just one catalog, select a single search term or reproduce
 a Windows session, use [the test procedure](tests/CAPTURE-TESTS.md).
 The [language index](unicode/INTERNATIONAL.md#language-index) covers

@@ -31,7 +31,8 @@ and how to keep the earlier `SQL_DRIVER_VER` for older applications.
 | Search across scripts, normalize text or choose a sorting rule | [Unicode SQL](cis-fork/unicode/README.md) and [client encodings](cis-fork/unicode/INTERNATIONAL.md) |
 | Search full text, query spatial indexes or inspect query plans | [SQLite features and examples](docs/SQLITE.md) |
 | Serve readers from a consistent published set of files | [Snapshot workflow and limits](cis-fork/tools/snapshot/README.md) |
-| Configure OrCAD Capture CIS or Altium Designer DbLib | [Create a two-row catalog by hand](docs/CAD.md) · [Application guide](docs/APPLICATIONS.md) · [Capture language matrix](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) |
+| Configure OrCAD Capture CIS or Altium Designer DbLib | [Create a two-row catalog by hand](docs/CAD.md) · [Application guide](docs/APPLICATIONS.md) |
+| Use localized fields in Capture CIS | [Examples by language](docs/CAD.md#capture-language-examples) · [Russian column names and screenshots](docs/capture/ru-RU.md) · [Capture language matrix](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) |
 
 ## Choose a package
 

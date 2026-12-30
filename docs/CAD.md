@@ -7,14 +7,35 @@ component table, two rows and a read-only User DSN. First check browsing.
 Capture uses an additional empty service table. Placement also needs a
 real schematic symbol. Altium browsing needs no component library.
 No test scripts, previous DBC, template DbLib or production database
-are required.
+are required. For your first run, [create the table](#create-the-table),
+[register the DSN](#register-a-user-dsn) and follow the
+[Capture wizard](#capture-cis) or [Altium setup](#altium-designer).
 
 | Client | Database | DSN | Client file |
 | --- | --- | --- | --- |
-| [OrCAD Capture CIS](#capture-cis) | `capture.db` | `DemoCapture` | `DemoCapture.DBC` |
+| [OrCAD Capture CIS](#capture-table) | `capture.db` | `DemoCapture` | `DemoCapture.DBC` |
 | [Capture with PSpice and a document link](#full-capture-example) | `capture-full.db` | `DemoCaptureFull` | `DemoCaptureFull.DBC` |
-| [Capture with Cyrillic column names](#cyrillic-column-names) | `capture-ru.db` | `DemoCaptureRU` | `DemoCaptureRU.DBC` |
-| [Altium Designer](#altium-designer) | `altium.db` | `DemoAltium` | `DemoAltium.DbLib` |
+| [Altium Designer](#altium-table) | `altium.db` | `DemoAltium` | `DemoAltium.DbLib` |
+
+<a id="cyrillic-column-names"></a>
+
+## Capture language examples
+
+For a catalog with localized **column names**, follow one complete guide
+below. Each uses its own database, DSN and DBC. You can start there
+without creating an English example.
+
+| Language and Windows locale | Create the catalog | Compare with Capture |
+| --- | --- | --- |
+| Русский · Russian · ru-RU · CP1251 | [Enter the rows by hand or load the SQL](capture/ru-RU.md#create-the-database) | [Wizard and DBC](capture/ru-RU.md#map-the-fields) · [Search](capture/ru-RU.md#search-the-catalog) · [Properties and tooltips](capture/ru-RU.md#inspect-the-parts) |
+
+For multilingual **values** under the standard field names, see the
+[Capture results by code page](../cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix).
+To reproduce one of those checks, [pick a locale and query](../cis-fork/tests/CAPTURE-TESTS.md).
+Use the [locale and font guide](../cis-fork/CAPTURE-LOCALES.md) if characters
+are missing or change when a field loses focus.
+
+## Create the table
 
 Use a current [Windows package](PLATFORMS.md#feature-requirements) matching
 the application's architecture. The menu names below follow Capture CIS
@@ -22,8 +43,6 @@ the application's architecture. The menu names below follow Capture CIS
 to, open PowerShell. Locate the packaged `sqlite3.exe` or use a local
 SQLite shell. If a name below already exists, use a fresh folder and
 unique names throughout. Do not overwrite a DSN or design.
-
-## Create the table
 
 Start the shell for **one** database. Replace the executable path with
 your own and keep the quotes. The example assumes your working directory
@@ -45,7 +64,7 @@ block only once, without copying the prompt.
 
 A graphical SQLite editor works too. Create the
 empty database, execute the SQL as a script and commit the changes.
-The examples deliberately use ASCII so that code pages do not affect
+The examples on this page use ASCII so that code pages do not affect
 this first check.
 
 ### Capture table
@@ -106,48 +125,6 @@ For actual model use, choose identifiers from your installed libraries
 and verify the part in PSpice separately. See the
 [OrCAD CIS guide on property roles](https://www.rose-hulman.edu/class/ee/hoover/Orcad%20Lite%209.2%20Schematic%20Drawing%20and%20Simulation/Orcad%20Lite%209.2%20Freeware%20Installation%20Disk/document/cisug.pdf#page=53).
 
-### Cyrillic column names
-
-This optional test isolates how **Configure Database** displays column
-names. It needs no design, placement or simulation. Keep the English
-database, DSN and DBC intact. Use a Windows system with the
-[Russian ANSI code page](../cis-fork/CAPTURE-LOCALES.md) (1251) for
-comparison with the OrCAD preset. Changing the console code page does
-not change the ANSI code page used by Capture.
-
-1. Save the [UTF-8 SQL script](examples/capture-ru.sql) as `capture-ru.sql`.
-   Prepare your own `demo.txt` as in the full example. Edit both file paths
-   in the SQL if necessary, preserving UTF-8. In the same directory open
-   a **new** `capture-ru.db` with the shell command above. Check `.databases`
-   and `.tables` first. At the SQLite prompt run `.read capture-ru.sql`
-   once, then `.quit`. Do not run either English SQL block on this file.
-2. Create a separate **DemoCaptureRU** User DSN with the Capture settings
-   below. Select only **Component** in a new configuration. The script
-   creates **TMPPRTS** as well. Use the following source columns in the
-   [same wizard](#capture-cis). Retain the English design names where
-   editable so you can distinguish source names from destination names.
-
-| Page | Table property name | Role or setting | Design name |
-| --- | --- | --- | --- |
-| 3 | Номер | Part_Number | PartNumber |
-| 3 | Номинал | Value, only key | Value |
-| 4 | Тип | Part_Type | PartType |
-| 4 | Символ | Schematic_Part, transfer off | Leave blank |
-| 5 | Корпус | PCB_Footprint | PCB Footprint |
-| 5 | Модель | PSpice_Model | PSpiceModel |
-| 6 | Описание | Normal | Description |
-| 6 | Примечание | Normal | Note |
-| 6 | Документ | Normal, only browsable field | Datasheet |
-
-3. Capture page 6 with all nine **Table Property Name** entries visible.
-   Enable transfer for every field except **Символ**. On page 7 choose
-   **Документ** alone. Use **Номинал** for the page 9 key. Disable automatic
-   temporary numbering, save **DemoCaptureRU.DBC**, reopen it and widen the
-   **Part Database** columns. Check each name against the table. Report
-   question marks, truncated labels and incorrect characters separately.
-   Use the [offline check](#inspect-a-saved-mapping) to compare the stored
-   names. A correct XML string alone cannot establish correct rendering.
-
 ### Altium table
 
 This is a shortened [DbLib fixture](../cis-fork/tests/test_altium_dblib.py).
@@ -193,7 +170,7 @@ See [screenshots of General and Compatibility](WINDOWS-GUI.md#general) for the c
    the corresponding **existing** file. Check **Do not create database**
    and **Open read-only**. Click **Test database**. This tests file
    access. The client steps below test the actual ODBC connection.
-3. On **Compatibility** choose **OrCAD CIS** for any Capture example or
+3. On **Compatibility** choose **OrCAD CIS** for Capture or
    **Altium Designer (DbLib)** for DemoAltium. Read the preview and
    confirm with **Yes**. Leave Unicode search off. Return to General
    and verify **both** checkboxes and the path before clicking **OK**.
@@ -225,9 +202,9 @@ wizard pages for each selected table.
 Open a disposable project with a blank schematic. Record the current CIS
 configuration for rollback. Choose **Options → CIS Configuration → New**.
 
-1. Select the DSN for your example. Use **DemoCapture** for the starter,
-   **DemoCaptureFull** for the full example or **DemoCaptureRU** with
-   the [Cyrillic mapping](#cyrillic-column-names).
+1. Select **DemoCapture** for the starter or **DemoCaptureFull** for
+   the full example. For **DemoCaptureRU**, follow the separate
+   [Cyrillic mapping](capture/ru-RU.md#map-the-fields) from here.
 2. Check **Component** only. Look for **TMPPRTS exists** below the list.
    Capture may hide this service table from the selection list. If the
    wizard reports that it does not exist, see

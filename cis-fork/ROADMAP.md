@@ -37,8 +37,10 @@ The small tables passed the [ODBC check](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-01
 confirm both clients read the sample rows after reopening their documents.
 The [full Capture run](tests/WINDOWS-ACCEPTANCE.md#full-capture-configuration)
 preserved both model identifiers with TMPPRTS present and read-only access.
-Check [Cyrillic source column names](../docs/CAD.md#cyrillic-column-names)
-in the wizard and the saved DBC independently.
+The [Russian walkthrough](../docs/capture/ru-RU.md) verifies nine
+Cyrillic source names in the wizard and saved DBC, plus a Contains
+search and two property tooltips on CP1251. Record each additional
+locale's column names independently of existing value tests.
 
 ### Core work in order
 

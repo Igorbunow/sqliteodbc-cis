@@ -71,6 +71,22 @@ class SavedDocumentTests(unittest.TestCase):
                 checker['capture'](ET.tostring(cfg), 'demo', True, cyrillic=True)
         self.assertIn('Datasheet transfer on', log.getvalue())
 
+    def test_russian_design_properties(self):
+        cfg = ET.fromstring(dbc(True, True))
+        fields = cfg.findall('.//DbFieldDef')
+        destinations = ['Номер', 'Тип', '', 'PCB Footprint', 'Value', 'Описание',
+                        'Примечание', 'Модель', 'Документ']
+        for field, source, target in zip(fields, checker['CYRILLIC'], destinations):
+            field.find('DBFieldName').text = source
+            field.find('FieldName').text = target
+            field.find('Ignore').text = '0' if target else '1'
+        with redirect_stdout(StringIO()) as log:
+            checker['capture'](ET.tostring(cfg, encoding='utf-8'), 'demo', True, cyrillic=True)
+            self.assertIn('Browsable: Документ', log.getvalue())
+            fields[5].find('FieldName').text = 'Примечание'
+            with self.assertRaisesRegex(ValueError, 'Description'):
+                checker['capture'](ET.tostring(cfg, encoding='utf-8'), 'demo', True, cyrillic=True)
+
     def test_bad_dbc(self):
         for before, after in [(b'>demo<', b'>wrong<'), (b'>PCB Footprint<', b'>Footprint<'),
                               (b'<Ignore>0', b'<Ignore>1'), (b'<Key>1', b'<Key>0'),

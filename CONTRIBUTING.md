@@ -59,3 +59,22 @@ needed. Derive paths and build versions from the checkout or package.
 Run the [documentation checks](cis-fork/tests/README.md#start-without-an-installed-driver)
 and exercise the commands against disposable data. Preserve standalone
 Windows and Linux instructions when moving source-tree documentation.
+
+### Add a Capture language example
+
+Use the [Russian example](docs/capture/ru-RU.md) as a guide. Add one row
+to [Capture language examples](docs/CAD.md#capture-language-examples) and
+link the page from [the index](docs/README.md). Keep the starter short.
+
+- Put the walkthrough in `docs/capture/<locale>.md`, its UTF-8 SQL under
+  `docs/examples/` and original screenshots in `docs/images/cad/<locale>/`.
+  Name the Windows locale in its own script and record the active ANSI
+  code page. Give the example a unique file, DSN and DBC.
+- Include the schema, two rows, file import and manual entry instructions.
+  State the source names and the actual design destinations. Test a filter
+  that returns one known row. Compare column labels, stored DBC names, cells
+  and tooltips separately. Record untested steps in the acceptance report.
+- Check that the SQL and manual rows agree in `test_documentation.py`.
+  Use disposable data and remove private paths, unrelated DSNs and project
+  details from view before taking screenshots. Link both useful views of
+  a scrolled list and keep just one copy of identical images.

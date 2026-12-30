@@ -174,12 +174,38 @@ The `full` controller stopped **after** the ODBC checks because it
 forbade copying Datasheet to the schematic. The corrected document
 checker accepts a named transfer or a catalog-only link, requires the
 document to be the only browsable field and checks the exact model role.
-Offline replay on the returned full DBC passed. The subsequent `clean`
-reported DemoCapture still registered. Cleanup is operator-controlled
-and remains unconfirmed. The [Cyrillic variant](../../docs/CAD.md#cyrillic-column-names)
-returned all nine names in SQLColumns and result metadata, the Cyrillic
-primary key and both rows through the Linux amd64 system and bundled
-managers. Native wizard rendering and saved Cyrillic names remain open.
+Offline replay on the returned full DBC passed. At 09:11 UTC the revised
+`full` check also passed on the native station with both transfers on.
+
+### Russian column names in Capture CIS
+
+[Walkthrough and screenshots](../../docs/capture/ru-RU.md) · [UTF-8 source](../../docs/examples/capture-ru.sql)
+
+The separate **DemoCaptureRU** run used Windows build 22622, ANSI CP1251,
+Capture CIS and the same installed x64 Alpha.1 driver on 2026-12-30.
+Linux amd64 first returned all nine names and both rows through the system
+and bundled managers. On Windows, `check-ru` at 09:13 UTC and `ru` at 09:32
+both verified the read-only connection, SQLColumns, result metadata, the
+primary key **Номер**, both complete rows and an empty TMPPRTS.
+
+| Check | Observation |
+| --- | --- |
+| Database | The original and returned file matched SHA-256 `93c915bb8aec85a61082ffdce4dadea62e47b127828b31769dbb64aa2f2ff50d`. All nine fields reported SQL_VARCHAR (12), size 64. |
+| Wizard and configuration | Pages 3–9 and Part Database displayed the expected Cyrillic names. Both views of the scrollable visibility list were reviewed. |
+| Saved DBC | All nine source names matched the SQL file in order. Eight properties transferred, including six Russian names and two English destinations. Символ supplied the symbol only. Номинал was the linking key and Документ the only browsable property. Automatic temporary numbering was off. |
+| Search | The ОПИСАНИЕ Contains Точный filter returned only R-010. The grid also showed unused headings. The populated values matched the selected row. |
+| Property Editor | R24 showed R-010, 10k, RES_0603 and DEMO_R10K. R25 showed R-047, 47k, RES_0805 and DEMO_R47K. Both showed Проверка ё, Резистор and the document path. The description tooltips matched Точный 10к and Обычный 47к. |
+
+The manual entry table matched all 18 stored values in the published
+SQL example. Loading the UTF-8 file with the documented SQLite CLI
+commands on Linux amd64 and under Wine with the x86 and x64 shells
+returned both expected rows. Integrity, empty TMPPRTS and the Точный
+substring check passed in each fresh database.
+
+The screenshots establish the displayed text during this run. A separate
+save and reopen of the Russian design, opening the link and running a
+simulation were not verified. The final name check reported all four demo
+DSNs still registered. It made no changes. Cleanup remains pending.
 
 ### Repeat the manager probe on native Windows
 

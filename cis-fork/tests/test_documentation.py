@@ -138,21 +138,42 @@ class DocumentationTests(unittest.TestCase):
 
     def test_cyrillic_capture_example(self):
         sql = (ROOT / 'docs/examples/capture-ru.sql').read_text(encoding='utf-8')
-        guide = (ROOT / 'docs/CAD.md').read_text(encoding='utf-8')
+        guide = (ROOT / 'docs/capture/ru-RU.md').read_text(encoding='utf-8')
         columns = 'Номер Тип Символ Корпус Номинал Описание Примечание Модель Документ'.split()
+
+        def table(header):
+            block, = [part for part in guide.split('\n\n') if part.startswith('| ' + header + ' |')]
+            return [[cell.strip() for cell in line.strip('|').split('|')]
+                    for line in block.splitlines()[2:]]
+
+        manual = table('Column')
+        mapping = table('Table property name')
+        self.assertEqual([row[0] for row in manual], columns)
+        self.assertEqual([row[0] for row in mapping], columns)
+        self.assertEqual([row[2] for row in mapping], [
+            'Номер', 'Тип', 'Leave blank', 'PCB Footprint', 'Value', 'Описание',
+            'Примечание', 'Модель', 'Документ'])
         with closing(sqlite3.connect(':memory:')) as db:
             db.executescript(sql)
             fields = db.execute('PRAGMA table_info(Component)').fetchall()
             self.assertEqual([r[1] for r in fields], columns)
             self.assertEqual([r[1] for r in fields if r[5]], ['Номер'])
             self.assertTrue(all(r[2] == 'VARCHAR(64)' for r in fields))
+            self.assertEqual([r[1] for r in fields if r[3]], ['Номер', 'Номинал'])
+            self.assertEqual([r[1:3] for r in db.execute('PRAGMA table_info(TMPPRTS)')],
+                             [(n, 'VARCHAR(64)') for n in
+                              ('TMPPRTNO', 'RELPRTNO', 'USERNAME', 'CREATETIME')])
             self.assertEqual(db.execute('SELECT count(*) FROM TMPPRTS').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT * FROM Component ORDER BY Номер').fetchall(),
+                             [tuple(row[i] for row in manual) for i in (1, 2)])
+            self.assertEqual(db.execute(
+                "SELECT Номер FROM Component WHERE Описание LIKE '%Точный%'"
+            ).fetchall(), [('R-010',)])
             rows = db.execute('SELECT Номер,Описание,Примечание,Модель FROM Component ORDER BY Номер')
             self.assertEqual(rows.fetchall(), [
                 ('R-010', 'Точный 10к', 'Проверка ё', 'DEMO_R10K'),
                 ('R-047', 'Обычный 47к', 'Проверка ё', 'DEMO_R47K')])
             for name in columns:
-                self.assertIn('| ' + name + ' |', guide)
                 self.assertEqual(name.encode('cp1251').decode('cp1251'), name)
 
     def test_settings_reference(self):
