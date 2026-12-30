@@ -49,13 +49,50 @@ checks for a statement handle here. The same check appears in the
 This explains the early allocation error. Keep using the standard
 connection handle in the test.
 
-### Native comparison pending
+### Native Windows and Wine comparison
 
-Repeat the same kit on the installed Alpha.3 drivers. Keep the
-[earlier Windows release fault](../COMPATIBILITY.md#windows-shared-ard-lifetime)
-separate from the Wine allocation failure. The original Alpha.3 cycle
-did not test implicit release through the native manager. A direct pass
-does not establish manager behavior.
+Native run `20261230T204844.637109Z` used the Alpha.4 clients from
+`80556a1` on Windows build 22622 with Python 3.14.11 and both installed
+Alpha.3 drivers. The x86 and x64 manager files reported version
+`6.2.22621.1`. The session was elevated. The launcher verified the two
+DLL hashes before and after the run. The plan and DLL hashes matched
+the [Wine run](#wine-10-on-debian).
+
+All 18 children reported a result on each system. **Windows passed
+16/18. Wine 10 passed 10/18.** Each row below applies to both x86 and
+x64. The two Windows exceptions occurred in separate test processes.
+
+| Cases per architecture | Windows | Wine 10 |
+| --- | --- | --- |
+| Direct W version, manager W version and ANSI manager control | All three cases passed | All three cases passed |
+| Manager ANSI version alone and after W | Both passed | Both timed out at the ANSI version query |
+| Direct ARD with and without prior detachment | Both passed | Both passed |
+| Manager ARD with prior detachment | Passed | Descriptor allocation failed before attachment |
+| Manager ARD without prior detachment | Access violation on the first statement after release | Descriptor allocation failed before attachment |
+
+On Windows `SQL_DRIVER_VER` was `00.13.0000` with 10 ANSI bytes and
+20 W bytes, including W followed by ANSI on one connection. The ANSI
+control requested `SQL_ODBC_VER`, a different value. These tests do
+not exercise the separate ANSI diagnostic field length exceptions.
+
+In both failing Windows children the original array sizes were 2 and 3.
+Both statements saw 4 while sharing an application row descriptor (ARD).
+`SQLFreeHandle` returned success. The last marker was
+`STEP restore statement 1`, immediately before
+`SQLGetStmtAttrW(SQL_ATTR_ROW_ARRAY_SIZE)`. Both exited with
+[access violation `0xC0000005`](https://learn.microsoft.com/en-us/shows/inside/c0000005)
+before reporting the first restored size or executing any SQL. With
+explicit detachment, and on both direct paths, the sizes returned to
+2 and 3, both statements fetched the expected values 17 and 23, and
+cleanup passed.
+
+This reproduces the [managed release problem](../COMPATIBILITY.md#windows-shared-ard-lifetime)
+on both architectures. The new logs identify the last operation without
+a fault stack. They do not identify the faulty component. Keep the
+driver's automatic restoration and the client workaround. Compare a
+different Windows manager build or an independent driver before
+attributing the failure. Wine's allocation failure cannot validate
+the Windows release path.
 
 ## Windows 0.13.0-alpha.3 package pair
 

@@ -556,13 +556,15 @@ For a shared application row descriptor, track each successful attachment.
 Before freeing it, call SQLSetStmtAttr(stmt, SQL_ATTR_APP_ROW_DESC,
 SQL_NULL_HDESC, 0) on each still-associated statement, including on early
 exit. If detachment fails, resolve the error before freeing the descriptor.
-With two associations left on Windows x64, SQLFreeHandle succeeded but
-the first attached statement faulted on reuse through the Driver Manager.
-The workaround requires client cooperation. Implicit release remains open.
+The [Windows x86 and x64 comparison](tests/WINDOWS-ACCEPTANCE.md#native-windows-and-wine-comparison)
+on build 22622 confirmed this workaround. With two associations left,
+`SQLFreeHandle` succeeded but reading the first statement's row array
+size through the manager faulted on both architectures. Both direct
+paths passed. Implicit release through the manager remains open.
 
-Reproduced with Windows x64 Driver Manager 03.81.22621.0000 in a native
-client without SQL or column bindings. The failing SQLGetStmtAttrW stack
-shows ODBC32 calling ntdll without a CIS driver frame. Earlier direct
+An earlier native x64 client reproduced the failure without SQL or
+column bindings on Driver Manager 03.81.22621.0000. Its failing
+SQLGetStmtAttrW stack shows ODBC32 calling ntdll without a CIS driver frame. Earlier direct
 checks confirmed restoration of both automatic ARDs. This localizes the
 failure to the manager call path, while the underlying cause remains
 unconfirmed. Keep standard driver release semantics. Other Windows
