@@ -26,17 +26,19 @@ rollback. The [0.12.0 results](#stable-0120-handoff) are the baseline.
 The driver and SQLite shell are unchanged in Alpha.3. The
 [native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-cycle-and-interrupted-regression)
 preserved the same temporary User DSN and database through all three
-transitions. Resume the interrupted suite at the international checks.
+transitions. The [remaining checks](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed)
+passed without reinstalling. The next investigations cover shared row
+descriptors and the Wine ANSI version query.
 
 | Milestone | Delivered | Still to verify |
 | --- | --- | --- |
 | Alpha.1, steps 1 and 2 | [Getting started with CAD](../docs/CAD.md), driver identification and the compatibility switch on [Linux](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries) | Investigate the separate Wine ANSI timeout. |
 | Alpha.2, step 3 and [shell fixes](#alpha2-windows-sqlite-shell) | [Diagnostic probe](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe) and versioned SQLite patches. The Alpha.2.1 qualification build passed [ten Linux startup checks](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha21-package-startup) and the [installed Windows console checks](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha21-combined-package). | The native upgrade was one-way. Step 4 moved to Alpha.3. |
-| Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | All four native reads passed. [Finish the remaining checks](tests/WINDOWS-TRANSITIONS.md#recovery) on the installed candidate. |
+| Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | All four native reads and the [continuation](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed) passed in an elevated session. Standard-user acceptance remains open. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
-the successful uninterrupted cycle. After the remaining checks, prioritize the [compatibility investigations](#compatibility-investigations)
+the successful uninterrupted cycle. Prioritize the [compatibility investigations](#compatibility-investigations)
 and keep the [RC matrix](#platform-and-release-decisions) separate from
 these targeted checks.
 

@@ -7,7 +7,7 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
 
 ## Windows 0.13.0-alpha.3 package pair
@@ -89,8 +89,8 @@ matched the candidate above. The controller omitted the new pair from
 the combined-package lookup. The test consequently searched the root
 of the manifest for `sqlite3odbc-cis.dll` instead of using
 `x64/sqlite3odbc-cis.dll`. Offline reproduction with the original
-kit and the real DLL confirmed the error. The international suite and
-subsequent runtime checks still need a separate result on Alpha.3.
+kit and the real DLL confirmed the error. The [continuation](#native-alpha3-acceptance-completed)
+used the same installed driver.
 
 The corrected test controller passed offline replay with both actual
 trial installations. Eight additional cases covered
@@ -99,7 +99,32 @@ and elevated account. Only the intact candidate reached the remaining
 checks. A missing installation, the previous version and a changed DLL
 all stopped without a wizard. Separate lookup tests accepted the expected
 x64 payload and rejected an x86 registration or a substituted DLL.
-These simulations do not replace the remaining Windows run.
+The native continuation followed the offline replay.
+
+### Native Alpha.3 acceptance completed
+
+**Pass across two runs.** The [first run](#native-alpha3-cycle-and-interrupted-regression)
+established the uninterrupted upgrade, rollback and return. The second
+run on 2026-12-30 UTC completed the remaining checks on that installation
+without setup or removal. Keep both logs. The second run alone does not
+prove the transition.
+
+| Evidence | Result |
+| --- | --- |
+| Controller | Signed test revision `e88b47be9d16c2bae5a628f63aeec7f84e4e4d2f`, [resume-international](WINDOWS-TRANSITIONS.md#recovery), plan SHA-256 `8ac7e4abdbf604028687781096412d41243f8880b41773df1191d7341792627b` |
+| Station | `20261230T202218.563189Z`, Windows 22622, 64-bit Python 3.14.11, elevated, ACP 1251 and Russian regional format |
+| Installed package | Same Alpha.3 build `1cdb48d`, both registered DLLs and uninstaller matched, all 17 files and component mask 31 verified |
+| International | `20261230T202219.478875Z`, 70 samples and 33 comparison pairs through direct W and manager W/A with StepAPI off and on. Custom settings, StrictOEMCP isolation and eight active code page cases passed. |
+| Runtime | x86 and x64 manager A/W with both StepAPI settings. All 38 x64 stages and 42 process recovery cases passed. The 92 runtime inputs were unchanged. |
+| Diagnostics and CLI | All three x64 reports matched the installed revision and `00.13.0000`. Both file modes verified metadata, Unicode, exact BIGINT, commit, rollback and cleanup. Both installed CLIs passed pipes, multiline input and escaping. |
+| UI | `20261230T202837.518688Z`, English desktop at 120 system DPI. Both architectures passed system ICU comparisons. The original language setting was restored. All six English automatic and German Settings captures showed readable text and complete controls for the x64 DSN dialog and x86/x64 DBC tools. |
+
+Review of 142 logs found no unexpected failures. The three known
+Windows ANSI diagnostic length exception counts remained 6, 9 and 42.
+Automatic fallback on an unsupported display language, additional DPI
+settings and standard-user access remain outside this run. The shared
+descriptor tests here used the documented manager workaround. Implicit
+release through the manager remains a separate investigation.
 
 ## Windows 0.13.0-alpha.2.1 combined package
 
