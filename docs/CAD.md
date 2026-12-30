@@ -13,6 +13,7 @@ are required.
 | --- | --- | --- | --- |
 | [OrCAD Capture CIS](#capture-cis) | `capture.db` | `DemoCapture` | `DemoCapture.DBC` |
 | [Capture with PSpice and a document link](#full-capture-example) | `capture-full.db` | `DemoCaptureFull` | `DemoCaptureFull.DBC` |
+| [Capture with Cyrillic column names](#cyrillic-column-names) | `capture-ru.db` | `DemoCaptureRU` | `DemoCaptureRU.DBC` |
 | [Altium Designer](#altium-designer) | `altium.db` | `DemoAltium` | `DemoAltium.DbLib` |
 
 Use a current [Windows package](PLATFORMS.md#feature-requirements) matching
@@ -105,6 +106,48 @@ For actual model use, choose identifiers from your installed libraries
 and verify the part in PSpice separately. See the
 [OrCAD CIS guide on property roles](https://www.rose-hulman.edu/class/ee/hoover/Orcad%20Lite%209.2%20Schematic%20Drawing%20and%20Simulation/Orcad%20Lite%209.2%20Freeware%20Installation%20Disk/document/cisug.pdf#page=53).
 
+### Cyrillic column names
+
+This optional test isolates how **Configure Database** displays column
+names. It needs no design, placement or simulation. Keep the English
+database, DSN and DBC intact. Use a Windows system with the
+[Russian ANSI code page](../cis-fork/CAPTURE-LOCALES.md) (1251) for
+comparison with the OrCAD preset. Changing the console code page does
+not change the ANSI code page used by Capture.
+
+1. Save the [UTF-8 SQL script](examples/capture-ru.sql) as `capture-ru.sql`.
+   Prepare your own `demo.txt` as in the full example. Edit both file paths
+   in the SQL if necessary, preserving UTF-8. In the same directory open
+   a **new** `capture-ru.db` with the shell command above. Check `.databases`
+   and `.tables` first. At the SQLite prompt run `.read capture-ru.sql`
+   once, then `.quit`. Do not run either English SQL block on this file.
+2. Create a separate **DemoCaptureRU** User DSN with the Capture settings
+   below. Select only **Component** in a new configuration. The script
+   creates **TMPPRTS** as well. Use the following source columns in the
+   [same wizard](#capture-cis). Retain the English design names where
+   editable so you can distinguish source names from destination names.
+
+| Page | Table property name | Role or setting | Design name |
+| --- | --- | --- | --- |
+| 3 | Номер | Part_Number | PartNumber |
+| 3 | Номинал | Value, only key | Value |
+| 4 | Тип | Part_Type | PartType |
+| 4 | Символ | Schematic_Part, transfer off | Leave blank |
+| 5 | Корпус | PCB_Footprint | PCB Footprint |
+| 5 | Модель | PSpice_Model | PSpiceModel |
+| 6 | Описание | Normal | Description |
+| 6 | Примечание | Normal | Note |
+| 6 | Документ | Normal, only browsable field | Datasheet |
+
+3. Capture page 6 with all nine **Table Property Name** entries visible.
+   Enable transfer for every field except **Символ**. On page 7 choose
+   **Документ** alone. Use **Номинал** for the page 9 key. Disable automatic
+   temporary numbering, save **DemoCaptureRU.DBC**, reopen it and widen the
+   **Part Database** columns. Check each name against the table. Report
+   question marks, truncated labels and incorrect characters separately.
+   Use the [offline check](#inspect-a-saved-mapping) to compare the stored
+   names. A correct XML string alone cannot establish correct rendering.
+
 ### Altium table
 
 This is a shortened [DbLib fixture](../cis-fork/tests/test_altium_dblib.py).
@@ -150,7 +193,7 @@ See [screenshots of General and Compatibility](WINDOWS-GUI.md#general) for the c
    the corresponding **existing** file. Check **Do not create database**
    and **Open read-only**. Click **Test database**. This tests file
    access. The client steps below test the actual ODBC connection.
-3. On **Compatibility** choose **OrCAD CIS** for either Capture example or
+3. On **Compatibility** choose **OrCAD CIS** for any Capture example or
    **Altium Designer (DbLib)** for DemoAltium. Read the preview and
    confirm with **Yes**. Leave Unicode search off. Return to General
    and verify **both** checkboxes and the path before clicking **OK**.
@@ -161,20 +204,37 @@ See [screenshots of General and Compatibility](WINDOWS-GUI.md#general) for the c
 
 ## Capture CIS
 
-These are original Windows screenshots of the **seven-column starter**.
-The full example adds two columns. Its model mapping still needs native
-confirmation. The steps refer to the page numbers in Database Configuration.
-Some versions repeat pages for each selected table.
+These native Windows screenshots show the **seven-column starter** and
+**nine-column full example**. The test folder in the screenshots is
+illustrative. Use the absolute paths you chose. Some versions repeat
+wizard pages for each selected table.
+
+<details>
+<summary>See the full example's read-only DSN, OrCAD preset and connection test</summary>
+
+![DemoCaptureFull with Do not create database and Open read-only enabled](images/cad/capture-full-dsn.png)
+
+![OrCAD CIS preset with ANSI metadata and the saved read-only setting still in force](images/cad/capture-preset.png)
+
+![A successful read-only connection and readable database schema](images/cad/capture-readonly-test.png)
+
+</details>
 
 ### Select the table and roles
 
 Open a disposable project with a blank schematic. Record the current CIS
 configuration for rollback. Choose **Options → CIS Configuration → New**.
 
-1. Select **DemoCapture** or **DemoCaptureFull** for the corresponding file.
-2. Select **Component** only. Leave **TMPPRTS** unchecked. It is a service
-   table. If the wizard reports that it does not exist, see
+1. Select the DSN for your example. Use **DemoCapture** for the starter,
+   **DemoCaptureFull** for the full example or **DemoCaptureRU** with
+   the [Cyrillic mapping](#cyrillic-column-names).
+2. Check **Component** only. Look for **TMPPRTS exists** below the list.
+   Capture may hide this service table from the selection list. If the
+   wizard reports that it does not exist, see
    [the read-only check](#capture-reports-a-read-only-database) before continuing.
+
+![Step 2 with Component selected and TMPPRTS present](images/cad/capture-service-table.png)
+
 3. Map **Part_Number → PartNumber** and **Value → Value**.
 
 ![Capture step 3 with PartNumber and Value selected](images/cad/capture-number-value.png)
@@ -189,6 +249,8 @@ configuration for rollback. Choose **Options → CIS Configuration → New**.
    transfer page supplies a different design property name.
 
 ![Capture step 5 for the starter with only PCB_Footprint selected](images/cad/capture-footprint.png)
+
+![Full example with both PCB_Footprint and PSpice_Model mapped on page 5](images/cad/capture-model.png)
 
 ### Transfer, links and visibility
 
@@ -206,15 +268,25 @@ configuration for rollback. Choose **Options → CIS Configuration → New**.
 | Value | Normal | Yes | Value |
 | Description | Normal | Yes | Description |
 | Note | Normal | Yes, optional in starter | Note |
-| PSpiceModel (full only) | PSpice_Model | Enable if offered | Keep the name supplied by Capture |
-| Datasheet (full only) | Normal | No | Leave blank |
+| PSpiceModel (full only) | PSpice_Model | Yes | PSpiceModel |
+| Datasheet (full only) | Normal | Yes for a path on the part | Datasheet |
 
 ![Capture step 6 with six starter properties transferred and SchematicPart off](images/cad/capture-transfer.png)
+
+For the full example, transfer eight properties. Leave out the symbol
+selector **SchematicPart**. The **Datasheet** checkbox on this page copies
+the path to the schematic. Clear it if the link belongs only in the catalog.
+The next page controls which values Capture treats as links.
+
+![Step 6 with PSpiceModel and Datasheet both transferred](images/cad/capture-full-transfer.png)
 
 7. **Browsable Properties** assigns links to external files. Leave
    **every box clear** for the starter. For the full example select
    **Datasheet only**. Do not mark part numbers, descriptions, model names
    or ordinary text as file links. You can still see them in CIS Explorer.
+
+![Step 7 with only Datasheet marked as a link](images/cad/capture-link.png)
+
 8. **Visibility** controls text drawn beside a symbol. For a compact
    schematic show **Value** only. The example below also shows the
    footprint and description. A dash is a separate state in this UI.
@@ -236,6 +308,13 @@ click **OK**, reopen the configuration and verify the active source.
 Expect SQL_VARCHAR (12), length 64 for each component column. Rebuild a
 stale DBC after schema changes.
 
+![Administrative Preferences with automatic temporary part numbering disabled](images/cad/capture-numbering.png)
+
+The completed full example has **Value** as its only key, **Datasheet**
+as its only browsable property and **PSpiceModel** with type **PSpice_Model**.
+
+![Full Part Database configuration with all nine columns and their roles](images/cad/capture-full-config.png)
+
 ### Capture reports a read-only database
 
 ![Earlier wizard run showing TMPPRTS does not exist on step 2](images/cad/capture-missing-tmpprts.png)
@@ -248,6 +327,9 @@ code `8` confirm a refused write. A saved DBC can still exist. Check
 The log alone does not identify the attempted SQL. Keep the DSN read-only.
 For an old starter without the service table, recreate the example in a
 new folder using the current SQL. Leave existing catalogs untouched.
+In the [full example run](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#full-capture-configuration)
+the warning did not recur with the service table present, automatic
+numbering off and the same read-only protection.
 
 ### Verify the result
 
@@ -255,6 +337,9 @@ new folder using the current SQL. Leave existing catalogs untouched.
    Component → Resistor**. Check both part numbers. In **Query**, set
    **Description → Contains → Precision** and run. Only **R-010** should
    remain. Clear the query and check both rows again.
+
+![Query for Description containing Precision returns only R-010](images/cad/capture-filter.png)
+
 2. In the full example compare both **PSpiceModel** values and the
    **Datasheet** path. Test the link only with your own local text file.
    Record the actual property or implementation field used by Capture.
@@ -271,8 +356,20 @@ new folder using the current SQL. Leave existing catalogs untouched.
 
 ![Property Editor with R-010, 10k, RES_0603 and the two extra properties](images/cad/capture-properties.png)
 
-This screenshot shows a placed part before a verified reopen. Check
-persistence separately. The footprint names are illustrative. Report
+The image above shows the starter. For the full example compare the
+reopened properties below. **R20** and **R21** are schematic references
+assigned during the test. Your reference numbers may differ.
+
+| Z placement, R-010 | P placement followed by linking, R-047 |
+| --- | --- |
+| ![R20 after reopening, with DEMO_R10K and the full local document path](images/cad/capture-z-reopened.png) | ![R21 after reopening, with DEMO_R47K and a clipped Datasheet path](images/cad/capture-link-reopened.png) |
+
+The **PSpiceModel** strings survived both workflows. **Implementation**
+was empty and **Implementation Type** was `<none>`. These checks cover
+property transfer only. The second screenshot clips the path. Widen the
+column to check it in full. Verify opening the local file separately.
+
+The footprint names are illustrative. Report
 browsing, filtering, direct placement, linking and model transfer separately.
 See [known locale behavior](APPLICATIONS.md#orcad-capture-cis) and the
 [single-catalog test](../cis-fork/tests/CAPTURE-TESTS.md) for non-ASCII data.
@@ -304,6 +401,10 @@ See [known locale behavior](APPLICATIONS.md#orcad-capture-cis) and the
 
 ![Altium Table Browser with both demo resistors and all five columns](images/cad/altium-browser.png)
 
+After reopening, compare by name. The order of the fields can change.
+
+![Reopened DemoAltium DbLib with Resistors enabled, the key selectors and both rows](images/cad/altium-reopened.png)
+
 If the table list is empty check the DSN architecture, file path, provider
 and table checkbox. Use the [DbLib viewing test](../cis-fork/tests/README.md#altium-dblib-viewing)
 for Unicode and exact 64-bit examples. Test writes in a separate client.
@@ -319,6 +420,7 @@ a client displays after reopening. Keep the screenshots for these checks.
 ~~~powershell
 py -3 -I -B cis-fork\tests\check_cad_examples.py capture C:\CISDemo\DemoCapture.DBC
 py -3 -I -B cis-fork\tests\check_cad_examples.py full C:\CISDemo\DemoCaptureFull.DBC
+py -3 -I -B cis-fork\tests\check_cad_examples.py ru C:\CISDemo\DemoCaptureRU.DBC
 py -3 -I -B cis-fork\tests\check_cad_examples.py altium C:\CISDemo\DemoAltium.DbLib
 ~~~
 

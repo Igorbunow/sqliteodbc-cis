@@ -5,9 +5,13 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 
-DSNS = {'capture': 'DemoCapture', 'full': 'DemoCaptureFull', 'altium': 'DemoAltium'}
+DSNS = {'capture': 'DemoCapture', 'full': 'DemoCaptureFull',
+        'ru': 'DemoCaptureRU', 'altium': 'DemoAltium'}
 FIELDS = 'PartNumber PartType SchematicPart PCBFootprint Value Description Note'.split()
 EXTRA = ['PSpiceModel', 'Datasheet']
+CYRILLIC = 'Номер Тип Символ Корпус Номинал Описание Примечание Модель Документ'.split()
+ROLES = {'PartNumber': '1', 'PartType': '2', 'SchematicPart': '3',
+         'PCBFootprint': '4', 'PSpiceModel': '5'}
 
 
 def require(ok, message):
@@ -15,7 +19,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def capture(raw, dsn, full):
+def capture(raw, dsn, full, *, cyrillic=False):
     require(b'<!DOCTYPE' not in raw.upper() and b'\0' not in raw, 'Expected plain UTF-8 DBC XML')
     root = ET.fromstring(raw)
     require(root.findtext('DSNName') == dsn, 'Check DBC DSN')
@@ -24,44 +28,46 @@ def capture(raw, dsn, full):
             'Enable only Component')
     fields = tables[0].findall('DbFieldDef')
     names = FIELDS + (EXTRA if full else [])
-    require([f.findtext('DBFieldName') for f in fields] == names, 'Check DBC columns and order')
+    columns = CYRILLIC if cyrillic else names
+    require([f.findtext('DBFieldName') for f in fields] == columns, 'Check DBC columns and order')
+    if cyrillic:
+        print('PASS all nine Cyrillic database column names in the saved DBC')
     destinations = {'PartNumber': 'PartNumber', 'PCBFootprint': 'PCB Footprint',
                     'Value': 'Value', 'Description': 'Description'}
     optional = {'PartType': ('PartType', 'Part Type'), 'Note': ('Note',)}
     transferred, links = [], []
-    for field, name, role in zip(fields, names, '1234000?0'):
+    for field, name, column in zip(fields, names, columns):
         get = field.findtext
         for attr, expected in [('DBFieldType', '12'), ('DBFieldLength', '64'),
                                ('Key', '1' if name == 'Value' else '0')]:
             require(get(attr) == expected, f'Check DBC {name} {attr}')
-        if name == 'PSpiceModel':
-            # Confirm the vendor-specific code against the wizard image on a new client.
-            code = get('PropertyType', '')
-            require(code.isdecimal() and int(code) > 4, 'Check the PSpice_Model role in step 5')
-            print('OPEN Confirm PSpice_Model in step 5 against the saved role code', int(code))
-        else:
-            require(get('PropertyType') == role, f'Check DBC {name} role')
+        require(get('PropertyType') == ROLES.get(name, '0'), f'Check DBC {name} role')
         require(get('Ignore') in ('0', '1'), f'Check DBC {name} transfer flag')
         enabled = get('Ignore') == '0'
         if enabled:
-            transferred.append(name)
+            transferred.append(column)
+        prop = get('FieldName')
+        # The localized wizard can retain a source name as its design property.
+        if cyrillic and prop == column:
+            prop = destinations.get(name, name)
         if name in destinations:
-            require(enabled and get('FieldName') == destinations[name], f'Check {name} transfer and name')
+            require(enabled and prop == destinations[name], f'Check {name} transfer and name')
         elif name in optional:
-            require((enabled and get('FieldName') in optional[name]) or (not enabled and not full),
+            require((enabled and prop in optional[name]) or (not enabled and not full),
                     f'Check {name} transfer and name')
-        elif name == 'PSpiceModel':
-            require(not enabled or get('FieldName'), 'Missing model property name')
-            print('Model transfer', 'on' if enabled else 'off', '- inspect the placed part separately')
+        elif name in EXTRA:
+            # Step 6 copies a value. Step 7 controls document links independently.
+            require(not enabled or prop == name, f'Check {name} transfer name')
+            print(name, 'transfer', 'on' if enabled else 'off')
         else:
             require(not enabled, f'Turn transfer off for {name}')
         require(get('Browse') in ('0', '1'), f'Check DBC {name} Browse')
         if get('Browse') == '1':
-            links.append(name)
+            links.append(column)
     print('Transfer to Design:', ', '.join(transferred))
     print('Browsable:', ', '.join(links) or 'none')
     if full:
-        require(links == ['Datasheet'], 'Mark only Datasheet as browsable')
+        require(links == [columns[names.index('Datasheet')]], 'Mark only the document column as browsable')
     elif links:
         print('WARN Step 7 should be empty in the starter. Do not open these values as links.')
     print('PASS DBC source, columns, key and transfer checks')
@@ -103,7 +109,7 @@ def inspect(profile, path, dsn=None):
     if profile == 'altium':
         altium(raw, dsn or DSNS[profile])
     else:
-        capture(raw, dsn or DSNS[profile], profile == 'full')
+        capture(raw, dsn or DSNS[profile], profile in ('full', 'ru'), cyrillic=profile == 'ru')
 
 
 if __name__ == '__main__':

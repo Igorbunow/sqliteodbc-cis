@@ -136,6 +136,25 @@ class DocumentationTests(unittest.TestCase):
                         'SELECT [Library Ref], [Footprint Ref] FROM Resistors WHERE PartNumber=?',
                         ('R-047',)).fetchone(), ('DEMO_R', 'DEMO_0805'))
 
+    def test_cyrillic_capture_example(self):
+        sql = (ROOT / 'docs/examples/capture-ru.sql').read_text(encoding='utf-8')
+        guide = (ROOT / 'docs/CAD.md').read_text(encoding='utf-8')
+        columns = 'Номер Тип Символ Корпус Номинал Описание Примечание Модель Документ'.split()
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript(sql)
+            fields = db.execute('PRAGMA table_info(Component)').fetchall()
+            self.assertEqual([r[1] for r in fields], columns)
+            self.assertEqual([r[1] for r in fields if r[5]], ['Номер'])
+            self.assertTrue(all(r[2] == 'VARCHAR(64)' for r in fields))
+            self.assertEqual(db.execute('SELECT count(*) FROM TMPPRTS').fetchone(), (0,))
+            rows = db.execute('SELECT Номер,Описание,Примечание,Модель FROM Component ORDER BY Номер')
+            self.assertEqual(rows.fetchall(), [
+                ('R-010', 'Точный 10к', 'Проверка ё', 'DEMO_R10K'),
+                ('R-047', 'Обычный 47к', 'Проверка ё', 'DEMO_R47K')])
+            for name in columns:
+                self.assertIn('| ' + name + ' |', guide)
+                self.assertEqual(name.encode('cp1251').decode('cp1251'), name)
+
     def test_settings_reference(self):
         text = (ROOT / 'docs/SETTINGS.md').read_text()
         source = (ROOT / 'sqliteodbc-0.99991/sqlite3odbc.c').read_text()

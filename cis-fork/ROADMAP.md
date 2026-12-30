@@ -34,8 +34,11 @@ verify the result. Execute the published SQL, compare the settings matrix
 with the driver and record the [actual Windows dialogs](../docs/WINDOWS-GUI.md) with synthetic data.
 The small tables passed the [ODBC check](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity).
 [Native screenshots and saved files](tests/WINDOWS-ACCEPTANCE.md#manual-cad-examples-on-alpha1)
-confirm both clients read the sample rows. Finish the full Capture example,
-check the read-only setup with TMPPRTS and record both clients after reopen.
+confirm both clients read the sample rows after reopening their documents.
+The [full Capture run](tests/WINDOWS-ACCEPTANCE.md#full-capture-configuration)
+preserved both model identifiers with TMPPRTS present and read-only access.
+Check [Cyrillic source column names](../docs/CAD.md#cyrillic-column-names)
+in the wizard and the saved DBC independently.
 
 ### Core work in order
 

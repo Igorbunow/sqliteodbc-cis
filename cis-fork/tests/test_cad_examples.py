@@ -15,12 +15,11 @@ def dbc(extras=False, full=False):
     table = ET.SubElement(cfg, 'DbTableCfg')
     ET.SubElement(table, 'TableName').text = 'Component'
     ET.SubElement(table, 'TableUsed').text = '1'
-    # The model role is a test sentinel. The native model code needs visual confirmation.
     rows = [('PartNumber', 1, 'PartNumber'), ('PartType', 2, 'PartType' if extras else ''),
             ('SchematicPart', 3, ''), ('PCBFootprint', 4, 'PCB Footprint'), ('Value', 0, 'Value'),
             ('Description', 0, 'Description'), ('Note', 0, 'Note' if extras else '')]
     if full:
-        rows += [('PSpiceModel', 99, 'Model'), ('Datasheet', 0, '')]
+        rows += [('PSpiceModel', 5, 'PSpiceModel'), ('Datasheet', 0, '')]
     for name, role, dest in rows:
         field = ET.SubElement(table, 'DbFieldDef')
         for key, value in dict(DBFieldName=name, DBFieldType=12, DBFieldLength=64, PropertyType=role,
@@ -46,12 +45,37 @@ class SavedDocumentTests(unittest.TestCase):
             checker['capture'](dbc(True).replace(b'<Browse>0', b'<Browse>1'), 'demo', False)
             checker['capture'](dbc(True, True), 'demo', True)
         self.assertIn('WARN Step 7', log.getvalue())
-        self.assertIn('OPEN Confirm', log.getvalue())
+        self.assertIn('Datasheet transfer off', log.getvalue())
+
+    def test_transferred_document_and_model(self):
+        cfg = ET.fromstring(dbc(True, True))
+        fields = cfg.findall('.//DbFieldDef')
+        doc = fields[-1]
+        doc.find('FieldName').text = 'Datasheet'
+        doc.find('Ignore').text = '0'
+        with redirect_stdout(StringIO()) as log:
+            checker['capture'](ET.tostring(cfg), 'demo', True)
+            for tag, value in [('FieldName', 'Note'), ('Browse', '0'), ('Key', '1')]:
+                with self.subTest(tag=tag), self.assertRaises(ValueError):
+                    old = doc.findtext(tag)
+                    doc.find(tag).text = value
+                    try:
+                        checker['capture'](ET.tostring(cfg), 'demo', True)
+                    finally:
+                        doc.find(tag).text = old
+            for f, column in zip(fields, checker['CYRILLIC']):
+                f.find('DBFieldName').text = column
+            checker['capture'](ET.tostring(cfg), 'demo', True, cyrillic=True)
+            fields[0].find('DBFieldName').text = '?????'
+            with self.assertRaises(ValueError):
+                checker['capture'](ET.tostring(cfg), 'demo', True, cyrillic=True)
+        self.assertIn('Datasheet transfer on', log.getvalue())
 
     def test_bad_dbc(self):
         for before, after in [(b'>demo<', b'>wrong<'), (b'>PCB Footprint<', b'>Footprint<'),
                               (b'<Ignore>0', b'<Ignore>1'), (b'<Key>1', b'<Key>0'),
-                              (b'>99<', b'>0<'), (b'<Browse>1', b'<Browse>0')]:
+                              (b'>5<', b'>6<'), (b'>5<', b'>0<'), (b'<Browse>1', b'<Browse>0'),
+                              (b'<Browse>0', b'<Browse>1')]:
             with self.subTest(before=before), redirect_stdout(StringIO()), self.assertRaises(ValueError):
                 checker['capture'](dbc(True, True).replace(before, after, 1), 'demo', True)
 

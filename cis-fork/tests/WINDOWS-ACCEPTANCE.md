@@ -121,13 +121,13 @@ a missing User DSN and then missing General protections. With both
 protections saved, the `065916` Capture and `075111` Altium checks on
 2026-12-30 UTC passed. Each connection reported read-only, the candidate
 identity, the PartNumber primary key and the two expected rows. The ODBC
-Precision filter selected R-010 alone. The UI query screenshot is still open.
+Precision filter selected R-010 alone. The full run below also verified the filter in Capture.
 
 | Evidence | Result and boundary |
 | --- | --- |
 | Capture CIS | Explorer showed both parts and the resistor preview. Property Editor showed R18 with R-047, 47k and RES_0805 and R19 with R-010, 10k and RES_0603. Both descriptions, PartType and Note matched. The screenshots do not establish a save and reopen. |
 | Configuration | ORCIS-6245 and ORCIS-6250 accompanied SQLSTATE 25006 and SQLite 8. A write was refused. The earlier database lacked TMPPRTS and automatic temporary numbering was checked in the dialog. The saved DBC had the flag off. No SQL trace identified the statement. |
-| Altium Designer 22.9.1 | The saved DbLib enabled Resistors over MSDASQL. The panels showed both key selectors set to PartNumber, five field mappings and both complete rows. A default PartValue was visible without a corresponding saved FieldMap. A separate screenshot after reopening is pending. |
+| Altium Designer 22.9.1 | The saved DbLib enabled Resistors over MSDASQL. The panels showed both key selectors set to PartNumber, five field mappings and both complete rows. A default PartValue was visible without a corresponding saved FieldMap. After reopening, both records, the checked table and both key selectors were visible. |
 
 The first `finish` stopped at `PartType Ignore` before checking Altium.
 Its fixed four-transfer expectation rejected a valid six-transfer DBC.
@@ -142,9 +142,44 @@ adds an empty TMPPRTS with the [fixture schema](ORCAD-CIS-FIXTURE.md).
 The separate full example adds PSpiceModel and Datasheet. The Linux
 amd64 Alpha.1 driver read copies of both returned databases and the new
 nine-column example with read-only DSNs through both the bundled and
-system unixODBC managers. The full example still
-needs native wizard, link, placement and reopen checks. Synthetic model
-identifiers cannot establish simulator compatibility.
+system unixODBC managers.
+
+### Full Capture configuration
+
+The follow-up on 2026-12-30 UTC used the same driver and a separate
+[full catalog](../../docs/CAD.md#full-capture-example). The revised
+`finish` passed both original connections and saved documents at 08:20.
+The starter retained its warning about seven browsable fields.
+
+- At 08:26 and 08:51, the native read-only checks returned nine
+  SQL_VARCHAR(64) fields, both model strings, both document paths,
+  the expected key and filtered row, and zero TMPPRTS rows.
+  The database SHA-256 was unchanged before and after Capture.
+- The wizard reported TMPPRTS present. Automatic temporary numbering
+  was disabled in Administrative Preferences and in the saved DBC.
+  The previous write error was not observed. The successful run changed
+  both setup conditions and does not isolate the attempted SQL.
+- In [Configure Database](../../docs/CAD.md#transfer-links-and-visibility),
+  PSpice_Model mapped to PSpiceModel (saved PropertyType 5).
+  Only SchematicPart was excluded from transfer. Only Datasheet had
+  Browse enabled. Value was the only key. **Description contains Precision**
+  returned only R-010 in the UI.
+- [After reopening](../../docs/CAD.md#verify-the-result), R20 (Z) had
+  R-010, 10k, RES_0603, DEMO_R10K and the complete document path. R21
+  (P and link) had R-047, 47k, RES_0805, DEMO_R47K and a clipped path.
+  Neither image demonstrates opening the link or simulating a model.
+  Both show an empty Implementation and type `<none>`.
+
+The `full` controller stopped **after** the ODBC checks because it
+forbade copying Datasheet to the schematic. The corrected document
+checker accepts a named transfer or a catalog-only link, requires the
+document to be the only browsable field and checks the exact model role.
+Offline replay on the returned full DBC passed. The subsequent `clean`
+reported DemoCapture still registered. Cleanup is operator-controlled
+and remains unconfirmed. The [Cyrillic variant](../../docs/CAD.md#cyrillic-column-names)
+returned all nine names in SQLColumns and result metadata, the Cyrillic
+primary key and both rows through the Linux amd64 system and bundled
+managers. Native wizard rendering and saved Cyrillic names remain open.
 
 ### Repeat the manager probe on native Windows
 
