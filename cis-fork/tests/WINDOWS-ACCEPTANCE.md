@@ -58,6 +58,77 @@ and take one screenshot per architecture with `--console --windows-vt`.
 Check the original console mode after each child, including the SQL
 error case.
 
+### Alpha.2 upgrade preflight
+
+The first laptop attempt stopped before the uninstall wizard. The
+administrator warning allowed execution to continue. The controller
+omitted the x86 and x64 copies of `cis-snapshot.exe` from its expected
+Alpha.1 inventory. No sharing violation was reported.
+
+The corrected controller includes both tools on both sides of the
+transition. Offline checks reproduced the original failure with both
+access levels. The corrected checks accepted the 17-file layout for
+each package and rejected an extra file, a missing executable and a
+changed executable before removal. These simulations used the package
+files, simulated Windows registry and account data, and recorded
+uninstaller hashes.
+
+On Windows build 22622 the corrected controller ran in an administrator
+PowerShell session with 64-bit Python 3.14.11. It issued one warning and
+verified the actual 17 installed files, both registry views, Alpha.1
+identity and the temporary User DSN before starting the removal wizard.
+This confirms the startup fix. Standard-user rights cannot be inferred
+from this run.
+
+Removal paused on Windows error 32 for the empty `x64` folder. The
+operator closed an open SQLite terminal and continued in the same
+wizard. After removal the first temporary DSN no longer matched the
+expected list entry. The log confirms cleanup but does not distinguish
+a missing entry from a changed value or identify its cause. **Preservation
+across that removal remains open.** No production DSN was tested.
+
+The retry detected no registered installation, skipped removal and
+finished with `PASS Alpha.2 resumed setup and regression`. A new
+temporary User DSN and its marker survived setup. Cleanup passed.
+Both installed driver hashes matched the local package. ANSI and wide
+version checks, legacy override, reconnect, x86/x64 snapshot utilities,
+international tests, 38 runtime stages and 42 process recovery cases
+passed. Expected ANSI diagnostic field-length failures remain recorded.
+The UI test restored the original language and passed system ICU checks.
+Fallback with an unsupported Windows display language and visual layout
+remain separate checks.
+
+The x64 ODBC probe used pyodbc 5.5.0 with SQLite 3.55.0. The memory and
+both temporary file runs matched the build revision. With StepAPI off
+and on the file probes passed catalog, Unicode, exact BIGINT, commit,
+rollback and cleanup checks.
+
+The x86 and x64 console checks passed on the same Windows host.
+Redirected prompts, forced plain output and batch output passed.
+For each executable the visible trial started and ended with mode
+`0x3`. Children restored `0x3` after the default, plain and intentional
+SQL error cases and `0x7` after the inherited VT case. Exit 1 was
+expected only for the SQL error. The PowerShell screenshots show
+colored prompts in A and C, plain prompts in B and `42|OK` in all
+three cases on both architectures. No raw escape codes were visible.
+A separate x64 Command Prompt screenshot also shows a readable
+colored prompt. That window started in the installed x64 folder.
+Close it before the next removal, even after exiting SQLite.
+
+An independent replay in a disposable 64-bit Wine prefix used the same
+two installers and checked both generated uninstallers by hash. The
+temporary DSN, its list entry and marker hash survived silent removal
+and setup. SQLConnectW opened the marker on each side. This did not
+reproduce the interactive Windows interruption.
+
+The [lock guidance](../../docs/TROUBLESHOOTING.md#find-a-windows-lock)
+and automatic process lookup belong to a later wizard. The Alpha.1
+uninstaller displayed only the path and Windows error. The separate
+installer tests simulated process names, PIDs, missing APIs and lookup
+failures. A local rebuild with the same driver payload passed both
+removal orders, rollback with a held DLL and final removal after release
+in Wine. Live Windows process identification remains to be verified.
+
 ## Windows 0.13.0-alpha.1 driver identity
 
 The local [combined build](../../docs/BUILDING.md#build-the-combined-installer)
