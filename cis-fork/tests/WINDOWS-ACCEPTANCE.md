@@ -175,9 +175,23 @@ The combined log is **FAIL**. For x64 the input and output mode pair
 changed from `(503, 3)` to `(487, 7)` across CMD and SQLite together.
 The mouse input bit cleared and the VT output bit was set. The old
 runner returned before checking the exit code or screen. The screenshot
-shows two blank main inputs. This run alone cannot attribute the mode
-change to either process. x64 needs a repeat with three blank inputs
-and an empty shell control. Native ARM64 remains unverified.
+shows two blank main inputs.
+
+**CMD mode control passed on x64.** On 2026-12-30 at 14:43:30 UTC,
+runner `6492f69` started `cmd.exe /d /q /c exit 0` and then the same
+shell with the verified x64 CLI from elevated Windows PowerShell.
+Both runs started at `(503, 3)`, ended at `(487, 7)` and exited with
+code zero. After each run the harness restored and verified `(503, 3)`.
+CMD alone reproduced the change on this station. SQLite left no
+additional change in the measured input or output flags.
+
+The x64 screenshot shows single prompts, `42`, `Привет|6`, plain output
+after `.prompt --no-color` and `PLAIN_OK`. The operator answered Y.
+The overall keyboard result remains `OPEN` because this run recorded
+zero blank main inputs. For a full automated x64 CMD pass, repeat the
+[keyboard test](README.md#windows-keyboard-input) with `--arch x64`
+and press Enter on three empty lines before `.version`. Native ARM64
+remains unverified.
 
 ## Windows 0.13.0-alpha.1 driver identity
 
