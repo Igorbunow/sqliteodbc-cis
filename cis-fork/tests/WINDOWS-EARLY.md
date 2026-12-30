@@ -332,7 +332,10 @@ It does not enable editing of database rows.
 
 ### DbLib table names and external edits
 
-The alpha.376 trial ran [test_altium_plain.py](test_altium_plain.py)
+For new tests use the [read-only DbLib workflow](README.md#altium-dblib-viewing).
+The steps below describe the earlier interactive edit diagnostic.
+
+The alpha.376 trial ran [test_altium_plain.py](https://github.com/Igorbunow/sqliteodbc-cis/blob/8fe63e7b8d9d95f19788cccc54077e65952384bb/cis-fork/tests/test_altium_plain.py)
 with test_altium_edit.py, test_altium_dblib.py, test_windows_trace.py,
 test_windows_odbc.py and the same pinned Template.DbLib in the matching
 acceptance folder. No upgrade or manual DSN setup is needed.

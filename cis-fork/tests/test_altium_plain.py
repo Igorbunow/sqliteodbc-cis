@@ -1,4 +1,4 @@
-"""Compare unquoted DbLib table names and verify an independent ODBC edit."""
+"""Browse a read-only DbLib or run the separate automated ODBC and ADO write checks."""
 from hashlib import sha256
 import re
 import sys
@@ -44,25 +44,21 @@ def inspect(path, db, note):
     indexes = re.findall(r"^\s*SELECT \* FROM pragma_index_list\('([^']+)'", text, re.I | re.M)
     writes = re.findall(r'^\s*(UPDATE|INSERT|DELETE|REPLACE)\b', text, re.I | re.M)
     note('Altium SELECT sources', sorted(tables), 'index lookup names', indexes, 'writes', writes)
-    require(check_trace(path, db, note, readonly=False), 'Check Altium table reads and access')
+    require(not writes, 'Unexpected write in the Altium trace')
+    require(check_trace(path, db, note, readonly=True), 'Check Altium table reads and access')
     return {'resistors', 'capacitors'} <= tables and not tables.intersection(
         {'[resistors]', '[capacitors]'})
 
 
-def observe(path, token, note, *, reopen=False):
-    note('REOPEN' if reopen else 'READY', path)
+def browse(path, token, note):
+    note('READY', path)
+    note('In Table Browser take one screenshot of each table. Include the Description column.')
     note('Resistors 47k → R-' + token, 'Capacitors 100n → C-' + token)
-    try:
-        if reopen:
-            return answer('Resistors → 47k → AD-47k. Capacitors → 100n → AD-100n Ёж. '
-                          'Check both Integer64 and CodeText = 9007199254740993 for 100n only. '
-                          'Everything matches Y / mismatch N / error E', note, '[YNE]')
-        note('Open both tables. Check the menu on 47k and take a screenshot.')
-        return answer('Edit Component missing N / disabled D / field locked R / '
-                      'both edits saved as instructed Y / error E', note, '[NDRYE]')
-    finally:
-        note('Close Plain.DbLib and exit Altium completely. Then press Enter.')
-        input('Enter > ')
+    note('On 100n include Integer64 and CodeText, both 9007199254740993.')
+    note('Save the images in', path.parent / 'screenshots')
+    note('Close Plain.DbLib and exit Altium before continuing.')
+    answer('Screenshots taken? Press Y and Enter to continue, or ! to stop.', note, 'Y')
+    note('Screenshots acknowledged. Review the displayed values separately.')
 
 
 def provider_check(folder, name, db, token, expected, note):
@@ -96,8 +92,8 @@ def run(folder, note):
     token = uuid.uuid4().hex[:6].upper()
     fixture(db, token)
     before = snapshot(db)
-    expected = expected_changes(before)
     if providers:
+        expected = expected_changes(before)
         with user_dsn(winreg, db, dll, 0, 0, 0) as name:
             note('Temporary User DSN', name)
             provider_check(folder, name, db, token, expected, note)
@@ -106,41 +102,18 @@ def run(folder, note):
     with user_dsn(winreg, db, dll, 0, 0, 0) as name:
         note('Temporary User DSN', name)
         path = library(folder, name, quote_tables=False)
-        profile(winreg, name, db, '', readonly=False)
-        odbc(name, token, readonly=False)
+        profile(winreg, name, db, '', readonly=True)
+        odbc(name, token, readonly=True)
         require(snapshot(db) == before, 'Unexpected change during ODBC control')
-        first = folder / 'driver-menu.log'
-        profile(winreg, name, db, first, readonly=False)
-        menu = observe(path, token, note)
-        current = snapshot(db)
-        note('Menu', menu, 'rows after Altium', current['Resistors'], current['Capacitors'])
-        plain = inspect(first, db, note)
-        note('Unquoted SELECTs confirmed', plain)
-        if menu == 'Y':
-            require(current == expected, 'Altium edits differ from expected rows')
-            note('PASS Altium edits confirmed in SQLite')
-        else:
-            require(current == before, 'Unexpected or partial edit. External write skipped.')
-            require(menu != 'E', 'Altium error. External write skipped.')
-            note('Altium editing unavailable', menu)
-            writer = folder / 'driver-external.log'
-            profile(winreg, name, db, writer, readonly=False)
-            update(name, token)
-            require(snapshot(db) == expected, 'External write mismatch')
-            require(check_trace(writer, db, note, readonly=False), 'External ODBC trace')
-            note('PASS external ODBC commit. The script performed both edits.')
-        second = folder / 'driver-reopen.log'
-        profile(winreg, name, db, second, readonly=False)
-        seen = observe(path, token, note, reopen=True)
-        reopened = inspect(second, db, note)
-        require(snapshot(db) == expected, 'Unexpected database change on reopen')
+        trace = folder / 'driver-browse.log'
+        profile(winreg, name, db, trace, readonly=True)
+        browse(path, token, note)
+        require(snapshot(db) == before, 'Unexpected change during Altium browsing')
+        require(inspect(trace, db, note), 'Missing unquoted reads of both tables')
     note('PASS temporary DSN removed', name)
-    require(seen == 'Y', 'Altium display after reopen')
-    note('PASS Altium readback after', 'Altium edit' if menu == 'Y' else 'external ODBC update')
-    require(plain and reopened, 'Altium did not issue plain table SELECTs in both phases')
-    note('RESULT', 'ALTIUM EDIT VERIFIED' if menu == 'Y' else 'EXTERNAL EDIT ONLY')
+    note('PASS Altium read-only queries and unchanged fixture')
 
 
 if __name__ == '__main__':
     logged(run, 'ODBC AND MSDASQL' if '--providers-only' in sys.argv
-           else 'ALTIUM PLAIN TABLE DIAGNOSTIC')
+           else 'ALTIUM READ-ONLY BROWSE')

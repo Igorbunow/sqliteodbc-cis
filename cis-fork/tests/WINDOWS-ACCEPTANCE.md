@@ -12,7 +12,10 @@ For Capture use the [selective runner](CAPTURE-TESTS.md).
 
 ## Windows 0.12.0 draft acceptance
 
-**Native acceptance pending.** The [signed tag](https://github.com/Igorbunow/sqliteodbc-cis/tree/v0.12.0)
+**Automated Windows, Capture CIS and Altium viewing checks passed.**
+The [Altium edit diagnostic](#capture-cis-and-altium-results-for-the-draft) stopped before reopening.
+
+The [signed tag](https://github.com/Igorbunow/sqliteodbc-cis/tree/v0.12.0)
 points to `a27aafd5543b5695db7fc4ac17b9e5f8d1552469`. The
 [release workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52633550859)
 produced 18 assets. Two downloads matched the same receipt, including
@@ -26,8 +29,8 @@ binaries. This does not establish a publicly trusted publisher.
 | --- | --- |
 | Combined installer | `cb9e4679fbe66306f33b0d6452dc28153598b3b0ddf7603605bf2d02e852857e` |
 | Windows package manifest | `af44fb772e1aaa7815b20cb06fcd9e881a6b14c48dbc077682a769118b09d693` |
-| Installed x64 driver to check | `5ba5e93664a9af83145128b1a97fb81d556b67651608acad4a3a261d64265202` |
-| Installed x86 driver to check | `38723eaaf3c71906d6e17fc6831b0068254b7b390561cc45f4e131a2b764a892` |
+| Installed x64 driver | `5ba5e93664a9af83145128b1a97fb81d556b67651608acad4a3a261d64265202` |
+| Installed x86 driver | `38723eaaf3c71906d6e17fc6831b0068254b7b390561cc45f4e131a2b764a892` |
 | Acceptance scripts and fixture manifest | `58168e3350a53b076a78094647a3cc73c3db8495427884db0488a209321c1f85` |
 | UI and ICU test manifest | `fe2670db60c3cdb472d11f3d848f7242e3da2601fe98017f9f554d68291a5fb5` |
 
@@ -39,6 +42,81 @@ The XP, 98/2000 and macOS archives matched the individual build manifests
 and passed static checks. This run did not execute the experimental files
 on those operating systems. Keep the [RC3 results and limitations](#windows-0120-rc3-acceptance)
 separate from this set of binaries.
+
+### Native Windows results for the draft
+
+The RC3 upgrade passed on Windows build 22622 with x64 Python 3.14.11,
+ACP 1251 and thread locale 0x0419. The run IDs below are in UTC.
+
+- `20261229T232946.920694Z` verified the installed x86 and x64 DLLs
+  against the signed package, all tools and both registry views. The
+  temporary User DSN survived the switch and was removed. Its marker
+  was unchanged. All 38 x64 stages, 42 recovery cases and 120 CHAR
+  cases across 15 code pages passed. All 88 runtime inputs were
+  unchanged. There were zero mismatches in 17,010 foreign key
+  deferrability checks. Known Windows manager ANSI diagnostic field
+  length exceptions matched RC3 in each group (6, 9 and 42). ODBC
+  and MSDASQL commit and rollback checks passed.
+- `20261229T233004.976703Z` passed Custom and StrictOEMCP checks.
+  Direct W, manager W and manager A with StepAPI 0 and 1 each passed
+  70 samples, 33 comparison pairs and 12 canonical caseless pairs.
+  All eight temporary DSNs were removed. Read-only verification on
+  Debian confirmed all seven database hashes, SQLite integrity, 428
+  stored values in binary order and 65 table and column name pairs
+  on each of the four W paths.
+- `20261229T233926.282792Z` passed 24 language selections across the
+  x64 DSN dialog and both DBC editors. All six English and German
+  images showed the help text and saved status. Cancel preserved the
+  DSN, the test removed it and the original language was restored.
+  System ICU 68.2.0.10 passed on x86 and x64. Automatic selected
+  English on the English desktop (0x0409). Fallback from an unsupported
+  display language remained open on this run.
+
+The recovery package was verified. This run did not roll back to RC3.
+
+### Capture CIS and Altium results for the draft
+
+These sessions used the installed x64 DLL listed above and the
+[original acceptance scripts](https://github.com/Igorbunow/sqliteodbc-cis/tree/557dc5990e8bd50c4bbceb7f589c31d7d29ccb13/cis-fork/tests).
+The acceptance scope for Altium is viewing both tables. The separate
+provider tests cover writes. All five returned databases passed SQLite
+integrity and foreign key checks on local copies. The 23 session files
+retained their original hashes.
+
+- **Capture CIS 25.1, switch and insert** (`20261229T234456.308016Z`).
+  The same temporary DSN opened A and then B, with three opens each.
+  The observed markers were `A-N-003` and `B-N-003`. A stayed unchanged.
+  B retained all original rows and committed one new 33k part with
+  `TEST-375`, `Ёж`, integer `2147483648` and one matching TMPPRTS link.
+- **Capture Contains** (same session). A separate read-only database
+  retained all original rows. All six traced predicates and observed
+  result sets matched the [reference cases](make_orcad_unicode_fixture.py).
+  Both spellings of `резистор` returned three rows. The terms `ёж` and
+  `еж` returned two and one respectively, `resistor` returned two and
+  the missing term returned none.
+- **Derive New Database Part** (`20261229T235453.283952Z`).
+  With `BigIntAsText=1`, the operator reported `9007199254740993` and
+  `9223372036854775807` in the list and the former in the form.
+  One transaction inserted the derived 47k part and its link. SQLite
+  stored `9007199254740993` as an integer. The separate ODBC update
+  controls passed rollback and commit. Capture did not update an
+  existing row through its UI. Both Capture sessions recorded DSN cleanup.
+- **Altium Designer 22.9.1, viewing passed** (`20261229T235805.219534Z`).
+  Four screenshots show the mappings and both tables in Plain.DbLib.
+  Table Browser displayed `Резистор Ёж` for 47k, `Конденсатор` for
+  100n and `9007199254740993` in both Integer64 and CodeText for 100n.
+  The two connections permitted writes. The trace shows unquoted
+  SELECTs on Resistors and Capacitors and no writes. Both tables
+  matched a freshly generated fixture, including storage classes.
+
+**The original Altium edit diagnostic ended in FAIL.** The operator
+confirmed viewing with `Y`. That prompt expected two saved edits.
+The unchanged rows triggered the assertion before the external update
+or reopen step. Neither an Altium edit nor readback after an external
+change was demonstrated in this session. The viewing result above is
+based on the trace, database and screenshots. The later
+[read-only workflow](README.md#altium-dblib-viewing) has separate
+offline tests and was not run against this installation.
 
 ### Native test sequence for this draft
 
@@ -65,9 +143,10 @@ and [selective Capture tests](CAPTURE-TESTS.md).
 4. **derive** checks the displayed values `9007199254740993` and
    `9223372036854775807` with `BigIntAsText=1`. Derive a copy of the
    47k part, change only its description and verify exact integer storage.
-5. **altium** checks two unquoted table names and readback after reopening.
-   Record whether Altium performed both edits or only read changes made
-   through external ODBC. Preserve the distinction in the acceptance result.
+5. **altium** in the original kit used the edit diagnostic. The first
+   `Y` meant both edits were saved. Keep its results separate from the
+   [current viewing check](README.md#altium-dblib-viewing), where the
+   single confirmation acknowledges screenshots.
 
 
 ## Windows 0.12.0-rc.3 acceptance

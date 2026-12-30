@@ -7,8 +7,9 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
+import test_altium_plain as altium
 import transition_windows as transition
 
 
@@ -59,6 +60,75 @@ class RemovalTests(unittest.TestCase):
             transition.wait_combined_removal()
             self.assertEqual(wait.call_count, 2)
             self.assertEqual(kernel.CloseHandle.call_count, 2)
+
+
+class AltiumBrowseTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name).resolve()
+        self.db = self.folder / 'Parts.db'
+        self.trace = self.folder / 'driver-browse.log'
+
+    def write_trace(self, *, readonly=1, second='Capacitors', extra=''):
+        self.trace.write_text(
+            f"-- sqlite3_open: '{self.db}'\n"
+            f'-- access app_ro=0 unicode_search=0 actual_ro={readonly}\n'
+            f'Select * From Resistors;\nSelect * From {second};\n{extra}', encoding='utf-8')
+
+    def run_client(self, *options, reply='Y'):
+        dll = self.folder / 'driver.dll'
+        dll.write_bytes(b'test')
+        reg, name = object(), 'disposable'
+        with patch.dict(sys.modules, winreg=reg), \
+                patch.object(sys, 'argv', ['test_altium_plain.py', 'cis-1234567', *options]), \
+                patch.multiple(altium, verified_live_driver=Mock(return_value=dll),
+                               verified_driver=Mock(return_value=dll), update=Mock(),
+                               provider_check=Mock(), user_dsn=Mock(return_value=nullcontext(name)),
+                               profile=Mock(), odbc=Mock(),
+                               library=Mock(return_value=self.folder / 'Plain.DbLib')), \
+                patch('builtins.input', side_effect=[reply]) as read:
+            altium.run(self.folder, Mock())
+            altium.update.assert_not_called()
+            if options:
+                read.assert_not_called()
+                altium.provider_check.assert_called_once()
+                altium.library.assert_not_called()
+            else:
+                read.assert_called_once()
+                altium.provider_check.assert_not_called()
+                altium.odbc.assert_called_once_with(name, ANY, readonly=True)
+                altium.profile.assert_called_with(reg, name, self.db, self.trace, readonly=True)
+
+    def test_one_confirmation_for_both_screenshots(self):
+        self.write_trace()
+        self.run_client(reply='y')
+
+    def test_acknowledgement_does_not_replace_evidence(self):
+        self.write_trace(second='Resistors')
+        with self.assertRaisesRegex(AssertionError, 'table reads'):
+            self.run_client()
+
+    def test_reject_writable_open_or_write_sql(self):
+        self.write_trace(readonly=0)
+        with self.assertRaisesRegex(AssertionError, 'access mode'):
+            altium.inspect(self.trace, self.db, Mock())
+        self.write_trace(extra='UPDATE Resistors SET Description=NULL;')
+        with self.assertRaisesRegex(AssertionError, 'Unexpected write'):
+            altium.inspect(self.trace, self.db, Mock())
+
+    def test_confirmation_does_not_accept_changed_data(self):
+        self.write_trace()
+        with patch.object(altium, 'snapshot', side_effect=[{}, {}, {'changed': True}]):
+            with self.assertRaisesRegex(AssertionError, 'Unexpected change during Altium'):
+                self.run_client()
+
+    def test_stop_before_trace_review(self):
+        with self.assertRaisesRegex(RuntimeError, 'Stopped at'):
+            self.run_client(reply='!')
+
+    def test_providers_only_has_no_interactive_step(self):
+        self.run_client('--providers-only')
 
 
 class InternationalTests(unittest.TestCase):

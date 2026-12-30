@@ -30,12 +30,51 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | API and driver managers | [ODBC audits](ODBC-ACCEPTANCE.md), [diagnostics](DIAGNOSTIC-ACCEPTANCE.md), [default C types](DEFAULT-CTYPE-ACCEPTANCE.md), [SQLNativeSql](SQLNATIVESQL-ACCEPTANCE.md), [NOSCAN](NOSCAN-ACCEPTANCE.md) |
 | International clients | [Generate a database](../unicode/INTERNATIONAL.md#reproduction), [provider tests](../unicode/INTERNATIONAL.md#application-checks), [language coverage](../unicode/INTERNATIONAL.md#language-index) |
 | Capture CIS | [Run one test](CAPTURE-TESTS.md), [matrix and evidence](ORCAD-UNICODE-ACCEPTANCE.md), [locale and font recovery](../CAPTURE-LOCALES.md) |
+| Altium Designer | [DbLib viewing](#altium-dblib-viewing), [Capture and Altium results](WINDOWS-ACCEPTANCE.md#capture-cis-and-altium-results-for-the-draft) |
 | Capture fixtures | [Base](ORCAD-CIS-FIXTURE.md), [catalog](ORCAD-CIS-CATALOG.md), [edge cases](ORCAD-CIS-EDGE.md), [types](ORCAD-CIS-TYPES.md), [LIKE escapes](ORCAD-CIS-LIKE-ESCAPE.md), [result metadata](ORCAD-CIS-RESULT-METADATA.md) |
 | Historical design reviews | [0.3 audit](../AUDIT-0.3.0.md), [0.7 audit](../AUDIT-0.7.0.md), [0.8 audit](../AUDIT-0.8.0.md) |
 
 Historical reports record failures, retries and machine-specific commands.
 Use the matching revision for a replay. Use a private directory, synthetic
 data and a reversible setup for any installation or registry experiment.
+
+## Altium DbLib viewing
+
+The interactive [DbLib check](test_altium_plain.py) uses a disposable
+read-only User DSN and a fresh Parts.db. It requires a matching acceptance
+kit with a verified Windows package and the sanitized Template.DbLib in
+its fixture manifest. The [original draft run](WINDOWS-ACCEPTANCE.md#capture-cis-and-altium-results-for-the-draft)
+used an earlier prompt. Keep that kit intact. For a new run use the
+script and manifest from the same updated kit.
+
+1. Close Altium. In a normal x64 PowerShell session use the Altium
+   command from the verified kit. For a standalone run from its
+   `tests\cis-<revision>` directory, the matching package directory
+   under `packs` has the same name. Run the following command.
+
+   ~~~powershell
+   py -3-64 -B -X utf8 .\test_altium_plain.py (Split-Path -Leaf $PWD.Path)
+   ~~~
+
+   Wait for `READY`. Open the printed Plain.DbLib with **File > Open**.
+   Use the temporary DSN shown in this run.
+2. Select **Resistors > Table Browser**. Capture the 47k row with its
+   part number and Description. Then select **Capacitors > Table Browser**
+   and capture the 100n row with Description, Integer64 and CodeText.
+   Widen both numeric columns to show all digits. Save both images in
+   the printed screenshots folder.
+3. Close Plain.DbLib and exit Altium. Type `Y` and press Enter once to
+   confirm the screenshots, or type `!` to stop. The script checks the
+   trace for read-only connections, both unquoted table reads and no
+   writes. It compares the schema, rows and storage classes with the
+   initial state and removes the temporary DSN.
+4. Review the images separately. Match the two identifiers to the
+   current run and check `Резистор Ёж`, `Конденсатор` and the exact
+   value `9007199254740993` in both capacitor columns. Record any display
+   issue even if the automated checks pass.
+
+The automated `--providers-only` path uses a different disposable database
+for ODBC commit and MSDASQL readback and rollback. It has no manual steps.
 
 ## macOS Universal 2
 
