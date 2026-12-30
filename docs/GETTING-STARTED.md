@@ -22,6 +22,10 @@ On macOS start with the [experimental package test](../cis-fork/packaging/MACOS.
 It creates a temporary data source using Homebrew unixODBC. The Python
 walkthrough below covers Windows and Linux.
 
+For an interactive Windows example without Python, follow the
+[Capture or Altium guide](CAD.md). Compare [all settings](SETTINGS.md)
+when adapting this example to another application.
+
 ## 1. Create the sample
 
 Save this as `create_demo.py` in a new working directory. Run it once

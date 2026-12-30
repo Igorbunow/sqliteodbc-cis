@@ -4,11 +4,9 @@
 
 ## Current scope
 
-The [current version](VERSION) focuses on international clients, private Linux
-driver manager behavior and Windows configuration. Evaluate the exact
-artifacts proposed for release. See the [verified draft](#verified-draft)
-for the exact release files and the [RC3 workflow](#rc3-full-github-test)
-for the earlier test packages.
+Start with the [0.13.0 plan](#plan-for-0130) or the
+[release checks](#release-checks). The table below summarizes the
+[0.12.0 release](#verified-draft) and the limits of the available evidence.
 
 | Area | Evidence | Remaining boundary |
 | --- | --- | --- |
@@ -19,6 +17,113 @@ for the earlier test packages.
 | Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. The [RC3 test ZIP](#rc3-full-github-test) passed on Intel. iODBC, Rosetta and notarization remain outside this trial. |
 | International applications | [Live CAD results](tests/WINDOWS-ACCEPTANCE.md#capture-cis-and-altium-results-for-the-draft), [development checks](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | CP936 direct placement and individual font dependencies remain unresolved. |
 | Localization | [Language selection](README.md#windows-interface-language) | Review translations with fluent users and check additional DPI settings. |
+
+## Plan for 0.13.0
+
+**Goal.** Help any SQLite ODBC user identify the driver a client actually
+loaded, reproduce a problem with disposable data and verify an upgrade or
+rollback. The [0.12.0 results](#stable-0120-handoff) are the baseline.
+Begin with documentation. The first alpha covers steps 1 and 2. The
+second adds steps 3 and 4 before the full RC run.
+
+### Start with the reader
+
+From the project home, a new user should be able to [build a CAD catalog](../docs/CAD.md)
+without templates, find a [setting](../docs/SETTINGS.md) by task or tab and
+verify the result. Execute the published SQL, compare the settings matrix
+with the driver and record the actual Windows dialogs with synthetic data.
+
+### Core work in order
+
+1. **Reproduce the baseline before changing the driver.** Reuse the version
+   checks in [the ODBC 3.8 probe](tests/test_odbc38_compat.py). Run the
+   same fixture directly through the driver and through the manager.
+   Record the client and driver architecture, manager version where available,
+   driver name, `SQL_DRIVER_VER`, `SQL_DBMS_VER` and `sqlite_version()`.
+   Run x86 and x64 clients on Windows and compare system and bundled
+   unixODBC in separate Linux processes. Demonstrate why the compatibility
+   value `0.99991` alone cannot distinguish two packages. Keep a regression
+   case for loading a different build than the one requested.
+
+2. **Identify the build from a live ODBC connection.** Proposed read-only
+   SQL functions `cis_driver_version()` and `cis_driver_revision()` would
+   return the package version and source commit recorded at build time.
+   Register them for direct queries only. Keep the current ODBC version
+   fields except for `SQL_DRIVER_VER`. Report the package in ODBC numeric
+   format by default. Allow `LegacyDriverVer=1` for a client that requires
+   the earlier value. Preserve the ABI, schema and comparison rules.
+   Distinguish missing build metadata from an older driver without these
+   functions. Verify the answers against `build-info.txt` on packaged
+   builds, including read-only connections, A/W and both StepAPI modes.
+   Confirm that a stored view cannot invoke the functions. Use package
+   hashes and attestations for provenance.
+
+3. **Make diagnosis reproducible outside the test lab.** Add a small
+   example to [Troubleshooting](../docs/TROUBLESHOOTING.md) and a reusable
+   probe based on the existing inventory and client tests. Run the basic
+   report on an in-memory database without elevation or a registered DSN.
+   Allow only architecture, version, capability and SQLSTATE fields.
+   Exclude paths, DSN names, SQL, user data, credentials and raw errors.
+   Test redaction on failures too. Offer a separate self-test on a new
+   temporary database. Check catalog metadata, multilingual text and the
+   exact integer `9007199254740993`. Verify committed and rolled-back
+   values with a separate SQLite reader and clean up after failure.
+   A probe describes its own process. Use the SQL query inside another
+   application to identify that application's connection.
+
+4. **Prepare upgrade tests without editing scripts for each release.**
+   Replace hard-coded package pairs in [the Windows controller](tests/transition_windows.py)
+   with a manifest generated from verified previous and candidate packages.
+   Pin both installers, installed DLLs, uninstallers, selected components,
+   scripts and fixtures. Check the manifest against an independently
+   trusted digest before UAC. Reject a missing rollback package, wrong
+   architecture or changed file. Replay a recorded transition offline,
+   then exercise upgrade and rollback on Windows with a temporary DSN.
+   Keep previous logs and prove the DSN and database survived both steps.
+
+### Compatibility investigations
+
+Run these alongside the core work when the relevant client is available.
+Keep separate results for the driver, the manager and the application.
+A reproducible driver regression takes priority over new features.
+
+| Priority | Question | Evidence needed |
+| --- | --- | --- |
+| High | Can a Windows client safely release a [shared ARD](COMPATIBILITY.md#windows-shared-ard-lifetime)? | Keep explicit detachment as the documented workaround. In an isolated process compare direct calls with an updated manager or an independent driver. Require both original array sizes, statement reuse and cleanup before closing the issue. |
+| High | Do the [Windows ARM64 catalog errors](tests/WINDOWS-ACCEPTANCE.md#combined-windows-rc3) occur on native Windows? | Compare `SQLTables` and `SQLColumns` through direct and manager A/W calls in both StepAPI modes. Record native and Wine results separately. |
+| Medium | Why did [Excel automation](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-alpha6) time out after successful imports? | Compare opening and closing an empty workbook with the same run using QueryTables. Record data, COM cleanup, Excel exit and PowerShell exit separately. Never terminate an existing user session. |
+| Medium | Which [Windows UI](README.md#windows-interface-language) and [Capture](tests/CAPTURE-TESTS.md) gaps remain? | Test fallback on an unsupported display language, additional DPI settings and the DSN and DBC interfaces with fluent reviewers. For CP936 keep placement by P followed by linking. Retest Z with a new Capture build or a controlled configuration change. |
+
+### Platform and release decisions
+
+- Prioritize a native run of the **same** Universal 2 ZIP on Intel and
+  Apple Silicon, then Windows ARM64 and native ARMv7 and RISC-V Linux.
+  Collect results on Windows 7, a 32-bit Windows OS and isolated XP,
+  98/98 SE and 2000 guests when available. Record architecture, ABI,
+  manager, read/write behavior, rollback, upgrade and removal. Keep
+  [experimental packages](../docs/PLATFORMS.md#try-an-experimental-package)
+  labeled as such pending native results. Unavailable hosts stay listed
+  as untested and do not hold up unrelated targets.
+- Track the [unixODBC proposals](https://github.com/lurcher/unixODBC/pulls?q=is%3Apr+author%3AIgorbunow).
+  Compare accepted fixes against the private manager's encoding, pooling,
+  dialog and file DSN tests before removing a patch. Preserve the system
+  manager. Upstream review is independent of the release schedule.
+- At RC, run the [release checks](#release-checks) on the agreed package set.
+  Repeat Linux regressions on glibc and musl, private deployment and
+  rollback, and the documented emulated and static checks. Compare Windows
+  ANSI diagnostic exceptions by case with the [baseline](tests/WINDOWS-ACCEPTANCE.md#native-windows-results-for-the-draft).
+  Exercise the [view-only Altium workflow](tests/README.md#altium-dblib-viewing)
+  on the changed DLL. Verify writes separately via ODBC and MSDASQL.
+  Block release on unexplained regressions, data loss or failed recovery.
+  After a code change to the RC, build a fresh candidate and repeat the
+  agreed test matrix across all targets. Record any unavailable native runs.
+- If time permits, automate a read-only comparison of published assets
+  with the accepted draft receipt. Check tag, release ID, asset IDs,
+  names, hashes and stable Latest status. Derive the file set from the
+  release plan. Report differences without modifying the release.
+
+Defer [additional ports, persistent collations and new parameter binding
+interfaces](#candidates-for-later-work) until their prerequisites are met.
 
 ## Stable 0.12.0 handoff
 
@@ -31,8 +136,10 @@ built the 18 assets from signed tag `v0.12.0` at
 attestations and matched the original receipt. The SHA-256 of the
 outer `SHA256SUMS` is
 `05fa6e6483a3ae7167b51690fb4cb5e368147838c0f4e495fedea0705c67edac`.
-Use the [reviewed draft procedure](../docs/BUILDING.md#preview-publication)
-with that tag and the original download. Publication is a separate decision.
+On 2026-12-30 UTC the [reviewed draft](../docs/BUILDING.md#preview-publication)
+was published as stable Latest. All 18 public downloads matched the
+accepted asset IDs and SHA-256 hashes. The later changes on `master`
+through `0553ba3` cover test scripts and documentation only.
 
 - The [Windows upgrade and CAD results](tests/WINDOWS-ACCEPTANCE.md#windows-0120-draft-acceptance)
   cover both installed clients, Capture switching, search and exact
@@ -139,6 +246,9 @@ local build.
 
 ### Before publishing
 
+This checklist records the scope used for 0.12.0. Use the
+[release checks](#release-checks) for the next candidate.
+
 1. Review the candidate and finalize the stable version and notes.
    Preview the [branch and expected asset set](../docs/BUILDING.md#github-actions-builds).
    The stable package set consists of the Windows installer and ZIP,
@@ -169,8 +279,6 @@ settings and review by fluent speakers remain follow-up work.
 
 ## Candidates for later work
 
-- Prioritize native tests for cross-built packages. Record architecture,
-  ABI, manager, read/write behavior, rollback, upgrade and removal.
 - Consider additional platforms only with a reproducible build and a
   target test environment. Four-byte SQLWCHAR and legacy Windows
   require separate qualification.
@@ -186,7 +294,7 @@ These are possible directions without a committed delivery date.
 
 1. Freeze the agreed scope. Record the exact commit, bundled source,
    build version and package digests. Run focused regressions first,
-   then the [combined Windows suite](tests/WINDOWS-RELEASES.md#github-release-v080)
+   then the [combined Windows suite](tests/README.md#test-selection)
    on one candidate. Verify upgrade, DSN preservation, cleanup, recovery,
    independent file contents and rollback. Keep failures and exceptions visible.
 2. Reuse valid results for unchanged bytes. For a changed release DLL,

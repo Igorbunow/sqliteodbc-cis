@@ -2,6 +2,9 @@
 
 [Documentation](README.md) · [Client matrix](PLATFORMS.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
+**First CAD connection?** [Create a small catalog by hand](CAD.md) and
+verify two known rows before connecting a design library.
+
 Create a dedicated DSN for each application's policies. Start with
 [one read-only query](GETTING-STARTED.md). Verify the returned values in
 the application as well as through an independent SQLite connection.

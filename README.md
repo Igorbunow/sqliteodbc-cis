@@ -24,12 +24,13 @@ The version returned by `SQL_DRIVER_VER` is the upstream compatibility number.
 | Task | Start here |
 | --- | --- |
 | Read a database from Python, .NET, a spreadsheet or another ODBC client | [Create a read-only DSN and run a query](docs/GETTING-STARTED.md) |
+| Choose a DSN key, connection option or Windows checkbox | [Settings by task and tab](docs/SETTINGS.md) |
 | Load data in batches, bind Unicode, stream BLOBs or handle errors | [Programming with ODBC](cis-fork/ODBC_API.md) |
 | Join reference and working files, publish typed views and limit access by table or column | [Files, views and permissions](docs/PROFILES.md) |
 | Search across scripts, normalize text or choose a sorting rule | [Unicode SQL](cis-fork/unicode/README.md) and [client encodings](cis-fork/unicode/INTERNATIONAL.md) |
 | Search full text, query spatial indexes or inspect query plans | [SQLite features and examples](docs/SQLITE.md) |
 | Serve readers from a consistent published set of files | [Snapshot workflow and limits](cis-fork/tools/snapshot/README.md) |
-| Configure OrCAD Capture CIS or Altium Designer DbLib | [Application guide](docs/APPLICATIONS.md) and [Capture language matrix](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) |
+| Configure OrCAD Capture CIS or Altium Designer DbLib | [Create a two-row catalog by hand](docs/CAD.md) · [Application guide](docs/APPLICATIONS.md) · [Capture language matrix](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) |
 
 ## Choose a package
 

@@ -1,5 +1,7 @@
 """Check repository navigation and reusable examples without a network connection."""
 from collections import defaultdict
+from contextlib import closing
+import sqlite3
 from pathlib import Path
 import re
 import subprocess
@@ -96,6 +98,51 @@ class DocumentationTests(unittest.TestCase):
                 if 'Igorbunow/sqliteodbc-cis/releases/' in link.path:
                     self.assertNotRegex(link.path, r'/releases/(?:download|tag)/v\d',
                                         f'{page.relative_to(ROOT)}:{number}')
+
+    def test_manual_cad_tables(self):
+        text = (ROOT / 'docs/CAD.md').read_text()
+        scripts = re.findall(r'~~~sql\n(.*?)~~~', text, re.S)
+        self.assertEqual(len(scripts), 2)
+        expected = [('R-010', '10k', 'Precision 10k'), ('R-047', '47k', 'Standard 47k')]
+        for table, sql in zip(('Component', 'Resistors'), scripts):
+            with self.subTest(table=table), closing(sqlite3.connect(':memory:')) as db:
+                script, query = sql.split('SELECT ')
+                db.executescript(script)
+                self.assertEqual(db.execute('SELECT ' + query).fetchall(), expected)
+                fields = db.execute(f'PRAGMA table_info({table})').fetchall()
+                self.assertEqual([r[1] for r in fields if r[5]], ['PartNumber'])
+                if table == 'Component':
+                    self.assertEqual([r[1] for r in fields], [
+                        'PartNumber', 'PartType', 'SchematicPart', 'PCBFootprint',
+                        'Value', 'Description', 'Note'])
+                    self.assertEqual({r[2] for r in fields}, {'VARCHAR(64)'})
+                    self.assertEqual(db.execute(
+                        "SELECT PartNumber FROM Component WHERE Description LIKE '%Precision%'"
+                    ).fetchall(), [('R-010',)])
+                else:
+                    self.assertEqual(db.execute(
+                        'SELECT [Library Ref], [Footprint Ref] FROM Resistors WHERE PartNumber=?',
+                        ('R-047',)).fetchone(), ('DEMO_R', 'DEMO_0805'))
+
+    def test_settings_reference(self):
+        text = (ROOT / 'docs/SETTINGS.md').read_text()
+        source = (ROOT / 'sqliteodbc-0.99991/sqlite3odbc.c').read_text()
+        keys = set()
+        for start in ('attrLookup[] = {', 'engine_fields[ENGINE_COUNT] = {'):
+            table = source.split(start, 1)[1].split('};', 1)[0]
+            keys.update(re.findall(r'\{\s*"(\w+)"', table))
+        self.assertIn('Database', keys)
+        self.assertIn('MaxSQLLength', keys)
+        keys.update(('Tracefile', 'MultiFile', 'MainMode', 'FileCount', 'FileNAlias',
+                     'FileNPath', 'FileNMode', 'ViewCount', 'ViewNName', 'ViewNSQL',
+                     'ViewNTypes', 'ViewsOnly', 'AccessControl', 'AccessCount',
+                     'AccessNCatalog', 'AccessNTable', 'AccessNAllow',
+                     'AccessNSelectColumns', 'AccessNUpdateColumns'))
+        rows = re.findall(r'^\| (.+?) \| .+? \| .+? \| .+? \| .+? \| .+? \|$', text, re.M)
+        listed = set(re.findall(r'`(\w+)`', ' '.join(rows)))
+        # PWD is parsed for codec builds and documented separately.
+        self.assertIn('`PWD`', text)
+        self.assertEqual(keys - {'PWD'}, listed)
 
     def test_package_manuals(self):
         helper = ROOT / 'cis-fork/packaging/render_docs.py'

@@ -141,6 +141,10 @@ the adjacent button to launch the registered browser or mail client.
 
 ## Windows configuration
 
+See the [settings matrix](../docs/SETTINGS.md) for defaults, connection
+string support and the controls available in each dialog. For a first
+CAD connection try the [manual catalog examples](../docs/CAD.md).
+
 The **Compatibility** group includes ForceOEMCP, StrictOEMCP, UnicodeSearch, UnicodeSearchNFC and the Windows CatalogMode selector: Standard (no catalog), Main catalog, or Auto (legacy Excel/MS Query detection). Newly created DSNs default to Standard; missing CatalogMode on old DSNs retains Auto. Explicit CatalogMode in a connection string overrides the stored selection for that connection. The full application compatibility policy and acceptance steps are in the source tree at `cis-fork/COMPATIBILITY.md`.
 
 1. Install the CIS driver for your application architecture. Keep the original Werner driver if you use it.

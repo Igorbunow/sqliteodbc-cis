@@ -2,6 +2,9 @@
 
 [Documentation](../docs/README.md) · [Windows](README.md) · [Linux](packaging/LINUX.md) · [ODBC API](ODBC_API.md)
 
+Use the [settings matrix](../docs/SETTINGS.md) to find which options work in
+a saved DSN, a connection string, the Windows editor or a one-time prompt.
+
 ## Choose a safe starting profile
 
 Use a unique named DSN and an absolute database path. For browsing an

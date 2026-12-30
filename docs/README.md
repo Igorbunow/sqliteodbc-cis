@@ -15,6 +15,8 @@ before changing compatibility settings or selecting a production file.
 | [Windows](../cis-fork/README.md) | Installer components, DSN editor, presets, languages, diagnostics and recovery |
 | [Linux](../cis-fork/packaging/LINUX.md) | Package verification, private prefix, manager selection, character sets and rollback |
 | [Experimental macOS](../cis-fork/packaging/MACOS.md) | Universal 2 ZIP, Homebrew unixODBC, private data source and test reports |
+| [Manual CAD examples](CAD.md) | Create a table, configure Capture DBC or Altium DbLib and verify two rows by hand |
+| [Driver settings](SETTINGS.md) | Compare DSN keys, connection strings, editor tabs, prompts, defaults and use cases |
 | [Connection settings](../cis-fork/COMPATIBILITY.md) | Defaults, overrides, parameter conversion and client-specific policies |
 | [Files, views and permissions](PROFILES.md) | Join multiple files, expose selected objects, grant operations and test restrictions |
 | [Snapshots](../cis-fork/tools/snapshot/README.md) | Publish a verified set of whole database files for readers |
