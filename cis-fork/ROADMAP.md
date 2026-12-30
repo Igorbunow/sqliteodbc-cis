@@ -6,24 +6,55 @@
 
 The [current version](VERSION) focuses on international clients, private Linux
 driver manager behavior and Windows configuration. Evaluate the exact
-artifacts proposed for release. The Linux and Windows results below
-describe local builds unless marked as [GitHub results](#rc3-full-github-test).
-A published package needs its own identity check.
+artifacts proposed for release. See the [verified draft](#verified-draft)
+for the exact release files and the [RC3 workflow](#rc3-full-github-test)
+for the earlier test packages.
 
 | Area | Evidence | Remaining boundary |
 | --- | --- | --- |
-| Linux | [Ten packages and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) | ARM and RISC-V used emulation in this run. |
-| Windows | [RC3 checks](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc3-acceptance) and [native RC3 upgrade](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc3-results) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
+| Linux | [Draft checks](#verified-draft) and [RC3 deployment](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) | The draft workflow used QEMU for armhf and riscv64 and a native runner for arm64. |
+| Windows | [Native upgrade from RC3](tests/WINDOWS-ACCEPTANCE.md#native-windows-results-for-the-draft) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
 | Experimental 98 and 2000 | [One x86 ZIP, two profiles](tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3) | Native guest testing, MDAC and actual clients remain open. |
 | Experimental XP | [Independent ZIP and setup](tests/WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc3) | Native x86 SP3 and x64 SP2 remain open. The installer is unsigned. |
 | Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. The [RC3 test ZIP](#rc3-full-github-test) passed on Intel. iODBC, Rosetta and notarization remain outside this trial. |
-| International applications | [Client evidence](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | Check live clients against the exact release DLL. CP936 direct placement and individual font dependencies remain unresolved. |
+| International applications | [Live CAD results](tests/WINDOWS-ACCEPTANCE.md#capture-cis-and-altium-results-for-the-draft), [development checks](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | CP936 direct placement and individual font dependencies remain unresolved. |
 | Localization | [Language selection](README.md#windows-interface-language) | Review translations with fluent users and check additional DPI settings. |
 
 ## Stable 0.12.0 handoff
 
-RC1 covered international data paths
-on Linux and Windows with the documented exceptions. Stable acceptance is still open.
+### Verified draft
+
+The [release workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52633550859)
+built the 18 assets from signed tag `v0.12.0` at
+`a27aafd5543b5695db7fc4ac17b9e5f8d1552469`. After Windows acceptance,
+`publ.sh --release --verify` downloaded the same files, verified their
+attestations and matched the original receipt. The SHA-256 of the
+outer `SHA256SUMS` is
+`05fa6e6483a3ae7167b51690fb4cb5e368147838c0f4e495fedea0705c67edac`.
+Use the [reviewed draft procedure](../docs/BUILDING.md#preview-publication)
+with that tag and the original download. Publication is a separate decision.
+
+- The [Windows upgrade and CAD results](tests/WINDOWS-ACCEPTANCE.md#windows-0120-draft-acceptance)
+  cover both installed clients, Capture switching, search and exact
+  BIGINT derivation, and Altium viewing. The Altium edit diagnostic
+  stopped before reopening. Automated provider checks covered external
+  commit and rollback.
+- GitHub ran the strict Linux regression and pyodbc checks for amd64,
+  arm64 and i386 on both glibc and musl. For the experimental armhf
+  and riscv64 pairs it checked ODBC BIGINT and CLI readback under QEMU.
+- On amd64 the downloaded glibc and musl packages also passed
+  [private deployment](tests/test_linux_deployment.py) with
+  `--manager bundled` and the local RC3 build from `6b6b925` as
+  `--previous`. Both runs covered clean installation, failed update,
+  upgrade, rollback, refusal checks, removal and reinstallation.
+- The experimental Mac, XP and 98/2000 files matched the separate
+  workflow outputs. Static checks passed. The native Intel result below
+  applies to the RC3 test ZIP. Native testing of the tagged Mac ZIP
+  and legacy Windows packages remains open.
+
+### Candidate history
+
+RC1 covered international data paths on Linux and Windows with the documented exceptions.
 RC3 includes a new combined installer and separate legacy experiments.
 The package set includes the [experimental packages](../docs/PLATFORMS.md#try-an-experimental-package)
 for macOS, XP and 98/2000. Each also has a standalone trial workflow.
@@ -133,7 +164,7 @@ local build.
 
 Keep the [Windows shared descriptor workaround](COMPATIBILITY.md#windows-shared-ard-lifetime)
 visible. Detach each statement before freeing a shared ARD. Native Windows
-on Arm, native ARM and RISC-V Linux qualification, additional Windows DPI
+on Arm, native ARMv7 and RISC-V Linux qualification, additional Windows DPI
 settings and review by fluent speakers remain follow-up work.
 
 ## Candidates for later work
