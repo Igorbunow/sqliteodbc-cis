@@ -130,6 +130,25 @@ failures. A local rebuild with the same driver payload passed both
 removal orders, rollback with a held DLL and final removal after release
 in Wine. Live Windows process identification remains to be verified.
 
+### Windows keyboard follow-up
+
+On build 22622 a later manual x86 Command Prompt test showed two main
+prompts per line after `.help`, empty Enter and `.version`. The earlier
+color checks exercised real output with redirected stdin.
+
+The [keyboard test](README.md#windows-keyboard-input) uses the second
+versioned patch from `1eefed34c12d247cf9f963048a399258cae70a0e`.
+The verified portable pair has `SHA256SUMS` digest
+`97b87976ca6753b7305e4f10d23a88611f5118aa6216b88483248660257adfa0`.
+All three current Windows binaries import ReadConsoleW. The original
+x86 control in Wine stalled on the first empty Enter. The new x86
+and x64 programs each produced nine single prompts in a Wine
+pseudoterminal. Multiline SQL, Cyrillic, Japanese, a surrogate pair,
+long lines and recovery after a deliberate SQL error passed.
+Redirected input, plain output and result escaping passed separately.
+The four operator keyboard runs in Windows and native ARM64 execution
+remain separate from these results.
+
 ## Windows 0.13.0-alpha.1 driver identity
 
 The local [combined build](../../docs/BUILDING.md#build-the-combined-installer)

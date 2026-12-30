@@ -97,6 +97,49 @@ can look alike. Keep the three prompts and restoration line in the
 screenshot. See the [recorded comparison](WINDOWS-ACCEPTANCE.md#sqlite-shell-color-investigation)
 and [workaround](../../docs/TROUBLESHOOTING.md#sqlite-prompt-shows-color-codes).
 
+## Windows keyboard input
+
+Use the [keyboard runner](test_cli_keyboard.py) alongside the [pipe
+tests](#sqlite-shell-prompts). It leaves the keyboard and output attached
+to the child. Use a normal or elevated desktop session, at least 80
+columns and 30 lines, and a verified [Windows package](../../docs/BUILDING.md#build-the-combined-installer)
+with x64 and x86 CLIs and `0002-windows-console-input.patch` or its
+successor. No installation is needed. Use the SHA-256 of `SHA256SUMS`
+from your trusted build record. In the following examples substitute
+your package path and that digest. Run the command matching each shell
+from the source root, without a pipe or redirection.
+
+~~~bat
+py -3-64 -I -B -X utf8 cis-fork\tests\test_cli_keyboard.py cmd DIGEST --package "C:\test\windows" --logs "C:\test\logs"
+~~~
+
+~~~powershell
+py -3-64 -I -B -X utf8 cis-fork\tests\test_cli_keyboard.py powershell DIGEST --package 'C:\test\windows' --logs 'C:\test\logs'
+~~~
+
+Each invocation starts x64 followed by x86. At the first SQLite prompt
+press Enter on **three empty lines**, then type each line below. Press
+Enter after each. Only the Cyrillic SQL line may be pasted separately.
+
+~~~text
+.version
+SELECT 40
++2;
+SELECT 'Привет', length('Привет');
+.prompt --no-color
+.print PLAIN_OK
+.quit
+~~~
+
+Check for nine single main prompts, a single continuation before `+2;`,
+`42`, `Привет|6` and `PLAIN_OK`. The last prompts should be plain.
+Save a screenshot before answering Y for correct output, N for a
+problem or R to repeat that architecture. Use `--arch x86` or `--arch x64`
+to repeat one case later. The runner checks console modes and inspects
+the recent test rows in memory. It logs a summary without saving screen
+contents. If the marker scrolled away or screen reading is unavailable,
+`OPEN` requires visual review. A screenshot is still needed for colors.
+
 ## Altium DbLib viewing
 
 The interactive [DbLib check](test_altium_plain.py) uses a disposable

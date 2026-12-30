@@ -536,6 +536,14 @@ Look for `sqlite_patch` in `build-info.txt` or the standalone x64
 `build.log`. The older Windows profile has an explicit empty list.
 Import, Linux and macOS never apply the Windows series.
 
+For Windows with SQLite 3.55.0 the second patch follows the VT patch.
+It uses `ReadConsoleW` only for console stdin. It reserves UTF-8 capacity
+and keeps UTF-16 surrogate pairs together at chunk boundaries. Enabling
+`SQLITE_USE_W32_FOR_CONSOLE_IO` globally would also change the output
+path and its handling of stderr. Keep the original files in
+`third_party` unchanged. Test the [keyboard](../cis-fork/tests/README.md#windows-keyboard-input)
+as well as redirected input after changes.
+
 When updating SQLite, review the new upstream shell first. Create the
 directory for the new source version. Drop fixed patches or rebase each
 remaining change on the preceding output. Use unified diffs against

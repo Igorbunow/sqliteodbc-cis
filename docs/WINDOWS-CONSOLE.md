@@ -23,6 +23,20 @@ leave the shell. Your data, code page and ODBC settings can stay as they are.
 | [Support colors in your application](#write-a-console-application) | Detect support at runtime and provide plain output |
 | [Understand the cause](#why-the-same-executable-can-display-both-ways) | How the Windows build starts and what the native comparison showed |
 
+## Two prompts on one line
+
+With a fresh database, press Enter three times on empty lines. Each press
+should advance to a new line with **one** prompt. Two copies side by side
+on the same line are a separate keyboard input issue. See the
+[SQLite forum report on MinGW and MSVCRT](https://sqlite.org/forum/forumpost/5f7a54dd213eea58).
+The original Alpha.2 color test supplied input through a pipe. A later
+manual test showed the duplicate on x86.
+
+Use a current Windows CLI whose build record includes
+`0002-windows-console-input.patch`. This change only affects console
+input. No driver reinstall, code page change or registry edit is needed
+to [test the standalone programs](../cis-fork/tests/README.md#windows-keyboard-input).
+
 ## Start with a plain prompt
 
 Adjust the path for your installation. Use `x86` if you installed only the

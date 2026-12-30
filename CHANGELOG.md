@@ -13,6 +13,9 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+- Read [Windows keyboard input](docs/WINDOWS-CONSOLE.md#two-prompts-on-one-line)
+  directly from the console to avoid a second prompt after Enter with
+  MinGW/MSVCRT. The Windows patch applies to the staged current CLI.
 - The interactive Windows installer shows application names and PIDs
   for [busy files](docs/TROUBLESHOOTING.md#find-a-windows-lock) when
   Windows supplies them. Folder locks include instructions for finding
