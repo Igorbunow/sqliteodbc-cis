@@ -13,6 +13,14 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+## 0.13.0-alpha.6
+
+- Simplify [bug and compatibility reports](CONTRIBUTING.md#report-a-problem).
+  The [ODBC probe](docs/TROUBLESHOOTING.md#prepare-an-issue-attachment)
+  can save an optional local ZIP containing its filtered JSON and a short
+  summary, including on connection failure. Sharing is manual. Existing
+  probe commands keep their JSON output. The driver is unchanged.
+
 ## 0.13.0-alpha.5
 
 - Add a [standalone descriptor reproducer and proposed Wine fix](cis-fork/tests/wine-ard/README.md),

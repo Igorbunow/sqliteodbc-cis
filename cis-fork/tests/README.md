@@ -48,7 +48,12 @@ data and a reversible setup for any installation or registry experiment.
 
 Run [the DSN-free check](../../docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
 with the same Python architecture as the driver. Run `python3 -I -B cis-fork/tests/test_odbc_probe.py`
-for offline input, redaction and cleanup tests without an installed driver.
+for offline input, redaction, cleanup and archive tests without an installed driver.
+For a live [issue attachment](../../docs/TROUBLESHOOTING.md#prepare-an-issue-attachment),
+compare runs with and without `--issue-zip`. Check the JSON, the exit code
+and both ZIP members. Repeat with a nonexistent driver name and a mismatched
+revision. [Acceptance results](DIAGNOSTIC-ACCEPTANCE.md#alpha6-issue-attachments)
+distinguish a failed probe from an archive failure.
 See the [Linux probe results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe)
 and [Windows package checks](WINDOWS-ACCEPTANCE.md#windows-0130-alpha2-local-checks).
 

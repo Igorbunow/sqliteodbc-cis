@@ -159,7 +159,8 @@ LD_LIBRARY_PATH="$package" .venv/bin/python -I -B cis-fork/tools/odbc_probe.py \
   For `connected=false` check bitness, manager and registration, then
   look up the SQLSTATE if present. A missing field can indicate an
   earlier failure. Close any outstanding handles if cleanup failed.
-- Share only the JSON after reviewing it. The probe omits paths, driver
+- Review the JSON or [optional ZIP](#prepare-an-issue-attachment) before sharing.
+  The probe omits paths, driver
   and DSN names, credentials, SQL, data and raw diagnostics on both success
   and failure. Do not supply connection strings or credentials. Separate
   driver-manager traces and third-party library messages can contain
@@ -184,6 +185,49 @@ process. The command below assumes a single-line path.
     .venv/bin/python -I -B cis-fork/tools/odbc_probe.py --driver CISProbe --self-test
 )
 ~~~
+
+## Prepare an issue attachment
+
+You can [report a problem](../CONTRIBUTING.md#report-a-problem) with just
+an example. To include a diagnostic, use the source-tree tool from
+0.13.0-alpha.6 or later. The installed driver can be older. Follow the
+[Python setup above](#check-a-connection-without-a-dsn) and run the same
+command with `--issue-zip` in a writable folder. These examples assume the
+repository root and the virtual environment created above.
+
+Windows with the registered driver, in PowerShell or cmd.exe
+
+~~~bat
+.venv\Scripts\python.exe -I -B cis-fork\tools\odbc_probe.py --issue-zip
+~~~
+
+Linux with the unpacked package and the system manager
+
+~~~bash
+.venv/bin/python -I -B cis-fork/tools/odbc_probe.py --driver "$package"/sqlite3odbc-cis-*.so --issue-zip
+~~~
+
+For a registered driver on Linux or macOS, omit `--driver` and its argument
+if you use the default name. Add `--self-test` for the disposable file test.
+
+1. Look for a new `sqliteodbc-report-*.zip` in the current folder. The tool
+   prints the generated filename on standard error. Each run gets a new name.
+2. Open `summary.txt` and `report.json`. The JSON matches standard output.
+   The summary adds the Python platform, requested checks and, on failure,
+   the last operation. For example, `SQLPrimaryKeys` with `HY000` under Wine
+   can indicate a [manager compatibility problem](../cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#wine-primary-key-lookup)
+   even when the in-memory check succeeds.
+   Under Wine, Windows Python reports Windows. Mention Wine and its version
+   in your issue. The tool collects no surrounding files or application logs.
+3. Review both files. If you want to share them, attach just this ZIP to
+   your GitHub issue. Nothing is uploaded automatically. Leave out full
+   console captures, traces and working databases.
+
+Exit 0 means the requested checks passed. A failure such as a missing
+driver or Python provider can still produce a useful ZIP with exit 1.
+Invalid arguments return 2 without creating a file. Exit 3 means saving
+the ZIP failed. Check free space and folder permissions. The JSON on
+standard output still describes the probe result.
 
 ## Collect a diagnostic
 

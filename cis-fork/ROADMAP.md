@@ -30,6 +30,8 @@ transitions. The [remaining checks](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-ac
 passed without reinstalling. Alpha.4 compares shared row descriptor release and
 version queries directly and through the Windows driver manager.
 Alpha.5 isolates descriptor allocation with DuckDB and Wine's test driver.
+Alpha.6 makes [reporting an issue](../CONTRIBUTING.md#report-a-problem)
+possible with a short description and an optional local diagnostic ZIP.
 
 | Milestone | Delivered | Status and follow-up |
 | --- | --- | --- |
@@ -38,6 +40,7 @@ Alpha.5 isolates descriptor allocation with DuckDB and Wine's test driver.
 | Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | All four native reads and the [continuation](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed) passed in an elevated session. Standard-user acceptance remains open. |
 | Alpha.4, manager compatibility | [Windows and Wine comparison](tests/WINDOWS-ACCEPTANCE.md#native-windows-and-wine-comparison) on x86 and x64. Native ANSI version calls passed. Explicit ARD detachment avoided the crash on both architectures. | Compare implicit release on another Windows manager build or with an independent driver. Wine 10, 11.0 and 12.0-rc3 stopped at allocation. |
 | Alpha.5, independent ARD control | [Wine regression and independent driver](tests/WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks). The [local Wine experiment](tests/wine-ard/README.md) passed all 18 SQLiteODBC-CIS checks. [Native DuckDB](tests/WINDOWS-ACCEPTANCE.md#native-duckdb-comparison) confirmed both allocation calls work on Windows. | [WineHQ #61161](tests/WINDOWS-ACCEPTANCE.md#winehq-bug-61161) covers allocation. [Recheck stock Wine](tests/wine-ard/README.md#recheck-stock-wine) after an update. For Windows release, use another manager build or a driver that first shows 4 and 4. |
+| Alpha.6, issue reports | [Short templates and optional local ZIP](../docs/TROUBLESHOOTING.md#prepare-an-issue-attachment). [Archive checks](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha6-issue-attachments) on Debian and Wine. | Confirm the ZIP on native Windows. Track the [Wine primary key lookup](tests/DIAGNOSTIC-ACCEPTANCE.md#wine-primary-key-lookup) separately from descriptor allocation. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from

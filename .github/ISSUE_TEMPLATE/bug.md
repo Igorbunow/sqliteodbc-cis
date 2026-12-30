@@ -1,21 +1,20 @@
 ---
 name: Bug report
-about: Report a reproducible driver or compatibility problem
+about: Tell us what went wrong, even if it only happened once
 title: "[Bug] "
 ---
 
-## Minimal reproduction
+## What happened?
 
-1. Describe a new synthetic database and relevant DSN settings.
-2. Give the smallest query or action that triggers the problem.
-3. State expected and actual results and whether the change persisted.
+<!-- What did you try, what did you expect and what happened instead?
+One short example is enough to start. -->
 
-## Environment and diagnostics
+## Optional details
 
-- Application, driver and manager versions, OS and process architectures
-- Locale and code pages, entry point, C and SQL types, explicit length or SQL_NTS
-- Return code, SQLSTATE, native error and sanitized message
-- For text, expected bytes, observed bytes, buffer capacity and length units
-- Last working version and reproducibility, if known
+<!-- Include what you know and skip the rest.
+- Application, OS, driver version and 32-bit or 64-bit client
+- Steps with sample data, how often it happens and the last working version
+- SQLSTATE, redacted error or a reviewed ZIP from the optional ODBC probe
 
-Do not attach credentials, working databases, private paths or unredacted logs.
+Issues are public. Leave out connection strings, passwords, DSN names,
+private paths, real databases and raw logs. Check screenshots for personal data. -->

@@ -2,15 +2,18 @@
 from contextlib import redirect_stdout, redirect_stderr
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
+from zipfile import ZipFile
 
 PROBE = Path(__file__).resolve().parents[1] / "tools" / "odbc_probe.py"
-main = runpy.run_path(str(PROBE))["main"]
+probe = runpy.run_path(str(PROBE))
+main = probe["main"]
 PRIVATE = r"C:\Private\DSN=secret;PWD=secret;SELECT label"
 
 
@@ -26,15 +29,111 @@ class ProbeTests(unittest.TestCase):
         self.cursor = self.db.cursor.return_value
         self.cursor.execute.return_value.fetchone.side_effect = [("3.55.0",), (PRIVATE, PRIVATE)]
 
-    def invoke(self, *args, code=1):
+    def capture(self, *args, code=1):
         out, err = StringIO(), StringIO()
         with patch.dict(sys.modules, pyodbc=self.odbc), redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(main(list(args)), code)
-        self.assertEqual(err.getvalue(), "")
-        self.assertNotRegex(out.getvalue(), "secret|Private|SELECT|PWD|DSN")
-        report = json.loads(out.getvalue())
+        self.assertNotRegex(out.getvalue() + err.getvalue(), r"secret|Private|SELECT|PWD|DSN|Traceback")
+        return out.getvalue(), err.getvalue()
+
+    def invoke(self, *args, code=1):
+        stdout, stderr = self.capture(*args, code=code)
+        self.assertEqual(stderr, "")
+        report = json.loads(stdout)
         self.assertEqual(report["ok"], code == 0)
         return report
+
+    def workspace(self):
+        folder = tempfile.TemporaryDirectory(prefix="Private-")
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+        return Path(folder.name)
+
+    def archive(self, folder, *args, code=1):
+        before = set(folder.iterdir())
+        out, err = self.capture("--issue-zip", *args, code=code)
+        path, = set(folder.iterdir()) - before
+        self.assertRegex(path.name, r"^sqliteodbc-report-[a-z0-9_]+\.zip$")
+        self.assertIn(path.name, err)
+        self.assertNotIn(str(folder), err)
+        with ZipFile(path) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.namelist(), ["report.json", "summary.txt"])
+            self.assertEqual(archive.read("report.json").decode(), out)
+            self.assertFalse(archive.comment)
+            for info in archive.infolist():
+                self.assertFalse(info.extra or info.comment)
+                self.assertEqual(info.date_time, (1980, 1, 1, 0, 0, 0))
+            summary = archive.read("summary.txt").decode()
+        self.assertIn("PASS" if code == 0 else "FAIL", summary)
+        self.assertNotRegex(summary, r"Private|secret|SELECT|PWD|DSN|Traceback")
+        return json.loads(out), summary
+
+    def test_zip_is_opt_in_and_arguments_must_pass_validation(self):
+        folder = self.workspace()
+        self.invoke(code=0)
+        self.invoke("--issue-zip", "--driver", PRIVATE, code=2)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_archives_are_new_and_contain_only_public_results(self):
+        folder = self.workspace()
+        (folder / "secret.log").write_text(PRIVATE)
+        report, summary = self.archive(folder, "--driver", "secret", code=0)
+        self.assertIn("Memory only", summary)
+        self.assertIsNone(report["package_version"])
+        self.assertIsNone(report["revision"])
+        first = next(folder.glob("*.zip"))
+        content = first.read_bytes()
+        self.odbc.connect.side_effect = OdbcError("IM002", PRIVATE)
+        report, summary = self.archive(folder, "--self-test")
+        self.assertEqual(report["sqlstate"], "IM002")
+        self.assertIn("IM002", summary)
+        self.assertIn("temporary file", summary)
+        self.assertNotIn("cleanup", report)
+        self.assertEqual(first.read_bytes(), content)
+        self.assertEqual((folder / "secret.log").read_text(), PRIVATE)
+
+    def test_archive_without_provider(self):
+        self.odbc = None
+        report, summary = self.archive(self.workspace())
+        self.assertFalse(report["provider_available"])
+        self.assertIn("pyodbc", summary)
+
+    def test_metadata_error_names_operation_and_preserves_failure(self):
+        self.cursor.primaryKeys.side_effect = OdbcError("HY000", PRIVATE)
+        report, summary = self.archive(self.workspace(), "--self-test", "--step-api")
+        self.assertTrue(report["step_api_requested"])
+        self.assertTrue(report["cleanup"])
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["sqlstate"], "HY000")
+        self.assertIn("SQLPrimaryKeys", summary)
+        self.assertNotIn("_stage", report)
+        self.assertNotIn("catalog", report)
+        self.cursor.primaryKeys.assert_called_once_with(table="Probe")
+
+    def test_no_write_permission(self):
+        folder = self.workspace()
+        with patch.object(tempfile, "NamedTemporaryFile", side_effect=PermissionError(PRIVATE)):
+            out, err = self.capture("--issue-zip", code=3)
+        self.assertTrue(json.loads(out)["ok"])
+        self.assertIn("Could not save", err)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_partial_zip_removed_and_probe_result_preserved(self):
+        folder = self.workspace()
+        with patch.object(ZipFile, "writestr", side_effect=OSError(PRIVATE)):
+            out, err = self.capture("--issue-zip", code=3)
+        self.assertTrue(json.loads(out)["ok"])
+        self.assertIn("writable folder", err)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_public_fields_reject_unexpected_types_and_future_keys(self):
+        safe = probe["public_report"]({"ok": False, "new": PRIVATE, "commit": PRIVATE,
+                                       "driver_version": PRIVATE, "architecture": PRIVATE,
+                                       "process_bits": PRIVATE, "sqlstate": "HY000\n" + PRIVATE})
+        self.assertEqual(safe, {"ok": False, "commit": None, "driver_version": None,
+                                "architecture": None, "sqlstate": None})
 
     def test_reject_credentials_and_unknown_options(self):
         for arg in (["--driver", PRIVATE], ["--dsn", PRIVATE], ["--expect-revision", PRIVATE]):

@@ -6,6 +6,75 @@
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
 
+## Alpha.6 issue attachments
+
+The [issue ZIP](../../docs/TROUBLESHOOTING.md#prepare-an-issue-attachment)
+uses only the probe's filtered fields and fixed summary labels. On Debian
+13 amd64 the [offline tests](test_odbc_probe.py) covered missing providers,
+invalid arguments, private values, unknown fields, repeated runs in a
+nonempty folder, denied writes and cleanup after a failed ZIP write.
+
+For each manager, compare the previous probe with the current one, then
+add `--issue-zip`. Repeat with `--self-test` in both StepAPI modes. Use
+a nonexistent driver name and a mismatched `--expect-revision` as negative
+controls. Check exit codes separately from ZIP creation.
+
+| Host and driver | Manager | Memory | File, StepAPI 0 and 1 | Missing driver |
+| --- | --- | --- | --- | --- |
+| Debian, Linux amd64 from `e7758ba` | System unixODBC | Pass | Both passed | 01000 |
+| Same | Bundled unixODBC 2.3.12-cis5 | Pass | Both passed | 01000 |
+| Debian, Windows x64 from `1cdb48d` | WineHQ 11.0 | Pass | Both stopped at SQLPrimaryKeys | HY000 |
+| Same | WineHQ 12.0-rc3 | Pass | Both stopped at SQLPrimaryKeys | HY000 |
+
+Python 3.13.5 on Linux and Windows Python 3.11.9 under Wine used
+pyodbc 5.5.0. Both driver packages passed checksum verification for
+the tested files. The first Wine setup omitted the wheel's runtime
+DLL, so even the previous probe reported no provider. Replaying with
+both the DLL and the extension from that wheel produced the results
+above. All Wine tests used isolated win64 prefixes. Native Windows
+ZIP creation remains untested.
+
+The memory output matched the previous JSON on all four routes. Each
+requested ZIP contained only `report.json` matching stdout after newline
+normalization and `summary.txt`. The test directory contained a private
+sentinel log. No sentinel, driver path, name or raw error appeared in
+either member. Connection and revision failures retained exit 1 and
+produced ZIPs. Rejected options returned 2 without writing a ZIP.
+Simulated archive failures returned 3 and preserved the probe result.
+
+### Wine primary key lookup
+
+Both the previous and current file probes reached `SQLColumns` and then
+failed at `cursor.primaryKeys(table="Probe")`. The summary identified
+`SQLPrimaryKeys`, pyodbc reported `HY000` and temporary file cleanup passed.
+This happens without an explicit descriptor request and is separate from
+[WineHQ #61161](WINDOWS-ACCEPTANCE.md#winehq-bug-61161).
+
+To isolate the failure, use pyodbc with `Database=:memory:`, `NoWCHAR=0`,
+`CatalogMode=Standard` and `StepAPI=0`. Create
+`Probe(id INTEGER PRIMARY KEY, label VARCHAR(80), code BIGINT)`.
+Use a new cursor per call and pass `table="Probe"` each time. Omit a
+keyword for NULL or pass an empty string for the corresponding control.
+
+| catalog | schema | Both Linux managers | Both Wine versions |
+| --- | --- | --- | --- |
+| NULL | NULL | id | HY000 |
+| NULL | Empty | id | HY000 |
+| Empty | NULL | id | HY000 |
+| Empty | Empty | id | id |
+
+The Wine ODBC traces show the ANSI call returning −1 whenever either
+optional name was NULL. The Windows DLL exports `SQLPrimaryKeysW`.
+At the inspected Wine revision the [ANSI conversion path](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/odbc32/proxyodbc.c#L5617-L5631)
+stops when the [conversion helper](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/odbc32/proxyodbc.c#L1127-L1142)
+returns NULL for an omitted name. See the [ODBC metadata identifier rules](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlprimarykeys-function).
+
+In a separate control, changing only the call to
+`cursor.primaryKeys(table="Probe", catalog="", schema="")` allowed both
+Wine versions to complete catalog, Unicode, exact BIGINT, commit,
+rollback and cleanup checks in both StepAPI modes. Empty strings can
+change metadata selection. Keep the original call and its failure visible.
+
 ## Linux 0.13.0-alpha.2.1 package startup
 
 On 2026-12-30 the published 0.12.0 packages and a clean local rebuild

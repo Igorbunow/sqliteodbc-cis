@@ -2,11 +2,25 @@
 
 [Documentation](docs/README.md) · [Project differences](docs/UPSTREAM.md) · [Test index](cis-fork/tests/README.md)
 
-Working configurations help us choose useful defaults and regression
-tests. Use the [compatibility report](.github/ISSUE_TEMPLATE/compatibility.md)
-for successful or partial results and the [bug template](.github/ISSUE_TEMPLATE/bug.md)
-for a reproducible failure. Include a minimal synthetic case. Remove
-paths, identities, credentials, customer data and private traces.
+## Report a problem
+
+[Open a bug report](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=bug.md)
+with what you tried, what you expected and what happened. Even a one-time
+failure is useful. Skip anything you do not know. For a working or partially
+working configuration, [share a compatibility result](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=compatibility.md).
+
+For example, “In a 32-bit spreadsheet on Windows I can open the sample
+table, but the value 9007199254740993 appears as 9007199254740992 after
+import.” Mention whether you checked the stored value if you know.
+
+Issues are public. Remove names, private paths, DSNs, connection strings
+and customer data. Keep real databases and raw logs private. You can
+optionally [prepare a small diagnostic ZIP](docs/TROUBLESHOOTING.md#prepare-an-issue-attachment)
+and review it before attaching. You can also submit the report without
+running any tools. See the [bug](.github/ISSUE_TEMPLATE/bug.md) and
+[compatibility](.github/ISSUE_TEMPLATE/compatibility.md) templates.
+
+## Help with the project
 
 For a first contribution, check issues marked
 [good first issue](https://github.com/Igorbunow/sqliteodbc-cis/labels/good%20first%20issue)

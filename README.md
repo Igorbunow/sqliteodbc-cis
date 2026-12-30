@@ -95,6 +95,10 @@ changed, what remains compatible and how to try both drivers side by side.
 [Roadmap](cis-fork/ROADMAP.md) · [Report a bug](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=bug.md) ·
 [Share a working configuration](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=compatibility.md)
 
+A short description is enough to [report a problem](CONTRIBUTING.md#report-a-problem).
+You can also [prepare a diagnostic ZIP](docs/TROUBLESHOOTING.md#prepare-an-issue-attachment)
+locally and review it before sharing.
+
 Based on [Christian Werner's SQLite ODBC Driver](http://www.ch-werner.de/sqliteodbc/).
 The original authors retain their copyright. Neither Christian Werner nor
 Cadence endorses this fork. See the [license](LICENSE) and
