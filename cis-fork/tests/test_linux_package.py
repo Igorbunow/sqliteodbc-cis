@@ -143,10 +143,37 @@ def identity(library, revision):
     # The private Probe1 profile created by profiles() points at the read-only fixture.
     for direct in (True, False):
         module = C.CDLL(str(library) if direct else 'libodbc.so.2')
-        for mode in ('A', 'W'):
+        # This Unicode build exports only W connection and execution functions.
+        for mode in (('W',) if direct else ('A', 'W')):
             api = CursorAPI(module, mode, direct)
             if mode == 'A':
                 api.encoding = 'utf-8'
+            if direct:
+                with api.opened('Database=:memory:;') as dbc:
+                    for info, encoding, unit in ((api.info, 'utf-16-le', 2), (module.SQLGetInfo, 'ascii', 1)):
+                        info.argtypes, info.restype = api.info.argtypes, api.info.restype
+                        length = C.c_short(-1)
+                        require(info(dbc, 7, None, 0, C.byref(length)) == 0 and
+                                length.value == len(ODBC_VERSION) * unit, 'Version length in bytes')
+                        buf = C.create_string_buffer(b'!' * (4 * unit + 1))
+                        require(info(dbc, 7, buf, 4 * unit, C.byref(length)) == 1 and
+                                length.value == len(ODBC_VERSION) * unit and
+                                buf.raw[:4 * unit] == (ODBC_VERSION[:3] + '\0').encode(encoding) and
+                                buf.raw[4 * unit] == ord('!'), 'Truncated version and terminator')
+                    for name in ('cis_driver_version', 'cis_driver_revision'):
+                        with api.handle(3, dbc) as stmt:
+                            api.query(stmt, f'CREATE VIEW v_{name} AS SELECT {name}()')
+                        with api.handle(3, dbc) as stmt:
+                            rc = api.exec(stmt, api.inbuf(f'SELECT * FROM v_{name}'), -3)
+                            require(rc == -1, f'Stored view used {name}')
+            for login, spec, expected in ((True, 'LegacyProbe', UPSTREAM),
+                                          (False, 'DSN=LegacyProbe;', UPSTREAM),
+                                          (False, 'DSN=LegacyProbe;LegacyDriverVer=0;', ODBC_VERSION)):
+                with api.opened(spec, login=login) as dbc:
+                    require(info_text(api, dbc, 7) == expected, 'Saved driver version policy')
+                    if not login:
+                        require(('LegacyDriverVer=' in api.completed) == ('LegacyDriverVer=' in spec),
+                                'Completed string pinned an inherited policy')
             for step in (0, 1):
                 for value in ('', '1', '0'):
                     option = f'LegacyDriverVer={value};' if value else ''

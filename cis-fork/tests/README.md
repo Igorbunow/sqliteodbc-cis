@@ -14,6 +14,7 @@ or change Windows settings.
 
 ~~~sh
 python3 -B -m unittest discover -s cis-fork/tests -p 'test_documentation.py'
+python3 -B -m unittest discover -s cis-fork/tests -p 'test_driver_version.py'
 python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 ~~~
 
@@ -21,6 +22,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 
 | Scope | Procedure or record |
 | --- | --- |
+| Build identification | [Linux results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows procedure](WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity) |
 | Full GitHub test | [Download and verify the 18 files](../../docs/BUILDING.md#check-a-full-test-run) and [RC3 results](../ROADMAP.md#rc3-full-github-test) |
 | Current packages | [Windows](WINDOWS-ACCEPTANCE.md), [Linux driver and deployment](DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) |
 | Experimental 98 and 2000 | [Build and Wine](../../docs/LOCAL-BUILDS.md#experimental-windows-98-and-2000-build), [offline guest procedure](../packaging/WINDOWS-LEGACY.md), [recorded checks](WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3) |

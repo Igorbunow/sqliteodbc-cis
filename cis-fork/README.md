@@ -141,7 +141,8 @@ the adjacent button to launch the registered browser or mail client.
 
 ## Windows configuration
 
-See the [settings matrix](../docs/SETTINGS.md) for defaults, connection
+See the [illustrated tour](../docs/WINDOWS-GUI.md) for screenshots and
+the [settings matrix](../docs/SETTINGS.md) for defaults, connection
 string support and the controls available in each dialog. For a first
 CAD connection try the [manual catalog examples](../docs/CAD.md).
 

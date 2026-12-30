@@ -56,6 +56,8 @@ configuration and the reader. Keep the sample outside the driver directory.
 
 ### Windows
 
+Follow the [illustrated steps](WINDOWS-GUI.md#general) for the Windows dialogs.
+
 1. Download the [combined installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/latest)
    named `sqliteodbc-cis-windows-<version>.exe`. The EXE marked
    `xp-experimental` has its own setup and registration. Verify the

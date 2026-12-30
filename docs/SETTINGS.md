@@ -19,6 +19,9 @@ and [platform differences](PLATFORMS.md#compare-packages) for experimental packa
 
 ## Where to set a value
 
+For annotated steps and screenshots see the [Windows dialog tour](WINDOWS-GUI.md).
+Compare [presets](WINDOWS-GUI.md#compatibility) before applying one.
+
 - **DSN** means a saved driver profile in Windows ODBC Administrator or
   a Unix `odbc.ini` section. **String** means an input to `SQLDriverConnect`.
   `SQLConnect` normally receives the DSN name and reads the profile.

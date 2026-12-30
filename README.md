@@ -25,7 +25,7 @@ and how to keep the earlier `SQL_DRIVER_VER` for older applications.
 | Task | Start here |
 | --- | --- |
 | Read a database from Python, .NET, a spreadsheet or another ODBC client | [Create a read-only DSN and run a query](docs/GETTING-STARTED.md) |
-| Choose a DSN key, connection option or Windows checkbox | [Settings by task and tab](docs/SETTINGS.md) |
+| Choose a DSN key, connection option or Windows checkbox | [Settings by task and tab](docs/SETTINGS.md) · [Windows screenshots](docs/WINDOWS-GUI.md) |
 | Load data in batches, bind Unicode, stream BLOBs or handle errors | [Programming with ODBC](cis-fork/ODBC_API.md) |
 | Join reference and working files, publish typed views and limit access by table or column | [Files, views and permissions](docs/PROFILES.md) |
 | Search across scripts, normalize text or choose a sorting rule | [Unicode SQL](cis-fork/unicode/README.md) and [client encodings](cis-fork/unicode/INTERNATIONAL.md) |

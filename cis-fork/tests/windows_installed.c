@@ -3,6 +3,9 @@
 #include <windows.h>
 #include <sql.h>
 #include <sqlext.h>
+/* -municode selects wmain. Keep the original unsuffixed ANSI ODBC entry
+ * point alongside SQLGetInfoW. Wine 10 exports SQLGetInfoA as a stub. */
+#undef SQLGetInfo
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
@@ -90,6 +93,47 @@ static int check_icu(SQLHSTMT st)
     return 0;
 }
 
+/* Exercise a real manager, reusing the handle after changing version policy. */
+static int identity(SQLHDBC db, wchar_t **argv)
+{
+    const WCHAR *options[] = {L"", L"LegacyDriverVer=1;", L"LegacyDriverVer=0;", L""};
+    for (int i = 0; i < 4; ++i) {
+        SQLWCHAR spec[256], value[256];
+        SQLCHAR ansi[32];
+        SQLSMALLINT length = -1;
+        SQLHSTMT stmt;
+        const WCHAR *expected = i == 1 ? L"0.99991" : argv[4];
+        CHECK(swprintf(spec, 256, L"DRIVER={SQLite3 ODBC Driver (CIS fork)};"
+                       L"Database=:memory:;StepAPI=%d;%ls", i % 2, options[i]) > 0);
+        OK(SQLDriverConnectW(db, NULL, spec, SQL_NTS, NULL, 0, NULL, SQL_DRIVER_NOPROMPT));
+        HMODULE loaded = GetModuleHandleW(L"sqlite3odbc-cis.dll");
+        WCHAR path[MAX_PATH];
+        CHECK(loaded && GetModuleFileNameW(loaded, path, MAX_PATH) && !_wcsicmp(path, argv[1]));
+        OK(SQLGetInfoW(db, SQL_DRIVER_VER, value, sizeof(value), &length));
+        CHECK(length == (SQLSMALLINT)(2 * wcslen(expected)) && !wcscmp(value, expected));
+        /* A separate process can time out the ANSI manager probe independently. */
+        if (!wcscmp(argv[2], L"identity-ansi")) {
+            OK(SQLGetInfo(db, SQL_DRIVER_VER, ansi, sizeof(ansi), &length));
+            CHECK(length == (SQLSMALLINT)wcslen(expected) && ansi[length] == 0);
+            for (int j = 0; j < length; ++j) CHECK(ansi[j] == expected[j]);
+        }
+        OK(SQLAllocHandle(SQL_HANDLE_STMT, db, &stmt));
+        OK(SQLExecDirectW(stmt, L"SELECT cis_driver_version(), cis_driver_revision()", SQL_NTS));
+        OK(SQLFetch(stmt));
+        for (int col = 1; col <= 2; ++col) {
+            SQLLEN bytes;
+            OK(SQLGetData(stmt, col, SQL_C_WCHAR, value, sizeof(value), &bytes));
+            CHECK(bytes == (SQLLEN)(2 * wcslen(argv[col == 1 ? 3 : 5])));
+            CHECK(!wcscmp(value, argv[col == 1 ? 3 : 5]));
+        }
+        OK(SQLFreeHandle(SQL_HANDLE_STMT, stmt));
+        OK(SQLDisconnect(db));
+    }
+    printf("PASS SQL_DRIVER_VER %s, legacy override, build and reconnect\n",
+           !wcscmp(argv[2], L"identity-ansi") ? "A/W" : "W");
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     SQLHENV env;
@@ -113,9 +157,10 @@ int wmain(int argc, wchar_t **argv)
         CHECK(CloseHandle(file));
         return 0;
     }
+    int check_build = argc == 6 && (!wcscmp(argv[2], L"identity") || !wcscmp(argv[2], L"identity-ansi"));
     int system_dsn = argc == 5;
     int icu = argc == 3 && !wcscmp(argv[2], L"icu");
-    CHECK((argc == 2 || icu || system_dsn) && sizeof(SQLLEN) == sizeof(void *));
+    CHECK((argc == 2 || icu || system_dsn || check_build) && sizeof(SQLLEN) == sizeof(void *));
     if (system_dsn) {
         CHECK(!wcscmp(argv[2], L"absent") || !wcscmp(argv[2], L"present") ||
               !wcscmp(argv[2], L"maintenance"));
@@ -149,6 +194,12 @@ int wmain(int argc, wchar_t **argv)
         return failed;
     }
     OK(SQLAllocHandle(SQL_HANDLE_DBC, env, &db));
+    if (check_build) {
+        CHECK(!identity(db, argv));
+        OK(SQLFreeHandle(SQL_HANDLE_DBC, db));
+        OK(SQLFreeHandle(SQL_HANDLE_ENV, env));
+        return 0;
+    }
     if (system_dsn) {
         SQLWCHAR status[8] = {0};
         OK(SQLConnectW(db, argv[3], SQL_NTS, NULL, 0, NULL, 0));

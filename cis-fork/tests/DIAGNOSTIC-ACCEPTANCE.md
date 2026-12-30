@@ -6,6 +6,36 @@
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
 
+## Linux 0.13.0-alpha.1 driver identity
+
+Debian amd64 glibc, local build from `4875886546b30072a4059571367cd32eb8d2cb1c`.
+SHA-256 of the package SHA256SUMS file
+`1f18684c1d0cd1b0781c993445dd4bd09c3d8ef1c4b67136b0c92f463c9583ee`.
+The [Linux package check](test_linux_package.py) passed with both
+`--manager bundled` and `--manager system`. Use a fresh process per
+manager. The library provides W connection functions. Use the manager
+for ANSI connection calls. The probe checks both SQLGetInfo entry points
+directly, including byte counts, truncation and the terminator.
+
+- A named DSN with LegacyDriverVer enabled reported 0.99991.
+  An explicit zero restored 00.13.0000. Replaying an inherited setting
+  did not pin it in the output string. Read-only connections and both
+  StepAPI modes returned the full package version and source revision.
+  Both functions failed when queried through stored views as intended.
+- The strict regression with the bundled manager passed including pyodbc,
+  the 126 diagnostic cases with zero ANSI length exceptions and 109
+  Capture filter cases. [Private deployment](test_linux_deployment.py)
+  with the stable 0.12.0 package as `--previous` passed installation,
+  failed update recovery, upgrade, rollback, refusal checks and removal.
+- The two [manual CAD tables](../../docs/CAD.md) passed with pyodbc on
+  the old and new packages. Checks covered the primary key, ordered rows,
+  the Precision filter, read-only mode and unchanged database hashes.
+  Both reported SQLite 3.55.0. This is an ODBC check without the CAD clients.
+
+Use the [current procedure](README.md#test-selection) with the current
+build record. The initial test attempted an unavailable direct ANSI
+connection export. The corrected probe uses direct W and manager A/W.
+
 ## Diagnostic lifetime and retrieval (alpha.10)
 
 Alpha.9 acceptance: 53/53 Windows catalog-mode groups, independent SQLite

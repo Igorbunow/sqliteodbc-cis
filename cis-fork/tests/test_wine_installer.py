@@ -226,6 +226,15 @@ def exercise(package, work, wine, wine64, server, x86_only=False, express=False)
         foreign.unlink()
         validate(16)
         install('x86', 7, 31)
+        revision, = [s[7:] for s in (package / 'build-info.txt').read_text().splitlines()
+                     if s.startswith('commit=')]
+        major, minor, patch = map(int, PACKAGE.split('-', 1)[0].split('.'))
+        for arch, loader in (('x86', wine), ('x64', wine64)):
+            dll = WINROOT + '\\' + arch + r'\sqlite3odbc-cis.dll'
+            _, text = run(work / (arch + '.exe'), dll, 'identity', PACKAGE,
+                          f'{major:02}.{minor:02}.{patch:04}', revision, loader=loader)
+            require('PASS SQL_DRIVER_VER' in text, text)
+            print(arch, text.strip())
         _, result = run(root / 'x64/sqlite3.exe', '-batch', '-init', 'NUL', '-cmd', '.timer on',
                         ':memory:', 'SELECT 6*7;', loader=wine64)
         require('42' in result.splitlines(), f'Wrong x64 CLI result {result!r}')

@@ -47,7 +47,9 @@ def profiles(folder, library, version):
     (folder / 'odbcinst.ini').write_text(f'[CISProbe]\nDriver={library}\n', encoding='utf-8')
     (folder / '.odbc.ini').write_text(''.join(
         f'[Probe{ro}]\nDriver=CISProbe\nDatabase={db}\nNoCreat=1\nReadOnly={ro}\nMaxSQLLength=12345\n'
-        for ro in (0, 1)), encoding='utf-8')
+        for ro in (0, 1)) +
+        f'[LegacyProbe]\nDriver=CISProbe\nDatabase={db}\nNoCreat=1\nReadOnly=1\nLegacyDriverVer=1\n',
+        encoding='utf-8')
     sqlite = json.loads((PACKAGING / 'sqlite-source.json').read_text())['version']
     commits = 0
     manager = C.CDLL('libodbc.so.2')

@@ -7,8 +7,86 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.13.0-alpha.1 driver identity
+
+The local [combined build](../../docs/BUILDING.md#build-the-combined-installer)
+used source `4875886546b30072a4059571367cd32eb8d2cb1c`. SHA-256 of the
+package SHA256SUMS file
+`0373676281297d4157c0464b2d0e713f4e97a721b45c7b7eb9c380ace63ee129`.
+All three architectures passed package inspection. The x64 [dialog tour](../../docs/WINDOWS-GUI.md)
+shows the actual Wine dialogs on a virtual 96 DPI desktop.
+
+To repeat the interactive check with a new test DSN, start with the
+[Capture sample](../../docs/CAD.md#capture-table) on an existing file.
+Configure the file as read-only and leave all overrides off. Use a
+client that exposes SQLGetInfo and can request a connection prompt.
+
+1. Check that **Advanced → Report version 0.99991** starts off.
+   Enable it and save. Reopen the DSN, verify the saved checkmark and
+   cancel. Connect by name. Expect `0.99991` from SQL_DRIVER_VER.
+2. Disconnect and connect with an explicit `LegacyDriverVer=0`.
+   Expect the numeric package version in the [ODBC format](../ODBC_API.md#identify-a-loaded-driver).
+   Disconnect and request a prompt using only the DSN. Clear the same
+   checkmark, click OK and verify the numeric version again.
+3. Reconnect by name alone. Expect the saved legacy value. Check the
+   full build and revision against the manifest independently of this
+   preference. Remove the temporary DSN after closing the client.
+
+On the x64 DLL a disposable ConfigDSN profile and direct SQLConnectW
+and SQLDriverConnectW calls passed these policy transitions. The values
+were 0.99991 (14 bytes) and 00.13.0000 (20 bytes) via SQLGetInfoW.
+Short buffers reported truncation. The one-time prompt preserved the
+saved setting. The language checks passed for all seven catalogs.
+
+The full [Wine installer test](test_wine_installer.py) passed in a private
+Wine 10 prefix. Both installed clients checked the loaded DLL, SQLGetInfoW,
+the two SQL functions, StepAPI off and on, and reconnecting on the same
+handle. The run also covered component changes, the CLI, cross-architecture
+snapshot rollback, locked files, refusal paths and complete removal.
+ARM64 had static checks only.
+
+**Open ANSI check.** In separate x86 and x64 processes, the manager's
+unsuffixed ANSI SQLGetInfo call for SQL_DRIVER_VER timed out after 8 seconds
+following a successful W call. This happened on each architecture with
+both the stable 0.12.0 DLL and the alpha DLL under Wine 10. The explicit
+SQLGetInfoA alias is a stub there. The comparison cannot establish the
+cause or predict the result on native Windows.
+
+### Repeat the manager probe on native Windows
+
+Use a Git build with [driver identification](../../docs/PLATFORMS.md#feature-requirements)
+and its matching `build-info.txt`. On the [Debian build host](../../docs/LOCAL-BUILDS.md)
+compile the two clients from the repository root.
+
+~~~sh
+i686-w64-mingw32-gcc -municode -static-libgcc -Wall -Wextra -Werror -o check-x86.exe cis-fork/tests/windows_installed.c -lodbc32
+x86_64-w64-mingw32-gcc -municode -static-libgcc -Wall -Wextra -Werror -o check-x64.exe cis-fork/tests/windows_installed.c -lodbc32
+~~~
+
+1. Install the matching test build for both architectures on a test PC.
+   Copy both clients and the package's build-info.txt into one new folder.
+   Open ordinary PowerShell there. Set the actual installation directory
+   below. Each process uses an in-memory database and no saved DSN.
+2. Run the W probe first. Expect `PASS SQL_DRIVER_VER W` and exit code 0.
+   Repeat the last command with `identity-ansi` in place of `identity`.
+   Expect `PASS SQL_DRIVER_VER A/W` and exit code 0. Run the two probes
+   separately. If one stalls, interrupt that client with Ctrl+C after
+   15 seconds and record the mode, OS and architecture as unresolved.
+3. Set `$arch` to `'x86'` and repeat the commands below it for the other DLL.
+
+~~~powershell
+$root = 'C:\Program Files\SQLiteODBC-CIS'
+$arch = 'x64'
+$meta = Get-Content .\build-info.txt
+$pkg = ($meta -match '^package=') -replace '^package=', ''
+$rev = ($meta -match '^commit=') -replace '^commit=', ''
+$parts = [version](([string]$pkg).Split('-')[0])
+$numeric = '{0:D2}.{1:D2}.{2:D4}' -f $parts.Major, $parts.Minor, $parts.Build
+& ".\check-$arch.exe" "$root\$arch\sqlite3odbc-cis.dll" identity $pkg $numeric $rev
+~~~
 
 ## Windows 0.12.0 draft acceptance
 

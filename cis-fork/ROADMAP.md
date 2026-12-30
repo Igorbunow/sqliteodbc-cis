@@ -31,7 +31,10 @@ second adds steps 3 and 4 before the full RC run.
 From the project home, a new user should be able to [build a CAD catalog](../docs/CAD.md)
 without templates, find a [setting](../docs/SETTINGS.md) by task or tab and
 verify the result. Execute the published SQL, compare the settings matrix
-with the driver and record the actual Windows dialogs with synthetic data.
+with the driver and record the [actual Windows dialogs](../docs/WINDOWS-GUI.md) with synthetic data.
+The small tables passed the [ODBC check](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity).
+Repeat both recipes in the native applications with fresh DSNs and record
+the DBC and DbLib mapping screens before calling the walkthroughs verified.
 
 ### Core work in order
 
@@ -45,18 +48,18 @@ with the driver and record the actual Windows dialogs with synthetic data.
    value `0.99991` alone cannot distinguish two packages. Keep a regression
    case for loading a different build than the one requested.
 
-2. **Identify the build from a live ODBC connection.** Proposed read-only
-   SQL functions `cis_driver_version()` and `cis_driver_revision()` would
-   return the package version and source commit recorded at build time.
-   Register them for direct queries only. Keep the current ODBC version
-   fields except for `SQL_DRIVER_VER`. Report the package in ODBC numeric
-   format by default. Allow `LegacyDriverVer=1` for a client that requires
-   the earlier value. Preserve the ABI, schema and comparison rules.
+2. **Identify the build from a live ODBC connection.** The first alpha
+   provides [two read-only SQL functions](ODBC_API.md#identify-a-loaded-driver)
+   for direct queries. They return the package version and source commit.
+   `SQL_DRIVER_VER` reports the numeric package version by default.
+   `LegacyDriverVer=1` restores the earlier value. Preserve the ABI,
+   schema and comparison rules.
    Distinguish missing build metadata from an older driver without these
    functions. Verify the answers against `build-info.txt` on packaged
    builds, including read-only connections, A/W and both StepAPI modes.
    Confirm that a stored view cannot invoke the functions. Use package
-   hashes and attestations for provenance.
+   hashes and attestations for provenance. The [Windows checks](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity)
+   still need a native A/W comparison after a Wine ANSI timeout.
 
 3. **Make diagnosis reproducible outside the test lab.** Add a small
    example to [Troubleshooting](../docs/TROUBLESHOOTING.md) and a reusable

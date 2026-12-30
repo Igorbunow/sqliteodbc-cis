@@ -24,6 +24,8 @@ the open document and checked fields.
 
 ## Graphical interface
 
+See the [Windows screenshot](../../../docs/WINDOWS-GUI.md#dbc-converter) for a single selected field.
+
 1. Close Capture. Run `cis-dbc-gui.exe` on Windows or `cis-dbc-gui` on Linux.
    On Windows, choose **Open DBC…** and select the source .DBC. A file path may also be passed at startup. **About** works without loading a document.
 2. Check the table and column pairs to convert. A single candidate is

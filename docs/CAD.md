@@ -93,6 +93,8 @@ The script is intended to run once.
 
 ## Register a User DSN
 
+See [screenshots of General and Compatibility](WINDOWS-GUI.md#general) for the controls below.
+
 1. Press **Win+R** on 64-bit Windows. Run `%SystemRoot%\System32\odbcad32.exe`
    for a 64-bit client or `%SystemRoot%\SysWOW64\odbcad32.exe` for a
    32-bit client. Select **User DSN → Add → SQLite3 ODBC Driver (CIS fork) → Finish**.
