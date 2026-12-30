@@ -17,6 +17,9 @@ test builds have different scopes. For exact test conditions use the
   for built-in colors and falls back to plain prompts. Windows builds
   verify a [versioned patch series](docs/BUILDING.md#windows-cli-patch-series)
   without changing vendored files or legacy shells.
+- Add a [DSN-free diagnostic](docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
+  with a filtered JSON report, optional build check and disposable file
+  test for catalogs, Unicode, exact integers and transactions.
 
 ## 0.13.0-alpha.1
 

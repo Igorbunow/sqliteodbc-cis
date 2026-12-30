@@ -71,6 +71,8 @@ locale's column names independently of existing value tests.
    example to [Troubleshooting](../docs/TROUBLESHOOTING.md) and a reusable
    probe based on the existing inventory and client tests. Run the basic
    report on an in-memory database without elevation or a registered DSN.
+   The [standalone probe](../docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
+   implements these checks. Retain the following acceptance criteria.
    Allow only architecture, version, capability and SQLSTATE fields.
    Exclude paths, DSN names, SQL, user data, credentials and raw errors.
    Test redaction on failures too. Offer a separate self-test on a new
@@ -91,6 +93,10 @@ locale's column names independently of existing value tests.
    Keep previous logs and prove the DSN and database survived both steps.
 
 ### Alpha.2 Windows SQLite shell
+
+The [Windows build series](../docs/BUILDING.md#windows-cli-patch-series)
+and prompt checks implement the following requirements. Native rendering
+needs a separate comparison in a real console.
 
 Keep the upstream SQLite archives and checked-in amalgamations pristine.
 Ship local changes as ordered patches under

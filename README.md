@@ -69,6 +69,9 @@ SELECT sqlite_version() AS engine, label FROM sample WHERE id = 1;
 Expect a version and `Café 東京`. If a value differs, check the
 [driver, DSN and client binding](docs/TROUBLESHOOTING.md) before editing data.
 
+To test a driver in isolation, run the [DSN-free ODBC probe](docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn).
+It checks the loaded build and can verify transactions on temporary data.
+
 ## Before enabling writes
 
 - Work on a copy first. Keep `NoTXN=0` for commit and rollback. Set

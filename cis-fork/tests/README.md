@@ -41,6 +41,12 @@ Historical reports record failures, retries and machine-specific commands.
 Use the matching revision for a replay. Use a private directory, synthetic
 data and a reversible setup for any installation or registry experiment.
 
+## ODBC probe
+
+Run [the DSN-free check](../../docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
+with the same Python architecture as the driver. Run `python3 -I -B cis-fork/tests/test_odbc_probe.py`
+for offline input, redaction and cleanup tests without an installed driver.
+
 ## SQLite shell prompts
 
 Run [test_cli_prompt.py](test_cli_prompt.py) against a packaged CLI that

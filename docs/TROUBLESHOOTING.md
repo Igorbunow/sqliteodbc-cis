@@ -76,6 +76,70 @@ with `--console`.
 See the [SQLite CLI guide](https://www.sqlite.org/cli.html#customizing_the_prompt)
 and [Windows output flags](https://learn.microsoft.com/en-us/windows/console/setconsolemode).
 
+## Check a connection without a DSN
+
+The standalone [ODBC probe](../cis-fork/tools/odbc_probe.py) is available
+in the source tree since 0.13.0-alpha.2. Use it with a **trusted** SQLite
+ODBC driver. It opens `:memory:` via the manager in the probe process,
+without changing registration or opening an application database. No
+administrator rights or working DSN are required. It does not diagnose
+another process's DSN mapping or fonts.
+
+Use Python 3.9+ with `sqlite3` and `pyodbc` matching the driver architecture.
+Run from the repository root. On Windows, for an installed x64 driver
+and the standard driver name, use PowerShell or cmd.exe.
+
+~~~bat
+py -3-64 -m venv .venv
+.venv\Scripts\python.exe -m pip install pyodbc
+.venv\Scripts\python.exe -I -B cis-fork\tools\odbc_probe.py
+.venv\Scripts\python.exe -I -B cis-fork\tools\odbc_probe.py --self-test
+~~~
+
+On Linux with unixODBC, first set `package` to the absolute path of a
+trusted unpacked package containing one driver. Use a fresh process for
+each manager. Install the Python venv module and unixODBC development
+headers if needed. For a registered driver on Unix, omit `--driver` or
+pass the registered driver name. A matching macOS Python and unixODBC
+can use the same registered-name form.
+
+~~~bash
+python3 -m venv .venv
+.venv/bin/python -m pip install pyodbc
+.venv/bin/python -I -B cis-fork/tools/odbc_probe.py --driver "$package"/sqlite3odbc-cis-*.so
+LD_LIBRARY_PATH="$package" .venv/bin/python -I -B cis-fork/tools/odbc_probe.py \
+  --driver "$package"/sqlite3odbc-cis-*.so --self-test --step-api
+~~~
+
+- Look for `"ok": true` and exit 0. Compare `process_bits`, the Python
+  build architecture, provider and manager versions, `driver_version`
+  (SQL_DRIVER_VER), `dbms_version` and `sqlite_version`. A null value
+  means unavailable or outside the allowed format. The manager version
+  alone cannot distinguish patched builds.
+- `identity_functions` indicates whether the two package queries worked.
+  An older driver may lack both. A source archive can report a null
+  revision. For an exact check pass `--expect-revision` followed by the
+  full commit from a trusted build record. A mismatch stops before the
+  file test. Always verify the package hashes separately.
+- `--self-test` creates a new SQLite file under a private temporary
+  directory, checks columns and primary keys, Unicode and the exact
+  integer `9007199254740993`, then verifies commit and rollback using
+  independent read-only SQLite connections. Check `catalog`, `unicode`,
+  `bigint_exact`, `commit`, `rollback` and `cleanup`. Expect true for
+  each. Repeat with and without `--step-api` to request both fetch modes.
+- Exit 2 indicates rejected input or a value error. Use only a driver
+  name or an absolute Unix library path. Avoid connection-string
+  delimiters in the driver and temporary paths. Exit 1 means a failed
+  check. For `provider_available=false` check the Python environment.
+  For `connected=false` check bitness, manager and registration, then
+  look up the SQLSTATE if present. A missing field can indicate an
+  earlier failure. Close any outstanding handles if cleanup failed.
+- Share only the JSON after reviewing it. The probe omits paths, driver
+  and DSN names, credentials, SQL, data and raw diagnostics on both success
+  and failure. Do not supply connection strings or credentials. Separate
+  driver-manager traces and third-party library messages can contain
+  private information. Leave tracing off for this check.
+
 ## Collect a diagnostic
 
 First [identify the loaded driver](../cis-fork/ODBC_API.md#identify-a-loaded-driver)
