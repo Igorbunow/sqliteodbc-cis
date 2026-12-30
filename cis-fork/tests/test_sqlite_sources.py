@@ -141,14 +141,21 @@ class SourcesTest(unittest.TestCase):
                 self.check_windows_modes((dest / "shell.c").read_text())
 
     def check_windows_modes(self, shell):
+        start = shell.index("static char *shellConsoleInput(")
+        stop = shell.index("\n}\n", start) + 3
+        fixture = Path(__file__).with_name("cli_input_mock.c").read_text()
+        self.compile_mock("keyboard", fixture.replace("/* STAGED_INPUT */", shell[start:stop]))
         # Compile the staged implementation with deterministic Win32 failures.
         start = shell.index("/* Set up built-in colors lazily")
         stop = shell.index("** The SQLITE_PS_APPDEF macro", start)
         helper = shell[start:shell.rindex("/*", start, stop)]
         fixture = Path(__file__).with_name("cli_console_mock.c").read_text()
-        source = self.root / "console.c"
-        source.write_text(fixture.replace("/* STAGED_HELPER */", helper))
-        exe = self.root / "modes"
+        self.compile_mock("modes", fixture.replace("/* STAGED_HELPER */", helper))
+
+    def compile_mock(self, name, code):
+        source = self.root / (name + ".c")
+        source.write_text(code)
+        exe = self.root / name
         subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", source, "-o", exe], check=True)
         subprocess.run([exe], check=True)
 

@@ -10,6 +10,13 @@
       "output_sha256": "ee58d8a728a908d058eb16d0f2ffdc70e333f310f0ded4477a3fe3d0099a0a98",
       "reason": "Negotiate and restore VT for built-in console colors on Windows, including MinGW.",
       "upstream": "Local change. Recheck shellNoColor and wmain on source updates."
+    },
+    {
+      "file": "0002-windows-console-input.patch",
+      "sha256": "c0c7c48a13df373cd12dd04d91b8d53ab3456c54618852bf772a1aa08e31f576",
+      "output_sha256": "0a2ffd229dbe48afa5074f26a51313e054b7bb3499b9db073a6a4aa57ca45a32",
+      "reason": "Read keyboard lines once via ReadConsoleW with bounded UTF-8 conversion. Preserve redirected input and output routing.",
+      "upstream": "Recheck sqlite3_fgets and SQLITE_USE_W32_FOR_CONSOLE_IO. See https://sqlite.org/forum/forumpost/5f7a54dd213eea58"
     }
   ]
 }
