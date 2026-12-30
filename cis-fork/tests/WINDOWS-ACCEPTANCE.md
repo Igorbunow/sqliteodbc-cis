@@ -7,8 +7,64 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Alpha.5 independent descriptor checks
+
+[Reproduction, test source and proposed Wine patch](wine-ard/README.md).
+The change is confined to Wine's ODBC manager. The SQLiteODBC-CIS driver
+remained the Alpha.3 pair from `1cdb48d` and the 18-case comparison
+used the [Alpha.4 plan](#alpha4-manager-comparison) without a rebuild.
+
+### Wine allocation
+
+DuckDB ODBC 2.0.1.0 x64 reproduced `SQL_INVALID_HANDLE` for both
+`SQLAllocHandle` and `SQLAllocHandleStd` on WineHQ 11.0. The minimal
+client allocated no statement. A separate callback test in Wine confirmed
+that neither request reached the test driver on the original module.
+
+On Debian 13 amd64 we built the x86 and x64 Windows modules and tests
+from Wine [4b6832c](https://github.com/wine-mirror/wine/commit/4b6832c74120862389b8a273a68a00efd1fbc288)
+with and without the patch. Two private WineHQ 11.0 runtime trees each
+contained the corresponding built-in modules. Tests used separate
+win64 prefixes with x86 support. Early attempts using a native override
+or prefix-only copies did not select the intended modules and are excluded.
+
+| Check | Original module | Patched module |
+| --- | --- | --- |
+| Wine regression with its own ODBC test driver, per architecture | 585 checks, six failed assertions across both entry points | 597 checks, 0 failures, 0 skips, 38 existing todos |
+| Minimal client, DuckDB and SQLiteODBC-CIS x64 | Both allocators returned −2 for each driver | Both returned 0 with a descriptor, free and disconnect passed |
+| [18 isolated cases](README.md#windows-manager-comparison) | 14/18, run `20261230T212406.468374Z` | 18/18, run `20261230T212438.450491Z` |
+
+The original Wine suite without the added test had 579 checks and zero
+failures on each architecture. A second comparison on fresh prefixes
+without SQLiteODBC-CIS reproduced the same six assertion failures on
+both original modules. Both patched modules passed that run with 591
+checks, 38 existing todos and zero skips. The suite enumerates installed
+drivers, so totals can vary. With the patched module, the x86 minimal
+client also passed both calls with SQLiteODBC-CIS. The matrix verified
+both SQLiteODBC-CIS DLL hashes before and after each run. On both routes
+and architectures the shared size reached 4 on each statement, restored
+2 and 3 on release and fetched 17 and 23 after reuse. This includes
+release without prior detachment. The Windows manager is a separate case.
+
+### Independent driver limits
+
+On the direct DuckDB x64 path, both 2.0.1.0 and 1.5.6.0 still reported
+2 on the first statement after the second set the shared size to 4.
+In the 2.0.1.0 trial both direct and patched-manager paths reported 2 and
+4. A preliminary attempt to detach after that mismatch raised an access
+violation on each route. With implicit release the sizes remained 2 and
+4 even though both SELECTs succeeded. This control establishes allocation
+behavior only. It cannot determine the cause of the native Windows crash.
+
+The [guarded Windows launcher](wine-ard/README.md#independent-windows-control)
+disconnects on a sharing mismatch. Windows Python 3.11 under the patched
+Wine runtime completed two allocation cases and kept four sharing cases
+open. The original runtime had six open cases. Both runs removed the
+temporary user key. The standard-user warning branch was also simulated.
+A native Windows run with this independent driver remains open.
 
 ## Alpha.4 manager comparison
 

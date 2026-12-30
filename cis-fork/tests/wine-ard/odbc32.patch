@@ -1,0 +1,148 @@
+diff --git a/dlls/odbc32/proxyodbc.c b/dlls/odbc32/proxyodbc.c
+index 5935181..f10b692 100644
+--- a/dlls/odbc32/proxyodbc.c
++++ b/dlls/odbc32/proxyodbc.c
+@@ -574,11 +574,11 @@ static SQLRETURN alloc_handle( SQLSMALLINT type, struct object *input, struct ob
+     return ret;
+ }
+
+-static struct descriptor *create_descriptor( struct statement *stmt )
++static struct descriptor *create_descriptor( struct connection *con )
+ {
+     struct descriptor *ret;
+     if (!(ret = calloc( 1, sizeof(*ret) ))) return NULL;
+-    init_object( &ret->hdr, SQL_HANDLE_DESC, &stmt->hdr );
++    init_object( &ret->hdr, SQL_HANDLE_DESC, con ? &con->hdr : NULL );
+     return ret;
+ }
+
+@@ -668,19 +668,20 @@ SQLRETURN WINAPI SQLAllocHandle(SQLSMALLINT HandleType, SQLHANDLE InputHandle, S
+     }
+     case SQL_HANDLE_DESC:
+     {
+-        struct statement *stmt;
++        struct connection *con;
+         struct descriptor *desc;
+-        if (!(stmt = (struct statement *)lock_object( InputHandle, SQL_HANDLE_STMT )))
++        if (!(con = (struct connection *)lock_object( InputHandle, SQL_HANDLE_DBC )))
+         {
+             ret = SQL_INVALID_HANDLE;
+             break;
+         }
+-        if ((desc = create_descriptor( stmt )))
++        if ((desc = create_descriptor( con )))
+         {
+-            if (!(ret = alloc_handle( SQL_HANDLE_DESC, &stmt->hdr, &desc->hdr ))) *OutputHandle = desc;
++            ret = alloc_handle( SQL_HANDLE_DESC, &con->hdr, &desc->hdr );
++            if (SUCCESS( ret )) *OutputHandle = desc;
+             else destroy_object( &desc->hdr );
+         }
+-        unlock_object( &stmt->hdr );
++        unlock_object( &con->hdr );
+         break;
+     }
+     default: break;
+@@ -781,22 +782,7 @@ SQLRETURN WINAPI SQLAllocHandleStd(SQLSMALLINT HandleType, SQLHANDLE InputHandle
+         break;
+     }
+     case SQL_HANDLE_DESC:
+-    {
+-        struct statement *stmt;
+-        struct descriptor *desc;
+-        if (!(stmt = (struct statement *)lock_object( InputHandle, SQL_HANDLE_STMT )))
+-        {
+-            ret = SQL_INVALID_HANDLE;
+-            break;
+-        }
+-        if ((desc = create_descriptor( stmt )))
+-        {
+-            if (!(ret = alloc_handle_std( SQL_HANDLE_DESC, &stmt->hdr, &desc->hdr ))) *OutputHandle = desc;
+-            else destroy_object( &desc->hdr );
+-        }
+-        unlock_object( &stmt->hdr );
+-        break;
+-    }
++        return SQLAllocHandle( HandleType, InputHandle, OutputHandle );
+     default: break;
+     }
+
+diff --git a/dlls/odbc32/tests/odbc32.c b/dlls/odbc32/tests/odbc32.c
+index b1cb5fd..7939595 100644
+--- a/dlls/odbc32/tests/odbc32.c
++++ b/dlls/odbc32/tests/odbc32.c
+@@ -65,9 +65,11 @@
+ DEFINE_EXPECT( driver_SQLAllocHandle_env );
+ DEFINE_EXPECT( driver_SQLAllocHandle_con );
+ DEFINE_EXPECT( driver_SQLAllocHandle_stmt );
++DEFINE_EXPECT( driver_SQLAllocHandle_desc );
+ DEFINE_EXPECT( driver_SQLFreeHandle_env );
+ DEFINE_EXPECT( driver_SQLFreeHandle_con );
+ DEFINE_EXPECT( driver_SQLFreeHandle_stmt );
++DEFINE_EXPECT( driver_SQLFreeHandle_desc );
+ DEFINE_EXPECT( driver_SQLSetEnvAttr );
+ DEFINE_EXPECT( driver_SQLGetInfo );
+ DEFINE_EXPECT( driver_SQLGetInfo_SQL_DRIVER_ODBC_VER );
+@@ -117,6 +119,11 @@ static SQLRETURN WINAPI driver_SQLAllocHandle( SQLSMALLINT type,
+     if (type == SQL_HANDLE_ENV) CHECK_EXPECT( driver_SQLAllocHandle_env );
+     else if (type == SQL_HANDLE_DBC) CHECK_EXPECT( driver_SQLAllocHandle_con );
+     else if (type == SQL_HANDLE_STMT) CHECK_EXPECT( driver_SQLAllocHandle_stmt );
++    else if (type == SQL_HANDLE_DESC)
++    {
++        CHECK_EXPECT( driver_SQLAllocHandle_desc );
++        ok( (ULONG_PTR)input_handle == SQL_HANDLE_DBC, "input_handle = %p\n", input_handle );
++    }
+     else ok( 0, "SQLAllocHandle type = %d\n", type );
+
+     *out = (SQLHANDLE)(ULONG_PTR)type;
+@@ -137,6 +144,7 @@ static SQLRETURN WINAPI driver_SQLFreeHandle( SQLSMALLINT type, SQLHANDLE handle
+         stmt_data.name_buf = NULL;
+         stmt_data.name_len = NULL;
+     }
++    else if (type == SQL_HANDLE_DESC) CHECK_EXPECT( driver_SQLFreeHandle_desc );
+     else ok( 0, "SQLFreeHandle type = %d\n", type );
+
+     ok( (ULONG_PTR)handle == type, "handle = %p\n", handle );
+@@ -729,6 +737,34 @@ static void test_SQLGetDiagRec( void )
+     ok( ret == SQL_SUCCESS, "got %d\n", ret );
+ }
+
++static void test_alloc_descriptor( SQLHDBC con )
++{
++    SQLHDESC desc;
++    SQLRETURN ret;
++    unsigned int i;
++
++    for (i = 0; i < 2; i++)
++    {
++        winetest_push_context( "SQLAllocHandle%s", i ? "Std" : "" );
++        desc = SQL_NULL_HDESC;
++        SET_EXPECT( driver_SQLAllocHandle_desc );
++        if (i) ret = SQLAllocHandleStd( SQL_HANDLE_DESC, con, &desc );
++        else ret = SQLAllocHandle( SQL_HANDLE_DESC, con, &desc );
++        CHECK_CALLED( driver_SQLAllocHandle_desc );
++        ok( ret == SQL_SUCCESS, "got %d\n", ret );
++        ok( desc != SQL_NULL_HDESC, "descriptor not set\n" );
++
++        if (ret == SQL_SUCCESS && desc)
++        {
++            SET_EXPECT( driver_SQLFreeHandle_desc );
++            ret = SQLFreeHandle( SQL_HANDLE_DESC, desc );
++            CHECK_CALLED( driver_SQLFreeHandle_desc );
++            ok( ret == SQL_SUCCESS, "got %d\n", ret );
++        }
++        winetest_pop_context();
++    }
++}
++
+ static void test_SQLConnect( void )
+ {
+     SQLHENV env;
+@@ -813,6 +849,8 @@ static void test_SQLConnect( void )
+     ok( ret == SQL_SUCCESS, "got %d\n", ret );
+     ok( version == SQL_OV_ODBC2, "version = %d\n", version );
+
++    test_alloc_descriptor( con );
++
+     timeout = 0xdeadbeef;
+     SET_EXPECT( driver_SQLGetConnectAttr );
+     ret = SQLGetConnectAttr( con, SQL_ATTR_LOGIN_TIMEOUT, &timeout, sizeof(timeout), NULL );

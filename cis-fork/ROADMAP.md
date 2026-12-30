@@ -29,6 +29,7 @@ preserved the same temporary User DSN and database through all three
 transitions. The [remaining checks](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed)
 passed without reinstalling. Alpha.4 compares shared row descriptor release and
 version queries directly and through the Windows driver manager.
+Alpha.5 isolates descriptor allocation with DuckDB and Wine's test driver.
 
 | Milestone | Delivered | Status and follow-up |
 | --- | --- | --- |
@@ -36,6 +37,7 @@ version queries directly and through the Windows driver manager.
 | Alpha.2, step 3 and [shell fixes](#alpha2-windows-sqlite-shell) | [Diagnostic probe](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe) and versioned SQLite patches. The Alpha.2.1 qualification build passed [ten Linux startup checks](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha21-package-startup) and the [installed Windows console checks](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha21-combined-package). | The native upgrade was one-way. Step 4 moved to Alpha.3. |
 | Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | All four native reads and the [continuation](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed) passed in an elevated session. Standard-user acceptance remains open. |
 | Alpha.4, manager compatibility | [Windows and Wine comparison](tests/WINDOWS-ACCEPTANCE.md#native-windows-and-wine-comparison) on x86 and x64. Native ANSI version calls passed. Explicit ARD detachment avoided the crash on both architectures. | Compare implicit release on another Windows manager build or with an independent driver. Wine 10, 11.0 and 12.0-rc3 stopped at allocation. |
+| Alpha.5, independent ARD control | [Wine regression and independent driver](tests/WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks). The [local Wine proposal](tests/wine-ard/README.md) restored all 18 SQLiteODBC-CIS checks. | Run the independent Windows control. DuckDB did not demonstrate shared sizes on Wine. Keep native release open until an independent control confirms sharing. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from

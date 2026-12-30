@@ -23,6 +23,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | Scope | Procedure or record |
 | --- | --- |
 | Build identification | [Linux results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows procedure](WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity) |
+| Independent ODBC driver and Wine regression | [Reproduce allocation, compare modules and check DuckDB](wine-ard/README.md) and [review the results](WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks) |
 | Windows manager vs direct DLL | [Run isolated comparisons](#windows-manager-comparison) and [review the results](WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison) |
 | Windows upgrade and rollback | [Prepare and run a verified pair](WINDOWS-TRANSITIONS.md), [offline replay](WINDOWS-TRANSITIONS.md#offline-tests) and [acceptance record](WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) |
 | Full GitHub test | [Download and verify the 18 files](../../docs/BUILDING.md#check-a-full-test-run) and [RC3 results](../ROADMAP.md#rc3-full-github-test) |

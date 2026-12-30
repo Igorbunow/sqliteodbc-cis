@@ -13,6 +13,14 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+## 0.13.0-alpha.5
+
+- Add a [standalone descriptor reproducer and proposed Wine fix](cis-fork/tests/wine-ard/README.md),
+  a Wine regression test and an independent Windows control using DuckDB.
+  The [18-case comparison](cis-fork/tests/WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks)
+  passed on the privately patched Wine modules. Shipping drivers and
+  system managers are unchanged.
+
 ## 0.13.0-alpha.4
 
 - Add an [isolated Windows manager comparison](cis-fork/tests/README.md#windows-manager-comparison)
