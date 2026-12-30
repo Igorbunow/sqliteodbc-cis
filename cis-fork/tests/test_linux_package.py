@@ -255,6 +255,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix='cis-package-') as tmp:
         folder = Path(tmp).resolve()
         package = shutil.copytree(args.package, folder / 'moved package')
+        # Exercise the same bare invocation used at a shell, without a TTY or user startup file.
+        result = subprocess.run(['./sqlite3'], cwd=package, input="SELECT 40+2, length('Привет');\n.quit\n",
+                                env={**os.environ, 'HOME': str(folder)}, capture_output=True,
+                                encoding='utf-8', timeout=20, check=True)
+        require(result.stdout.splitlines() == ['42|6'], 'Unexpected CLI stdin output')
+        print('PASS ./sqlite3 startup and UTF-8 stdin')
         if args.manager == 'bundled':
             if args.regression:
                 # A working driver can still ship a helper that rejects its own manager.

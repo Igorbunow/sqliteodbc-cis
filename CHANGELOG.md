@@ -13,6 +13,9 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+- [Check Linux packages](cis-fork/packaging/LINUX.md#diagnose-a-missing-loader)
+  against the client and CLI loader before installation. A mismatch
+  reports the expected archive for the client architecture and C library.
 - Read [Windows keyboard input](docs/WINDOWS-CONSOLE.md#two-prompts-on-one-line)
   directly from the console to avoid a second prompt after Enter with
   MinGW/MSVCRT. The Windows patch applies to the staged current CLI.

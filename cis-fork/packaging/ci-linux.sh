@@ -128,6 +128,10 @@ smoke_client() {
     if [[ -n ${emulator:-} ]]; then
         runner=("qemu-$emulator" -L "$prefix" -E "LD_LIBRARY_PATH=$pkg:$libs")
     fi
+    result=$(cd "$pkg" && printf '%s\n' "SELECT 40+2, length('Привет');" .quit |
+        HOME="$work" "${runner[@]}" ./sqlite3)
+    test "$result" = '42|6'
+    echo "PASS $target ./sqlite3 startup and UTF-8 stdin"
     printf '[Target]\nDriver=%s\nDatabase=%s\nBigInt=1\n' \
         "$pkg/sqlite3odbc-cis-$CIS_BUILD_VERSION.so" "$work/check.db" > "$work/odbc.ini"
     printf 'CREATE TABLE t(i BIGINT);\nINSERT INTO t VALUES(9007199254740993);\nSELECT i FROM t;\n' |

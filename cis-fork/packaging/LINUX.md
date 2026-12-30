@@ -5,14 +5,15 @@ checksum and the previous working package. Read `build-info.txt` for the
 exact source, target, engine and manager. Use the included deployment
 helper with its own manifest. No system registration is required.
 
-[Check the files](#check-and-try-the-package) · [Install privately](#private-installation-and-rollback) ·
+[Install runtime packages](#install-linux-runtime-packages) · [First ODBC query](#run-one-odbc-query-without-python) ·
+[Diagnose a missing loader](#diagnose-a-missing-loader) · [Check the files](#check-and-try-the-package) · [Install privately](#private-installation-and-rollback) ·
 [Select a manager](#choosing-a-driver-manager) · [Text and pooling](#character-sets-pooling-and-file-dsns) ·
 [Files and views](#multi-file-profiles) · [Access](#table-grants) · [Rollback](#change-versions)
 
 Check target and libc in build-info.txt. Select the **client process**
 architecture and C library, including when running an i386 application
-on an amd64 kernel. The CLI, driver, Python used for deployment,
-libodbcinst and both choices of libodbc must agree. Keep a separate
+on an amd64 kernel. Match the driver, application, deployment Python,
+libodbcinst and manager. A standalone CLI needs its own matching runtime. Keep a separate
 private prefix per target. A musl package requires a musl process.
 
 | Application | Debian with glibc | Alpine with musl |
@@ -22,6 +23,19 @@ private prefix per target. A musl package requires a musl process.
 | 64-bit ARM | linux-arm64 | linux-arm64-musl |
 | 32-bit ARMv7-A hard float | linux-armhf | linux-armhf-musl |
 | 64-bit RISC-V RV64GC, LP64D | linux-riscv64 | linux-riscv64-musl |
+
+Before downloading, use the current helper from a source checkout to
+print the matching archive target. The first command selects for Python.
+The second selects for a specific ODBC client. Replace the example with
+your application's executable, even on a 64-bit kernel.
+
+~~~bash
+python3 cis-fork/packaging/deploy-linux.py target
+python3 cis-fork/packaging/deploy-linux.py target --client /usr/bin/isql
+~~~
+
+Use the printed target, such as `linux-i386`, between `sqliteodbc-cis-`
+and the version in the archive name. Use `check` below after extracting it.
 
 The armhf and riscv64 builds are **experimental** for
 both glibc and musl. Tests for these targets use QEMU user mode. Verify the
@@ -56,6 +70,151 @@ below apply to unixODBC 2.3.12-cis5 and compatible successors. The earlier cis1
 and Debian 13 system managers could corrupt supplementary characters
 in ANSI SQL and completed connection strings even in C.UTF-8.
 
+## Install Linux runtime packages
+
+Use this section to **run a downloaded archive**. For compilers, headers
+and cross-builds use the [source build guide](../../docs/LOCAL-BUILDS.md).
+The archive already contains SQLite, the driver, a private unixODBC
+manager and the SQLite shell. Keep the files together.
+
+| What you want to do | What you need on the system |
+| --- | --- |
+| Run `./sqlite3` or `./cis-snapshot` | The matching CPU, loader and C runtime. No system SQLite, server or ODBC installation is needed for the CLI. |
+| Connect over ODBC | A client of the same ABI, `libodbcinst.so.2` for the driver and `libltdl.so.7` for the packaged manager. The OS supplies both support libraries. |
+| Run the quick test below | The `isql` client from unixODBC and `realpath -e` from coreutils. The `cis-odbc` launcher selects the private `libodbc.so.2` for that process. |
+| Use `deploy-linux.py` | A matching Python 3 with the standard library. No pyodbc is needed to install. |
+| Inspect a binary or verify the download | `readelf` from binutils, `sha256sum` from coreutils, tar and gzip. |
+
+### Choose one package command
+
+Run only the command for your distribution, in the same environment as
+the application. These examples include the quick test and diagnostic
+tools. Use your normal package administrator for system changes. On a
+managed machine ask the administrator to provide these packages. Unpack
+and test as your normal user. Never run the driver or your application
+as root for this test.
+
+| Distribution | Install for a native client |
+| --- | --- |
+| [Debian](https://packages.debian.org/trixie/libodbcinst2), [Ubuntu](https://packages.ubuntu.com/en/noble/libs/libodbcinst2), Linux Mint with the same package names | `sudo apt update` then `sudo apt install unixodbc libodbcinst2 libltdl7 coreutils binutils tar gzip python3` |
+| [Fedora](https://packages.fedoraproject.org/pkgs/unixODBC/unixODBC/), RHEL and compatible systems with these packages | `sudo dnf install unixODBC libtool-ltdl coreutils binutils tar gzip python3` |
+| [openSUSE Tumbleweed](https://download.opensuse.org/tumbleweed/repo/oss/) | `sudo zypper install unixODBC libodbc2 libltdl7 coreutils binutils tar gzip python3` |
+| [Arch Linux](https://archlinux.org/packages/core/x86_64/unixodbc/), Manjaro | On an up-to-date system run `sudo pacman -S --needed unixodbc libtool coreutils binutils tar gzip python`. Avoid a partial system upgrade. |
+| [Alpine Linux](https://pkgs.alpinelinux.org/packages?name=unixodbc) (musl) | As the package administrator run `apk add unixodbc libltdl coreutils binutils tar gzip python3`. Use the `-musl` archive. |
+
+The list maps package names. Runtime testing covers matching Debian and
+Alpine environments. Other releases can have different package splits,
+Python names and C library versions. On RPM systems, for example, use
+`dnf provides '*/libodbcinst.so.2'` to find the provider when using DNF.
+A package name alone does not establish binary compatibility.
+For an older glibc see [the symbol version check](#verify-the-download-and-the-c-library).
+
+For the [Python example](../../docs/GETTING-STARTED.md) also install
+`python3-pyodbc` on Debian, Ubuntu or Fedora with the same package
+manager. On other systems look for the binding matching your Python
+version or use `isql` below. Check with
+`python3 -c 'import sqlite3, pyodbc; print(pyodbc.version)'` in the
+actual environment. A virtual environment can have a different package
+list. There is no need to install the distribution's SQLite ODBC driver.
+
+### A 32-bit application on 64-bit Debian or Ubuntu
+
+Skip this section for native 64-bit clients. Check the real executable
+with `file /path/to/client` if available, or with `target --client` above.
+If the system supports i386 multiarch and your administrator approves
+enabling it, check `dpkg --print-foreign-architectures` first. Only if
+`i386` is absent run `sudo dpkg --add-architecture i386`. Then run
+
+~~~sh
+sudo apt update
+apt-cache policy libc6:i386 libodbcinst2:i386 libltdl7:i386 libodbc2:i386
+~~~
+
+Check that all four have candidates in the configured repositories.
+Review the proposed changes and stop if apt would remove your working
+client or manager. To provide the 32-bit runtime and manager libraries run
+
+~~~sh
+sudo apt install libc6:i386 libodbcinst2:i386 libltdl7:i386 libodbc2:i386
+~~~
+
+For a standalone 32-bit CLI the relevant runtime is `libc6:i386`.
+Use `linux-i386`. A 64-bit Python or isql process still needs
+`linux-amd64` for its own connections. Use the actual 32-bit client
+for the ODBC test. For private deployment run the helper with a
+matching Python, or use the direct driver path as in the example below.
+On a distribution without multilib use a matching 32-bit userspace.
+
+### Verify the download and the C library
+
+Download a single matching `.tar.gz` and the release `SHA256SUMS` into
+a new directory. In that directory run the following. Stop on a
+mismatch. Keep the release manifest separate from the one in the archive.
+
+~~~sh
+(
+  set -eu
+  set -- sqliteodbc-cis-linux-*.tar.gz
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  awk -v f="$1" '$2 == f {print}' SHA256SUMS | sha256sum -c -
+  tar -xzf "$1"
+)
+~~~
+
+Change into the extracted folder. Check `build-info.txt` for target
+and libc. For glibc compare the installed version and the highest
+symbol version requested by the package.
+
+~~~sh
+getconf GNU_LIBC_VERSION
+readelf -V ./sqlite3 ./cis-snapshot ./sqlite3odbc-cis-*.so ./libodbc.so.2 |
+  grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
+~~~
+
+For example, a binary requiring `GLIBC_2.38` cannot run with glibc 2.34.
+Use a matching newer userspace or build on the target distribution.
+Do not replace the system C library by hand. Skip this glibc check on
+Alpine. A missing loader is a separate failure described below.
+
+## Diagnose a missing loader
+
+If Bash reports `./sqlite3: cannot execute: required file not found`
+even though the file exists, Linux may be missing the ELF interpreter
+that starts this binary. The shell can fail before SQLite runs any code.
+Use a trusted archive. From its extracted directory run these checks
+without installing or launching the packaged binaries.
+
+~~~bash
+python3 ./deploy-linux.py check
+readelf -lW ./sqlite3 | grep interpreter
+~~~
+
+The first command checks the files, checksums, client ABI and executable
+loader path. It uses the running Python process as the client. If the
+application has a different architecture, pass its **actual dynamically
+linked ELF executable** with `--client` as for `target`. For a shell wrapper use
+the executable it launches. For a package predating `check`, use the
+current helper from the source checkout and leave the package intact.
+
+~~~bash
+python3 cis-fork/packaging/deploy-linux.py check /path/to/extracted-package
+~~~
+
+On Debian with a 32-bit x86 client, use **linux-i386** and a matching
+32-bit glibc runtime with `/lib/ld-linux.so.2`. For a 64-bit x86 client
+use **linux-amd64**. If the CLI requests `/lib/ld-musl-i386.so.1`, the
+archive is for 32-bit musl, for example Alpine x86. Extract the right
+archive into a new directory. Do not rename or symlink one loader to
+another. A working CLI alone cannot make an ODBC application load a
+driver built for a different C library.
+
+The helper needs Python 3 with ELF section headers. The optional
+`readelf` command comes from binutils. Run the check in the target
+environment. Installation uses the deploying Python and stops before
+creating a private prefix on a mismatch. Also test the actual CLI and
+ODBC client below. The file check cannot prove kernel support, CPU
+features, library versions or availability of all dependencies.
+
 ## Check and try the package
 
 1. Keep the directory together. From that directory run
@@ -85,6 +244,39 @@ the DSN or connection string. The build record keeps driver_ver for
 older deployment tools and records the default in sql_driver_ver.
 Use the [identity query](../ODBC_API.md#identify-a-loaded-driver) on
 the loaded ODBC connection to check the full version and source commit.
+
+### Run one ODBC query without Python
+
+Use a matching native `isql` from the distribution. In the extracted
+directory run this block as your normal user. It creates a new sample
+database, then opens it read-only through the driver. The parentheses
+keep the temporary configuration out of your login shell.
+
+~~~sh
+(
+  set -eu
+  sha256sum -c SHA256SUMS
+  client=$(command -v isql)
+  work=$(mktemp -d)
+  printf 'Test directory: %s\n' "$work"
+  export HOME="$work" ODBCSYSINI="$work" ODBCINSTINI=odbcinst.ini ODBCINI="$work/odbc.ini"
+  set -- "$PWD"/sqlite3odbc-cis-*.so
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  printf '[CISDemo]\nDriver=%s\nDatabase=%s\nNoCreat=1\nReadOnly=1\n' \
+    "$1" "$work/sample.db" > "$ODBCINI"
+  ./sqlite3 -batch -bail -init /dev/null "$work/sample.db" \
+    "CREATE TABLE sample(label VARCHAR(12)); INSERT INTO sample VALUES ('CIS');"
+  printf 'SELECT label FROM sample;\n' | ./cis-odbc "$client" -b -v CISDemo
+)
+~~~
+
+Expect one row containing `CIS`. The first command verifies files, the
+SQLite shell creates the row, and `isql` retrieves it through ODBC.
+After closing the client delete only the printed test directory.
+If `isql` cannot find the driver, check the architecture and libraries
+with `ldd ./sqlite3odbc-cis-*.so` and `ldd ./libodbc.so.2` on these
+verified binaries. Resolve every `not found` entry for the same ABI.
+For a persistent DSN continue with private installation.
 
 ## Private installation and rollback
 

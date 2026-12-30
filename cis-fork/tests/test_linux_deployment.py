@@ -57,6 +57,42 @@ def client(manager, driver=None, expected=None):
     print('PASS pyodbc', pyodbc.version, 'plain, read-only and preview', driver.name)
 
 
+def preflight(home, package):
+    """Check the current helper on a real package, including an absent ELF loader."""
+    helper = Path(__file__).resolve().parents[1] / 'packaging' / 'deploy-linux.py'
+    check = [sys.executable, '-B', helper, 'check']
+    subprocess.run([*check, package], check=True)
+    # A separate dynamically linked ELF can represent the actual ODBC process.
+    report = subprocess.check_output([*check, package, '--client', package / 'cis-snapshot'], text=True)
+    arch, _ = target()
+    require(f'Package linux-{arch}, client linux-{arch}' in report, report)
+    for options in ([], ['--client', package / 'sqlite3']):
+        name = subprocess.check_output([sys.executable, '-B', helper, 'target', *options], text=True)
+        require(name.strip() == f'linux-{arch}', name)
+    copy = shutil.copytree(package, home / 'no-loader')
+    program = copy / 'sqlite3'
+    headers = subprocess.check_output(['readelf', '-lW', program], env={**os.environ, 'LC_ALL': 'C'})
+    loader = headers.split(b'Requesting program interpreter: ', 1)[1].split(b']', 1)[0]
+    missing = b'/missing/' + b'x' * (len(loader) - len(b'/missing/'))
+    original = program.read_bytes()
+    sums = copy / 'SHA256SUMS'
+
+    def change_loader(value):
+        program.write_bytes(original.replace(loader + b'\0', value, 1))
+        sums.write_text((package / sums.name).read_text().replace(digest(package / program.name), digest(program)))
+
+    change_loader(missing + b'\0')
+    prefix = home / 'preflight-prefix'
+    for cmd in ([*check, copy], [sys.executable, '-B', helper, '--prefix', prefix, 'install', copy]):
+        result = subprocess.run(cmd, capture_output=True)
+        require(result.returncode == 1 and missing in result.stderr and not prefix.exists(),
+                f'Expected missing interpreter before deployment, got {result}')
+    change_loader(loader + b'x')
+    result = subprocess.run([*check, copy], capture_output=True)
+    require(result.returncode == 1 and b'Invalid SQLite CLI interpreter' in result.stderr, str(result))
+    print('PASS interpreter diagnostics before installation')
+
+
 def deployment(home, package, previous, old, manager, bundled):
     prefix = home / 'Драйвер 1'
     database = home / 'Библиотека 1.db'
@@ -271,6 +307,7 @@ def main():
         old, = [v[8:] for v in lines if v.startswith('package=')]
         require(old != PACKAGE and 'tree=clean' in lines, 'Expected a distinct clean previous package')
     with tempfile.TemporaryDirectory(prefix='cis-deployment-') as tmp:
+        preflight(Path(tmp), package)
         deployment(Path(tmp).resolve(), package, previous, old, manager, args.manager == 'bundled')
     manifest(package, args.commit)
 

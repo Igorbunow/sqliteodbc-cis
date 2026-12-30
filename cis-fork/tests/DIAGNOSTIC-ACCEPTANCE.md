@@ -1,10 +1,70 @@
 # Linux packages and ODBC diagnostic evidence
 
-[Current test procedure](README.md#test-selection) · [Linux full matrix](#linux-0120-rc3-full-regression) ·
+[Current test procedure](README.md#test-selection) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0120-rc3-full-regression) ·
 [Bundled manager](#0120-bundled-unixodbc-cis4) · [Windows boundaries](#windows-manager-diagnostic-boundaries-on-030)
 
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
+
+## Linux 0.13.0-alpha.2.1 package startup
+
+On 2026-12-30 the published 0.12.0 packages and a clean local rebuild
+from `e7758bab1fd85bb08b11d13c0c0640df01fbd7a6` passed the same
+noninteractive startup and ODBC checks. The rebuild used
+`CIS_BUILD_VERSION=0.13.0-alpha.2.1`, bundled SQLite 3.55.0 and
+unixODBC 2.3.12-cis5. Use the [build guide](../../docs/LOCAL-BUILDS.md)
+and [test profiles](README.md#test-selection) for new builds.
+
+| Target | glibc | musl | Execution |
+| --- | --- | --- | --- |
+| i386 | Pass | Pass | 32-bit processes on an x86-64 kernel |
+| amd64 | Pass | Pass | Native x86-64 |
+| arm64 | Pass | Pass | QEMU user mode |
+| armhf | Pass | Pass | QEMU user mode |
+| riscv64 | Pass | Pass | QEMU user mode |
+
+Each run checked the package manifest, started `./sqlite3` without
+arguments using piped SQL and `.quit`, checked multiline arithmetic,
+UTF-8 length and the SQLite version, and started `cis-snapshot --version`.
+An isolated ODBC client used the packaged manager to write and retrieve
+`9007199254740993`. The CLI reopened the database read-only, returned
+the same integer and passed integrity and foreign key checks. These
+checks used matching Debian and Alpine libraries. Emulation does not
+establish native hardware support.
+
+A separate automated pseudo-terminal run verified the SQLite 3.55.0
+banner on every target in both sets. It submitted an empty line,
+`.mode list`, `.headers off`, `SELECT 40` and `+2;` on separate lines,
+then `.print CLI_OK` and `.quit`. Every session printed 42 and CLI_OK
+and exited with zero. No keyboard input was needed.
+
+**Failure reproduced.** On Debian without `/lib/ld-musl-i386.so.1`,
+Bash returned 127 for the existing i386-musl CLI. The same executable
+returned 42 under Alpine x86 and with the matching musl loader.
+Debian i386 and amd64 glibc packages ran directly on the test host.
+No host loader changes or reductions in SQLite features were needed.
+
+The new [standalone helper](../packaging/LINUX.md#diagnose-a-missing-loader)
+was checked separately against both sets of pristine packages. It
+identified all ten targets, verified packages in matching userspaces
+and refused i386-musl on Debian before creating a prefix. The expected
+archive changed with the client ABI. Tests also rejected a missing
+interpreter and an unterminated path.
+
+The rebuild also passed the following checks.
+
+- Both Debian x86 targets passed private upgrade, rollback and removal,
+  all 15 strict regression suites and 126 diagnostic cases with zero
+  expected failures. SHA-256 of SHA256SUMS was
+  `7f38f31ebabdff45dfc7be55dc42c20fedfaf8684881cbf3597d66fb0ba8176b`
+  on i386 and
+  `a510aa17e7b7a288f93dcbb2347eb737c521b31207b6e882a3b5b61f1ac4d7ec`
+  on amd64.
+- The Debian amd64 system manager passed the explicit ANSI field
+  compatibility profile with 42 known field length discrepancies.
+- Both Alpine x86 targets passed the relocated package test. The
+  cross-build shell smoke test also passed for all three emulated
+  musl targets. These are local runs.
 
 ## Linux 0.13.0-alpha.2 ODBC probe
 

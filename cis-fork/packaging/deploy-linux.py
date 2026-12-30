@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage trusted Linux CIS packages in a dedicated private directory."""
+"""Check Linux client compatibility or stage a trusted package in a private directory."""
 import argparse
 import fcntl
 from hashlib import sha256
@@ -82,15 +82,73 @@ def elf_target(data, name):
     return arch + '-musl'
 
 
-def verify(folder, installed=False):
+def interpreter(data):
+    """Read PT_INTERP from an ELF already validated by elf_target()."""
+    error = 'Invalid SQLite CLI interpreter'
+    if data[4] == 1:
+        offset, = struct.unpack_from('<I', data, 28)
+        size, count = struct.unpack_from('<HH', data, 42)
+        header = struct.Struct('<II8xI12x')
+    else:
+        offset, = struct.unpack_from('<Q', data, 32)
+        size, count = struct.unpack_from('<HH', data, 54)
+        header = struct.Struct('<I4xQ16xQ16x')
+    end = offset + count * size
+    check(size == header.size and end <= len(data), error)
+    entries = [(start, length) for kind, start, length in header.iter_unpack(data[offset:end])
+               if kind == 3]  # PT_INTERP
+    check(len(entries) == 1, error)
+    start, length = entries[0]
+    check(1 < length <= 4096 and start + length <= len(data), error)
+    value = data[start:start + length]
+    check(value.startswith(b'/') and value.endswith(b'\0') and b'\0' not in value[:-1], error)
+    return Path(os.fsdecode(value[:-1]))
+
+
+def check_runtime(cli, client, version, report):
+    """Explain CLI startup and the separate in-process driver requirement."""
+    target = elf_target(cli, 'sqlite3')
+    loader = interpreter(cli)
+    available = loader.is_file() and os.access(loader, os.X_OK)
+    if report:
+        print(f'Package linux-{target}, client linux-{client}')
+        print(f'CLI interpreter {str(loader)!r} is ' + ('available' if available else 'missing or not executable'))
+    if target == client and available:
+        return
+    hints = []
+    if not available:
+        hints.append(f'Cannot start ./sqlite3 without executable ELF interpreter {str(loader)!r}.')
+        if target == client:
+            hints.append(f'Check that the linux-{target} runtime is installed in this environment.')
+    if target != client:
+        hints.append(f'Expected a Linux {client} ELF file for sqlite3, found linux-{target}.')
+        hints.append(f'For this client use sqliteodbc-cis-linux-{client}-{version}.tar.gz.')
+        if target.startswith('i386') and client.startswith('amd64'):
+            suffix = '-musl' if client.endswith('-musl') else ''
+            hints.append('For a 32-bit x86 client with the same libc use '
+                         f'sqliteodbc-cis-linux-i386{suffix}-{version}.tar.gz with its 32-bit runtime.')
+    hints.append('Match the ODBC client and its C library. Do not symlink glibc and musl loaders.')
+    raise ValueError('\n'.join(hints))
+
+
+def client_target(client):
+    # A 32-bit interpreter on an amd64 kernel still needs i386 libraries.
+    program = client if client is not None else Path(sys.executable)
+    check(program.is_file(), f'Expected a client executable at {program}')
+    return elf_target(program.read_bytes(), 'client' if client is not None else 'Python')
+
+
+def verify(folder, installed=False, *, client=None):
     """Validate a fixed file list. Never use paths supplied by the checksum file."""
     check(stat.S_ISDIR(folder.lstat().st_mode), f'Expected a directory at {folder}')
     lines = regular(folder / 'build-info.txt').decode('utf-8').splitlines()
     versions = [line[8:] for line in lines if line.startswith('package=')]
     check(len(versions) == 1 and VERSION.fullmatch(versions[0]), 'Invalid CIS package version')
     version = versions[0]
-    # A 32-bit interpreter on an amd64 kernel still needs i386 libraries.
-    arch = elf_target(Path(sys.executable).read_bytes(), 'Python')
+    arch = client_target(client)
+    cli = regular(folder / 'sqlite3')
+    if not installed:
+        check_runtime(cli, arch, version, client is not None)
     libc = 'musl' if arch.endswith('-musl') else 'glibc'
     declared = [line for line in lines if line.startswith('libc=')]
     check(declared == [f'libc={libc}'] or (not declared and arch in ('amd64', 'arm64')),
@@ -119,8 +177,8 @@ def verify(folder, installed=False):
     sums = regular(folder / 'SHA256SUMS')
     expected = []
     for name in files:
-        data = regular(folder / name)
-        if name in ('sqlite3', 'cis-snapshot', library(version), 'libodbc.so.2'):
+        data = cli if name == 'sqlite3' else regular(folder / name)
+        if name in ('cis-snapshot', library(version), 'libodbc.so.2') or (name == 'sqlite3' and installed):
             check(elf_target(data, name) == arch,
                   f'Expected a Linux {arch} ELF file for {name}')
         expected.append(f'{sha256(data).hexdigest()}  {name}')
@@ -231,16 +289,34 @@ def deploy(prefix, command, source=None, version=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--prefix', type=Path, required=True, help='Dedicated private directory')
+    parser.add_argument('--prefix', type=Path, help='Dedicated private directory for deployment')
     commands = parser.add_subparsers(dest='command', required=True)
+    inspect = commands.add_parser('check', help='Check a package against a client without installing or running it')
+    inspect.add_argument('source', type=Path, nargs='?', default=Path(__file__).resolve().parent)
+    select_target = commands.add_parser('target', help='Print the archive target for a client before downloading')
+    for command in (inspect, select_target):
+        command.add_argument('--client', type=Path, default=Path(sys.executable), help='ELF client (default: this Python)')
     commands.add_parser('install', help='Copy and activate a trusted package').add_argument('source', type=Path)
     commands.add_parser('activate', help='Switch to an installed version').add_argument('version')
     commands.add_parser('status', help='Check files and list installed versions')
     commands.add_parser('remove', help='Remove all verified versions from this private prefix')
+    args = parser.parse_args()
     try:
-        deploy(**vars(parser.parse_args()))
+        if args.command in ('check', 'target') and args.prefix is not None:
+            parser.error(f'{args.command} does not use --prefix')
+        if args.command == 'target':
+            print('linux-' + client_target(args.client))
+        elif args.command == 'check':
+            print(f'Checking {args.source} for {args.client}')
+            version, _, _ = verify(args.source, client=args.client)
+            print(f'PASS package {version}, checksums, client ABI and CLI interpreter')
+        else:
+            if args.prefix is None:
+                parser.error('--prefix is required for deployment')
+            deploy(**vars(args))
     except (OSError, ValueError) as error:
-        parser.exit(1, f'Cannot deploy SQLite ODBC CIS: {error}\n')
+        action = 'check' if args.command in ('check', 'target') else 'deploy'
+        parser.exit(1, f'Cannot {action} SQLite ODBC CIS: {error}\n')
 
 
 if __name__ == '__main__':

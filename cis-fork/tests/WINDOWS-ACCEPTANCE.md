@@ -7,8 +7,47 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.13.0-alpha.2.1 combined package
+
+Local test build from `e7758bab1fd85bb08b11d13c0c0640df01fbd7a6`
+with `CIS_BUILD_VERSION=0.13.0-alpha.2.1` and `SQLITE_SOURCE=bundled`.
+The [combined installer](../../docs/BUILDING.md#build-the-combined-installer)
+was built from a clean tree. The package SHA256SUMS file has SHA-256
+`f70edf6b03a5ab88dfc613fc83df20b789c11556b09931e21c1b03ce648cf68b`.
+The build recorded both SQLite 3.55.0 Windows patches in order
+(`0001-windows-console-color`, `0002-windows-console-input`). The original
+SQLite files were unchanged. Compared with the earlier keyboard test
+binaries, the x64 and x86 CLIs differed only in PE timestamp and checksum
+fields. ARM64 matched byte for byte. Native ARM64 execution remains open.
+
+- Wine passed component changes, locked rollback, both removal orders,
+  and an upgrade and rollback from the preceding Alpha.2 package with
+  the DSN preserved. Both installed CLIs passed pipe and terminal input.
+- On Windows build 22622, run `20261230T150539.334205Z` passed the upgrade
+  from Alpha.2, both registry views, 17 installed files, the 38-stage
+  x64 runtime suite including 42 recovery cases, the memory probe and
+  both file modes, and x64 and x86 CLI pipe, multiline and escaping tests.
+  The elevated session produced a warning. Standard-user access was not
+  exercised in this run.
+- International tests passed for 70 samples and 33 comparison pairs
+  in direct W and manager W/A with both StepAPI settings. The UI and
+  ICU checks passed on both architectures with an English desktop at
+  120 DPI. Fallback on an unsupported display language and a separate
+  visual layout inspection were outside this run.
+- In the first [keyboard run](README.md#windows-keyboard-input) both
+  screenshots showed correct command output but zero empty main inputs.
+  Repeat `20261230T151222.516537Z` closed that gap on the **installed**
+  copies. CMD x64 showed 23 single prompts including 17 empty inputs.
+  CMD x86 showed 25 including 19 empty inputs. Both had three blank
+  continuation lines, a single prompt per line, `42`, `Привет|6` and
+  `PLAIN_OK` after `.prompt --no-color`. Both screenshots agreed with the
+  screen checks and operator confirmations.
+- Both CMD alone and CMD with SQLite exited with zero and changed
+  console modes from `(503, 3)` to `(487, 7)`. The harness restored and
+  verified `(503, 3)` after each invocation.
 
 ## Windows 0.13.0-alpha.2 local checks
 
