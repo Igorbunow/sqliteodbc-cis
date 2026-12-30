@@ -601,6 +601,12 @@ after a manager update or with an independent driver on the same Windows
 build. Acceptance requires both original array sizes and successful
 statement cleanup without explicit detachment.
 
+The [isolated comparison](tests/README.md#windows-manager-comparison)
+distinguishes allocation, shared array size, restoration and reuse.
+On [Wine 10](tests/WINDOWS-ACCEPTANCE.md#wine-10-on-debian) the manager
+rejected explicit descriptor allocation before either release case.
+The direct x86 and x64 clients passed both release paths.
+
 ## International compatibility
 
 | Question | Evidence | Limit |

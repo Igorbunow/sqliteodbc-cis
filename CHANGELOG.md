@@ -13,6 +13,15 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+## 0.13.0-alpha.4
+
+- Add an [isolated Windows manager comparison](cis-fork/tests/README.md#windows-manager-comparison)
+  for x86 and x64. It checks driver version calls, shared row descriptor
+  restoration and statement reuse against an existing installation.
+  Timeouts and child failures remain visible in the report. The
+  [first results](cis-fork/tests/WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison)
+  use the accepted Alpha.3 drivers. No driver behavior changed.
+
 ## 0.13.0-alpha.3
 
 - Prepare Windows qualification from two clean combined packages and

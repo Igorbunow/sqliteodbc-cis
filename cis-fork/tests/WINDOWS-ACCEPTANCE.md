@@ -7,8 +7,55 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Alpha.4 manager comparison
+
+[Procedure and result codes](README.md#windows-manager-comparison).
+The first comparison uses the accepted Alpha.3 DLLs from `1cdb48d`.
+No driver rebuild, registration change or production DSN was involved.
+The test kit has plan SHA-256
+`b061de2e9735dc94d5c3575b57c23018527c98054e86cc30c30a22ca9c871449`.
+
+### Wine 10 on Debian
+
+A private win64 prefix with x86 support used Debian Wine 10.0
+(`10.0~repack-6`). The result was identical on x64 and x86. The
+controller completed all 18 cases with **10 passes and 8 open results**.
+Exit 2 preserved those failures. Direct checks used the installed DLL.
+
+| Case | Observed on each architecture |
+| --- | --- |
+| Direct and manager `info` | Both returned `00.13.0000` in 20 W bytes. The ANSI manager control returned `03.80.0000` in 10 bytes. |
+| Manager `W` | The standalone Unicode client passed. |
+| Manager `A` and `WA` | Both timed out at `SQLGetInfo(SQL_DRIVER_VER)` after 20 seconds. The W call in `WA` succeeded first. The original clients reproduced this at 12 seconds too. |
+| Direct `explicit` and `implicit` | Both restored the original array sizes, executed and fetched through each statement and passed cleanup. |
+| Manager `explicit` and `implicit` | Both failed earlier at `SQLAllocHandle(SQL_HANDLE_DESC, dbc, ...)` with `SQL_INVALID_HANDLE`. Neither reached descriptor release. |
+
+The [Wine 10 ANSI fallback](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/odbc32/proxyodbc.c#L2699-L2764)
+calls the [manager W entry point](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/odbc32/proxyodbc.c#L6333-L6373)
+with the driver's connection handle. This is a plausible explanation for
+the timeout when the driver only exports the W function. The
+[Wine 11 source](https://github.com/wine-mirror/wine/blob/wine-11.0/dlls/odbc32/proxyodbc.c#L3156-L3166)
+dispatches to the driver's W function. Runtime confirmation on that
+version remains open.
+
+The [ODBC allocation contract](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlallochandle-function?view=sql-server-ver17#allocating-a-descriptor-handle)
+associates an explicit descriptor with the connection. The
+[Wine 10 manager](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/odbc32/proxyodbc.c#L589-L606)
+checks for a statement handle here. The same check appears in the
+[Wine 11 source](https://github.com/wine-mirror/wine/blob/wine-11.0/dlls/odbc32/proxyodbc.c#L621-L634).
+This explains the early allocation error. Keep using the standard
+connection handle in the test.
+
+### Native comparison pending
+
+Repeat the same kit on the installed Alpha.3 drivers. Keep the
+[earlier Windows release fault](../COMPATIBILITY.md#windows-shared-ard-lifetime)
+separate from the Wine allocation failure. The original Alpha.3 cycle
+did not test implicit release through the native manager. A direct pass
+does not establish manager behavior.
 
 ## Windows 0.13.0-alpha.3 package pair
 

@@ -27,14 +27,15 @@ The driver and SQLite shell are unchanged in Alpha.3. The
 [native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-cycle-and-interrupted-regression)
 preserved the same temporary User DSN and database through all three
 transitions. The [remaining checks](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed)
-passed without reinstalling. The next investigations cover shared row
-descriptors and the Wine ANSI version query.
+passed without reinstalling. Alpha.4 compares shared row descriptor release and
+version queries directly and through the Windows driver manager.
 
 | Milestone | Delivered | Still to verify |
 | --- | --- | --- |
-| Alpha.1, steps 1 and 2 | [Getting started with CAD](../docs/CAD.md), driver identification and the compatibility switch on [Linux](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries) | Investigate the separate Wine ANSI timeout. |
+| Alpha.1, steps 1 and 2 | [Getting started with CAD](../docs/CAD.md), driver identification and the compatibility switch on [Linux](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries) | Repeat the ANSI version check with the updated Wine dispatch. |
 | Alpha.2, step 3 and [shell fixes](#alpha2-windows-sqlite-shell) | [Diagnostic probe](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe) and versioned SQLite patches. The Alpha.2.1 qualification build passed [ten Linux startup checks](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha21-package-startup) and the [installed Windows console checks](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha21-combined-package). | The native upgrade was one-way. Step 4 moved to Alpha.3. |
 | Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | All four native reads and the [continuation](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed) passed in an elevated session. Standard-user acceptance remains open. |
+| Alpha.4, manager compatibility | [Isolated x86/x64 clients](tests/README.md#windows-manager-comparison) and [Wine 10 results](tests/WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison) | Compare the installed Alpha.3 drivers on native Windows. Repeat the version probe on a newer Wine build. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
@@ -81,7 +82,7 @@ locale's column names independently of existing value tests.
    builds, including read-only connections, A/W and both StepAPI modes.
    Confirm that a stored view cannot invoke the functions. Use package
    hashes and attestations for provenance. The [native Windows comparison](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries)
-   passed on x86 and x64. The Wine ANSI timeout remains open.
+   passed on x86 and x64. See the [Wine 10 comparison](tests/WINDOWS-ACCEPTANCE.md#wine-10-on-debian) for ANSI timeouts.
 
 3. **Make diagnosis reproducible outside the test lab.** Add a small
    example to [Troubleshooting](../docs/TROUBLESHOOTING.md) and a reusable

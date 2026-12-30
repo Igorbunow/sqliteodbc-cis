@@ -23,6 +23,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | Scope | Procedure or record |
 | --- | --- |
 | Build identification | [Linux results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows procedure](WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity) |
+| Windows manager vs direct DLL | [Run isolated comparisons](#windows-manager-comparison) and [review the results](WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison) |
 | Windows upgrade and rollback | [Prepare and run a verified pair](WINDOWS-TRANSITIONS.md), [offline replay](WINDOWS-TRANSITIONS.md#offline-tests) and [acceptance record](WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) |
 | Full GitHub test | [Download and verify the 18 files](../../docs/BUILDING.md#check-a-full-test-run) and [RC3 results](../ROADMAP.md#rc3-full-github-test) |
 | Current packages | [Windows](WINDOWS-ACCEPTANCE.md), [Linux startup](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha21-package-startup), [Linux full regression](DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) |
@@ -97,6 +98,88 @@ codes while B and C should be readable. If VT was already on, A and C
 can look alike. Keep the three prompts and restoration line in the
 screenshot. See the [recorded comparison](WINDOWS-ACCEPTANCE.md#sqlite-shell-color-investigation)
 and [workaround](../../docs/TROUBLESHOOTING.md#sqlite-prompt-shows-color-codes).
+
+## Windows manager comparison
+
+Available from the Alpha.4 tests for 0.13.0. Use an isolated Windows x64
+test machine with both installed drivers, or a private 64-bit Wine prefix
+with x86 support. The driver can predate these tests. The package must
+use the [combined local layout](../../docs/BUILDING.md#build-the-combined-installer)
+and the numeric `SQL_DRIVER_VER` default introduced in 0.13.0-alpha.1.
+
+The test uses private in-memory connections. No DSN registration, setup,
+UAC, CAD program or real catalog is needed. An **implicit** release case
+can fault in the Windows manager. Each case runs in a separate child
+process with a 20-second limit. An application error event is possible.
+Run only on a test machine, save work first and leave the parent console
+open. Keep [explicit detachment](../COMPATIBILITY.md#windows-shared-ard-lifetime)
+in applications on affected systems.
+
+### Prepare the comparison
+
+On Debian, install the [x86 and x64 cross-compilers](../../docs/LOCAL-BUILDS.md#windows-builds).
+Use Python 3 from a clean test checkout. Set `PACKAGE` to the complete
+combined package that matches the installed DLLs. Set `PACKAGE_PIN` to
+the trusted SHA-256 of that build's `SHA256SUMS`. Set `KIT` to a new
+directory outside the repository. The first command runs offline tests.
+
+~~~sh
+python3 -B cis-fork/tests/test_windows_manager.py
+python3 -I -B cis-fork/tests/windows_manager.py prepare "$PACKAGE" "$PACKAGE_PIN" "$KIT"
+~~~
+
+Keep **Launcher SHA256** and **Plan SHA256** separately from the kit.
+Set `PIN` to the latter. Verify the copied kit. Do not copy a driver into
+the test directory or change a hash to accept another installation.
+
+~~~sh
+python3 -I -B "$KIT/windows_manager.py" verify "$PIN"
+~~~
+
+For [Wine on amd64](../../docs/LOCAL-BUILDS.md#wine-on-amd64), use the
+same isolated prefix where both matching drivers are already installed
+in the default directory. Keep `WINEARCH=win64` and set `WINEPREFIX`
+to its absolute path. Use the loader paths from the Wine guide. Let
+Wine finish initializing that prefix before timing ODBC calls.
+
+~~~sh
+python3 -I -B -X utf8 "$KIT/windows_manager.py" run "$PIN" --wine "$WINE32" --wine64 "$WINE64"
+~~~
+
+### Run on native Windows
+
+Copy the kit to a new folder and keep the original packages available.
+In PowerShell set `$Launcher` to the full path of `windows_manager.py`
+in this kit and `$Pin` to **Plan SHA256**. Compare the first result
+with **Launcher SHA256** before executing Python. Normal and already
+elevated sessions are accepted.
+
+~~~powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath $Launcher
+py -3-64 -I -B -X utf8 $Launcher run $Pin
+~~~
+
+### Interpret the 18 results
+
+Each architecture has nine cases. The parent checks both DLL hashes
+before and after the run and both registry views on native Windows.
+The clients check the path of the DLL loaded into their process.
+
+| Route | Cases per architecture | What to check |
+| --- | --- | --- |
+| Direct DLL | `info` | Unicode driver version and byte count. This DLL exports `SQLGetInfoW` only. |
+| Manager | `info` | Same W query followed by the ANSI `SQL_ODBC_VER` control. |
+| Manager | `W`, `A`, `WA` | Driver version through W alone, ANSI alone and W followed by ANSI on the same connection. ANSI uses the unsuffixed `SQLGetInfo`. |
+| Direct DLL and manager | `explicit`, `implicit` on each route | Two statements start with array sizes 2 and 3. Both must see size 4 through a shared application row descriptor. Only the explicit case detaches both first. After release require sizes 2 and 3, reads of 17 and 23 through the same statements, then successful cleanup. |
+
+Read the timestamped file under `logs` beside the launcher. Exit 0
+requires all 18 cases to pass. Exit 1 means the controller stopped,
+for example on an installation mismatch. Exit 2 after `Completed 18`
+means one or more cases remain open. Keep the complete log with its
+last operation, return code and any timeout for each child. An early
+allocation failure gives no evidence about release. Compare the
+[recorded results](WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison)
+by manager, architecture and operation before changing driver behavior.
 
 ## Windows keyboard input
 
