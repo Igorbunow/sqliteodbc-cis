@@ -59,7 +59,9 @@ before resuming an interrupted [CAD example](CAD.md#create-the-table).
   allow raw control characters from SQL values through to the terminal.
   They leave the prompt colors alone. Avoid these switches for untrusted data.
 
-To keep colors, follow the [Windows console guide](WINDOWS-CONSOLE.md)
+Since 0.13.0-alpha.2 the current Windows build negotiates VT itself and
+uses plain default prompts if output is redirected or the host refuses VT.
+For other programs and earlier builds, follow the [Windows console guide](WINDOWS-CONSOLE.md)
 for a temporary launch from PowerShell or cmd.exe, a per-user default
 with rollback and an example for your own application. Windows
 uses the processed-output and virtual-terminal flags on the output

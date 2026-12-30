@@ -29,7 +29,7 @@ trap 'rm -rf -- "$work"' EXIT
 for table in casefold case-mapping normalization; do
     python3 -B "$unicode/generate-$table.py" --check
 done
-python3 -B "$here/prepare-sqlite.py" bundled --profile current --output "$work/sqlite3"
+python3 -B "$here/prepare-sqlite.py" bundled --profile current --windows --output "$work/sqlite3" | tee "$work/source.log"
 cp "$src"/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,cis_win_utf8.h,cis_strings.inc,resource.h.in,sqliteodbc.ico} "$work/"
 cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$work/"
 (
@@ -53,6 +53,7 @@ cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casef
         sha256sum Makefile.mingw64-cross sqlite3odbc.{c,h,rc} sqlite3dialog.rcinc cis_dialog.h cis_win_utf8.h cis_strings.inc resource.h.in sqliteodbc.ico \
             sqlite-features.rsp cis_*.c cis_icu.h *_table.h sqlite3a10n.o cis_unicode.o
         (cd sqlite3 && sha256sum sqlite3.c sqlite3.h sqlite3ext.h shell.c)
+        grep '^sqlite_patch' "$work/source.log"
     } >package/build-info.txt
     cp "$src/license.terms" "$unicode/UNICODE-LICENSE.txt" package/
     cp "$src/README" package/README-upstream.txt

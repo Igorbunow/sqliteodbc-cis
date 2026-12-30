@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify pinned SQLite sources and stage an unmodified amalgamation."""
+"""Verify pinned SQLite sources and stage a target-specific build copy."""
 import argparse
 import hashlib
 import io
@@ -71,6 +71,47 @@ def download_sources(pin):
         tmp.unlink(missing_ok=True)
 
 
+def windows_sources(data, pin, profile, dest):
+    """Patch only shell.c in isolation. Publish the verified result once."""
+    if dest.is_symlink() or (dest.exists() and any(dest.iterdir())):
+        raise ValueError("Windows staging requires a fresh, empty directory")
+    version = pin["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:\.\d+)?", version):
+        raise ValueError("Invalid SQLite version")
+    folder = HERE / "patches" / "sqlite" / version
+    raw = (folder / "series.json").read_bytes()
+    series = json.loads(raw)
+    if (series["version"], series["profile"], series["target"]) != (version, profile, "windows"):
+        raise ValueError("Wrong SQLite patch series")
+    shell = data["shell.c"]
+    check_hash(shell, series["input_sha256"], "sha256", "series input")
+    patches = series["patches"]
+    if not isinstance(patches, list):
+        raise ValueError("Expected an ordered patch list")
+    print(f"sqlite_patch_series={version}/{profile}/windows {hashlib.sha256(raw).hexdigest()}")
+    if not patches:
+        print("sqlite_patches=none")
+        return data
+    seen = set()
+    with tempfile.TemporaryDirectory(prefix="sqlite-patch-") as work:
+        path = Path(work) / "shell.c"
+        path.write_bytes(shell)
+        for i, item in enumerate(patches, 1):
+            name = item["file"]
+            if (not re.fullmatch(r"[0-9a-z][0-9a-z.-]*\.patch", name) or name in seen
+                    or not item["reason"] or not item["upstream"]):
+                raise ValueError("Invalid or duplicate SQLite patch")
+            seen.add(name)
+            diff = (folder / name).read_bytes()
+            digest = check_hash(diff, item["sha256"], "sha256", name)
+            subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "--binary",
+                            "--reject-file=-", "shell.c"], input=diff, cwd=work, check=True)
+            shell = path.read_bytes()
+            check_hash(shell, item["output_sha256"], "sha256", name + " output")
+            print(f"sqlite_patch_{i}={name} {digest} shell.c={item['output_sha256']}")
+    return {**data, "shell.c": shell}
+
+
 def write_sources(data, dest, replace=False):
     # Preflight every file before writing anything. No source is changed on a
     # checksum failure; import never overwrites a different file implicitly.
@@ -89,11 +130,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("bundled", "download", "import"))
     parser.add_argument("--profile", default="current", help="SQLite source profile (default: current)")
+    parser.add_argument("--windows", action="store_true", help="Apply the pinned Windows CLI series")
     parser.add_argument("--output", type=Path, help="Build staging directory")
     parser.add_argument("--archive", type=Path, help="Local ZIP (import only)")
     parser.add_argument("--replace", action="store_true", help="Replace existing vendor files (import only)")
     args = parser.parse_args()
     if args.mode == "import":
+        if args.windows:
+            parser.error("Never apply build patches during import")
         if args.output is not None:
             parser.error("import always writes to the selected profile's vendor directory")
     elif args.output is None or args.archive is not None or args.replace:
@@ -117,6 +161,8 @@ def main():
             data = read_archive(args.archive, pin)
         else:
             data = download_sources(pin)
+        if args.windows:
+            data = windows_sources(data, pin, args.profile, args.output)
         write_sources(data, vendor if args.mode == "import" else args.output, args.replace)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"SQLite preparation failed: {exc}\n")

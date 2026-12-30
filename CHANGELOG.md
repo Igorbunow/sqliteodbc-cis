@@ -8,8 +8,15 @@ test builds have different scopes. For exact test conditions use the
 [acceptance index](cis-fork/tests/README.md). For planned work see the
 [roadmap](cis-fork/ROADMAP.md).
 
-[Development](#0130-alpha1) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
+[Development](#0130-alpha2) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
+
+## 0.13.0-alpha.2
+
+- The current [Windows shell](docs/WINDOWS-CONSOLE.md) negotiates VT
+  for built-in colors and falls back to plain prompts. Windows builds
+  verify a [versioned patch series](docs/BUILDING.md#windows-cli-patch-series)
+  without changing vendored files or legacy shells.
 
 ## 0.13.0-alpha.1
 

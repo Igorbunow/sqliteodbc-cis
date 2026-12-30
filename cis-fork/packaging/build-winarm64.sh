@@ -29,7 +29,7 @@ trap 'rm -rf -- "$work"' EXIT
 for table in casefold case-mapping normalization; do
     python3 -B "cis-fork/unicode/generate-$table.py" --check
 done
-python3 -B "$here/prepare-sqlite.py" bundled --profile current --output "$work/sqlite3"
+python3 -B "$here/prepare-sqlite.py" bundled --profile current --windows --output "$work/sqlite3" | tee "$work/source.log"
 cp sqliteodbc-0.99991/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,cis_win_utf8.h,cis_strings.inc,resource.h.in,sqliteodbc.ico} "$work/"
 cp cis-fork/unicode/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$work/"
 mkdir -p "$work/result/package"
@@ -75,6 +75,7 @@ python3 -B "$here/render_docs.py" dbc "$commit" >"$pkg/DBC.md"
     "$cc" --version | head -n 1
     (cd "$work" && sha256sum sqlite-features.rsp cis_icu.h sqlite3a10n.o cis_unicode.o sqlite3odbc.{c,h,rc} resource.h.in)
     (cd "$work/sqlite3" && sha256sum sqlite3.c sqlite3.h sqlite3ext.h shell.c)
+    grep '^sqlite_patch' "$work/source.log"
 } >"$pkg/build-info.txt"
 (cd "$pkg" && sha256sum *.exe *.dll *.txt *.md license.terms build.log > SHA256SUMS)
 check_inputs

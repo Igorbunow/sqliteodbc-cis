@@ -48,6 +48,11 @@ cp "$work/aarch64/package"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-dbc.exe,cis-dbc-
 {
     printf 'package=%s\nmode=local\ncommit=%s\ntree=clean\ntarget=windows-x86-x64-arm64\n' "$version" "$commit"
     printf 'sqlite_source=bundled\nauthenticode=unsigned\n'
+    grep '^sqlite_patch' "$work/amd64/build.log" >"$work/patches"
+    for info in "$work/i686/build-info.txt" "$work/aarch64/package/build-info.txt"; do
+        grep '^sqlite_patch' "$info" | cmp "$work/patches" -
+    done
+    cat "$work/patches"
     sha256sum cis-fork/tools/snapshot/{link.sh,snapshot.c,storage.c,storage.h}
     makensis -VERSION
     printf '\n'

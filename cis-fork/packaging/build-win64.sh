@@ -33,7 +33,7 @@ esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 for f in Makefile.mingw64-cross VERSION sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h cis_win_utf8.h cis_strings.inc resource.h.in sqliteodbc.ico; do cp "$src/$f" "$work/"; done
-python3 "$here/prepare-sqlite.py" "$mode" --profile "$profile" --output "$work/sqlite3" 2>&1 | tee "$work/source.log"
+python3 "$here/prepare-sqlite.py" "$mode" --profile "$profile" --windows --output "$work/sqlite3" 2>&1 | tee "$work/source.log"
 # Distinguish alternate SQLite builds without claiming an OS compatibility level.
 if [[ $profile != current ]]; then
     sqlite_version=$(awk '$1 == "#define" && $2 == "SQLITE_VERSION" { gsub(/"/, "", $3); print $3 }' "$work/sqlite3/sqlite3.h")

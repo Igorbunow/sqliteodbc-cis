@@ -32,7 +32,7 @@ done
 for table in casefold case-mapping normalization; do
     python3 -B "$unicode/generate-$table.py" --check
 done
-python3 -B "$here/prepare-sqlite.py" bundled --profile windows-xp --output "$work/sqlite3"
+python3 -B "$here/prepare-sqlite.py" bundled --profile windows-xp --windows --output "$work/sqlite3" | tee "$work/source.log"
 engine=$(awk '$1 == "#define" && $2 == "SQLITE_VERSION" {gsub(/"/,"",$3);print $3}' "$work/sqlite3/sqlite3.h")
 [[ $engine == 3.53.4 ]] || { echo 'Review the legacy support floor before changing engines' >&2; exit 1; }
 {
@@ -40,6 +40,7 @@ engine=$(awk '$1 == "#define" && $2 == "SQLITE_VERSION" {gsub(/"/,"",$3);print $
     printf 'sqlite_profile=windows-xp\nsqlite_source=bundled\nsqlite_version=%s\nauthenticode=unsigned\n' "$engine"
     sha256sum cis-fork/packaging/{sqlite-source-windows-xp.json,sqlite-features.rsp,windows-core.sh,build-windows-legacy.sh,win98-compat.h,win2000-shell.h,legacy-odbc.c}
     sha256sum third_party/sqlite-windows-xp/{shell.c,sqlite3.c,sqlite3.h,sqlite3ext.h}
+    grep '^sqlite_patch' "$work/source.log"
 } > "$pkg/build-info.txt"
 prefix=i686-w64-mingw32-
 "${prefix}gcc" --version | sed -n '1p' >>"$pkg/build-info.txt"

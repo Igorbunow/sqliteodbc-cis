@@ -53,6 +53,69 @@ class SourcesTest(unittest.TestCase):
         for name, data in self.data.items():
             self.assertEqual((directory / name).read_bytes(), data)
 
+    def test_windows_series(self):
+        folder = self.script.parent / "patches/sqlite/3.55.0"
+        folder.mkdir(parents=True)
+        self.run_mode("import")
+        args = ("--windows", "--output", self.out)
+        self.run_mode("bundled", *args, ok=False)  # unknown series
+        self.run_mode("import", "--windows", "--replace", ok=False)
+        series = dict(version="3.55.0", target="windows", profile="current",
+                      input_sha256=self.manifest["files_sha256"]["shell.c"], patches=[])
+        manifest = folder / "series.json"
+        manifest.write_text(json.dumps(series))
+        self.run_mode("bundled", "--windows", "--output", self.root / "plain")
+        self.assert_sources(self.root / "plain")
+        self.env["PATH"] = os.environ["PATH"]
+        before = "/* shell */"
+        for name in ("one.patch", "two.patch"):
+            patch = folder / name
+            diff = f"--- a/shell.c\n+++ b/shell.c\n@@ -1 +1 @@\n-{before}\n+{name}\n"
+            patch.write_bytes(diff.encode())
+            series["patches"].append(dict(file=name, reason="test", upstream="local",
+                sha256=hashlib.sha256(diff.encode()).hexdigest(),
+                output_sha256=hashlib.sha256((name+"\n").encode()).hexdigest()))
+            before = name
+        first, second = series["patches"]
+        for change in (dict(profile="other"), dict(version="3.0.0"), dict(input_sha256="wrong"),
+                       dict(patches=[second, first]), dict(patches=[first, first]),
+                       dict(patches=[dict(first, sha256="wrong")]),
+                       dict(patches=[dict(first, output_sha256="wrong")])):
+            manifest.write_text(json.dumps({**series, **change}))
+            self.run_mode("bundled", *args, ok=False)
+            self.assertFalse(self.out.exists())
+        manifest.write_text(json.dumps(series))
+        log = self.run_mode("download", *args).stdout
+        self.assertIn("sqlite_patch_2=two.patch " + second["sha256"], log)
+        self.assertEqual((self.out / "shell.c").read_bytes(), b"two.patch\n")
+        self.run_mode("bundled", *args, ok=False)
+        self.run_mode("bundled", "--windows", "--output", self.vendor, ok=False)
+        self.assert_sources(self.vendor)
+
+    def test_real_windows_series(self):
+        for profile, suffix in [("current", ""), ("windows-xp", "-windows-xp")]:
+            dest = self.out / profile
+            vendor = SCRIPT.parents[2] / ("third_party/sqlite" + suffix)
+            subprocess.run([sys.executable, "-B", SCRIPT, "bundled", "--profile", profile,
+                            "--windows", "--output", dest], check=True, stdout=subprocess.PIPE)
+            for name in self.data:
+                same = (dest / name).read_bytes() == (vendor / name).read_bytes()
+                self.assertEqual(same, profile != "current" or name != "shell.c")
+            if profile == "current":
+                self.check_windows_modes((dest / "shell.c").read_text())
+
+    def check_windows_modes(self, shell):
+        # Compile the staged implementation with deterministic Win32 failures.
+        start = shell.index("/* Set up built-in colors lazily")
+        stop = shell.index("** The SQLITE_PS_APPDEF macro", start)
+        helper = shell[start:shell.rindex("/*", start, stop)]
+        fixture = Path(__file__).with_name("cli_console_mock.c").read_text()
+        source = self.root / "console.c"
+        source.write_text(fixture.replace("/* STAGED_HELPER */", helper))
+        exe = self.root / "modes"
+        subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", source, "-o", exe], check=True)
+        subprocess.run([exe], check=True)
+
     def test_import_and_offline_build(self):
         self.run_mode("import", "--archive", self.archive)
         shutil.rmtree(self.cache)

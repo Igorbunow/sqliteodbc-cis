@@ -1,0 +1,7 @@
+{
+  "version": "3.53.4",
+  "profile": "windows-xp",
+  "target": "windows",
+  "input_sha256": "8011ed018aa12969f93573b7bb1eae2d939d64d0f451b297ff847a0211c85179",
+  "patches": []
+}

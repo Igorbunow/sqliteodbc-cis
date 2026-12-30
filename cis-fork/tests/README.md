@@ -72,7 +72,18 @@ shows the same synthetic query in three modes.
    restores and checks the original output mode in a finally block.
    A host without console mode support reports OPEN.
 
-Expect `42|OK` in each case. With VT initially disabled, A may show raw
+For the current Windows CLI since 0.13.0-alpha.2 add `--windows-vt`.
+This requires plain redirected output even for `-interactive` and
+`.prompt --color`, and verifies the transient banner and custom prompts.
+With `--console` it starts A and B with VT off, checks mode restoration
+after each child, includes a deliberately invalid query with exit 1,
+and starts C with VT on if supported. Expect readable text throughout,
+colors in A and C on capable hosts and `42|OK` for successful queries.
+The final mode must match the original. The portable
+[test_sqlite_sources.py](test_sqlite_sources.py) uses a C compiler and
+GNU `patch` to test refused operations without a Windows session.
+
+For the original comparison omit `--windows-vt`. Expect `42|OK` in each case. With VT initially disabled, A may show raw
 codes while B and C should be readable. If VT was already on, A and C
 can look alike. Keep the three prompts and restoration line in the
 screenshot. See the [recorded comparison](WINDOWS-ACCEPTANCE.md#sqlite-shell-color-investigation)

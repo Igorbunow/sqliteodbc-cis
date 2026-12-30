@@ -1,0 +1,15 @@
+{
+  "version": "3.55.0",
+  "profile": "current",
+  "target": "windows",
+  "input_sha256": "ad3f9030c8064762aa0417a97c3f0851dd01c8f116a1d5d69e42b2c323dda6f9",
+  "patches": [
+    {
+      "file": "0001-windows-console-color.patch",
+      "sha256": "100ec87ed76b212a59f27add00a85e2ac47b9ab9f908969a6cd7e6372a4197d9",
+      "output_sha256": "ee58d8a728a908d058eb16d0f2ffdc70e333f310f0ded4477a3fe3d0099a0a98",
+      "reason": "Negotiate and restore VT for built-in console colors on Windows, including MinGW.",
+      "upstream": "Local change. Recheck shellNoColor and wmain on source updates."
+    }
+  ]
+}

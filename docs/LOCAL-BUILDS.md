@@ -347,7 +347,7 @@ are for Debian 13 amd64. You need neither the modern Windows package nor
 a Windows SDK. Install these tools once. The rest works offline.
 
 ~~~bash
-sudo apt-get install --no-install-recommends build-essential nsis icoutils 7zip zip \
+sudo apt-get install --no-install-recommends build-essential patch nsis icoutils 7zip zip \
   gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 \
   gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686
 unset CIS_BUILD_VERSION SQLITE_PROFILE SQLITE_SOURCE
@@ -427,6 +427,7 @@ bash cis-fork/packaging/build-win64.sh
 bash cis-fork/packaging/build-win32.sh
 ~~~
 
+Both prepare the [Windows CLI series](BUILDING.md#windows-cli-patch-series) in a fresh directory.
 The two builds are independent. See [x64 options](BUILDING.md#windows-x64-cross-build)
 and [x86 engine tests](BUILDING.md#windows-x86-test-build). For ARM64
 follow the [pinned LLVM-MinGW download and verification](BUILDING.md#windows-arm64-test-build).

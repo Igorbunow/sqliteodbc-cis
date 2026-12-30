@@ -474,7 +474,7 @@ scripts do not manage this package.
 The root layout retains the upstream `sqliteodbc-0.99991/` directory. The `cis-fork/` directory contains our build and test files. From the root:
 
 ```bash
-sudo apt install build-essential mingw-w64 nsis python3
+sudo apt install build-essential patch mingw-w64 nsis python3
 bash build-win64.sh
 ```
 
@@ -511,6 +511,38 @@ SQLITE_SOURCE=download ./build-win64.sh "dist/source-check-$(cat cis-fork/VERSIO
 This mode verifies the pinned archive SHA3-256, sqlite3.c SHA3-256 and all four file SHA256 hashes. It uses `SQLITE_CACHE_DIR` or `${XDG_CACHE_HOME:-$HOME/.cache}/sqliteodbc`, and caches only a fully verified download. A corrupt cache is rejected; remove only the named corrupt archive and retry. It does not modify tracked sources. Both modes use the same version pin and compilation flags.
 
 For maintainers: `python3 cis-fork/packaging/prepare-sqlite.py import` imports the pinned archive from cache (or downloads it explicitly if missing). `--archive /path/to/verified.zip` imports an existing local archive without network access. For an update, use a separate branch, review upstream release notes and checksums, update the manifest with all four hashes and official archive/source hashes, then test the download mode. Import with `--replace` only after review, update version references in documentation/tests as appropriate, and commit the manifest and four source files together. No auto-update or fallback occurs. See [SQLite release notes](https://www.sqlite.org/releaselog/3_55_0.html) and [official downloads](https://www.sqlite.org/download.html). SQLite 3.54.0 and later no longer support Windows versions before Vista.
+
+### Windows CLI patch series
+
+Install GNU `patch` on the build host. The Windows scripts pass `--windows`
+to [prepare-sqlite.py](../cis-fork/packaging/prepare-sqlite.py) for bundled
+and downloaded sources. To inspect the staged input without compiling, run
+
+~~~bash
+work=$(mktemp -d)
+python3 -B cis-fork/packaging/prepare-sqlite.py bundled --windows --output "$work/staged"
+cmp third_party/sqlite/sqlite3.c "$work/staged/sqlite3.c"
+python3 -I -B cis-fork/tests/test_sqlite_sources.py
+~~~
+
+The [series directory](../cis-fork/packaging/patches/sqlite) is keyed by
+the SQLite header version. Each `series.json` identifies the profile,
+target, verified `shell.c` input and ordered changes. Each entry records
+why it exists, upstream status, patch SHA-256 and expected file SHA-256
+after that step. The combined installer compares all three records.
+Look for `sqlite_patch` in `build-info.txt` or the standalone x64
+`build.log`. The older Windows profile has an explicit empty list.
+Import, Linux and macOS never apply the Windows series.
+
+When updating SQLite, review the new upstream shell first. Create the
+directory for the new source version. Drop fixed patches or rebase each
+remaining change on the preceding output. Use unified diffs against
+`shell.c`, compute the hashes with `sha256sum` and record the decisions.
+Use an empty `patches` array only after verifying that no fix is needed.
+A missing series, stale hash, duplicate, failed hunk or reused staging
+directory stops the build. Check the offline suite above and the
+[prompt tests](../cis-fork/tests/README.md#sqlite-shell-prompts) again.
+Never copy a patched file back into `third_party`.
 
 ### SQLite source profiles
 

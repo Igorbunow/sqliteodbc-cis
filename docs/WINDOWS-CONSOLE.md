@@ -2,6 +2,14 @@
 
 [Documentation](README.md) · [Troubleshooting](TROUBLESHOOTING.md#sqlite-prompt-shows-color-codes) · [Manual CAD examples](CAD.md)
 
+**Since 0.13.0-alpha.2**, the current Windows CLI checks its output
+console before using built-in colors. It requests processed output and
+VT when needed, then removes only the flags it added on normal exit.
+Redirection, an unsupported host or a rejected mode change gives plain
+built-in prompts. Explicit custom prompt strings remain under your control.
+No registry change is required. The older Windows profile keeps its
+original shell. The options below also help with earlier packages.
+
 If you see `←[1;32m` or `[0m` around the version or file name, SQLite has
 sent a color instruction that the console displayed as text. At a fresh
 SQLite prompt, type `.prompt --no-color` and press Enter. Use `.quit` to
@@ -186,7 +194,7 @@ and [compatibility guidance](https://learn.microsoft.com/en-us/windows/console/c
 ## Why the same executable can display both ways
 
 The [Windows build](../cis-fork/packaging/windows-core.sh) uses MinGW-w64.
-In the bundled [SQLite shell](../third_party/sqlite/shell.c), the Windows
+In the unmodified [SQLite shell](../third_party/sqlite/shell.c), the Windows
 `wmain` wrapper converts wide arguments to UTF-8 and requests VT output.
 The guard `!defined(__MINGW32__)` excludes that wrapper for both x86 and
 x64 MinGW-w64. SQLite reinstated this guard after a
@@ -194,7 +202,11 @@ x64 MinGW-w64. SQLite reinstated this guard after a
 The choice is made at compile time. The default prompt code checks color
 preferences independently of the inherited console flags.
 
-In the [native comparison](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#sqlite-shell-color-investigation),
+The [build patch](BUILDING.md#windows-cli-patch-series) moves the check to the
+shared color decision, including the transient database banner. Like any
+exit handler it cannot guarantee cleanup after forced process termination.
+
+In the original [native comparison](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#sqlite-shell-color-investigation),
 one installed executable printed visible codes at `0x3`, readable plain
 text at `0x3` with `.prompt --no-color` and working colors at `0x7`.
 All three runs returned the same row. The test restored `0x3` without

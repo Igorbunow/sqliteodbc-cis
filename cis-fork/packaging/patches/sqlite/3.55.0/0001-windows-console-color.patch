@@ -1,0 +1,64 @@
+--- a/shell.c
++++ b/shell.c
+@@ -26686,11 +26686,45 @@
+ }
+
++#if defined(_WIN32) && !defined(SQLITE_NO_COLOR) && !defined(SQLITE_SHELL_FIDDLE)
++/* Set up built-in colors lazily, including on MinGW where wmain is unused.
++** Only change the output bits we need. Leave other console settings alone. */
++static HANDLE shellColorOut;
++static DWORD shellColorAdded;
++
++static void SQLITE_CDECL shellRestoreColor(void){
++  DWORD mode;
++  fflush(stdout);
++  if( shellColorAdded && GetConsoleMode(shellColorOut, &mode) ){
++    SetConsoleMode(shellColorOut, mode & ~shellColorAdded);
++  }
++}
++
++static int shellConsoleColor(void){
++  HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
++  DWORD mode;
++  /* ENABLE_VIRTUAL_TERMINAL_PROCESSING is absent from older headers. */
++  const DWORD required = ENABLE_PROCESSED_OUTPUT | 0x0004;
++  if( !stdin_is_interactive || !stdout_is_console
++   || !GetConsoleMode(out, &mode) ) return 0;
++  if( (mode & required)==required ) return 1;
++  if( shellColorOut==0 ){
++    if( atexit(shellRestoreColor)!=0 ) return 0;
++    shellColorOut = out;
++  }
++  if( out!=shellColorOut || !SetConsoleMode(out, mode | required) ) return 0;
++  shellColorAdded |= required & ~mode;
++  return 1;
++}
++#endif
++
+ /*
+ ** Return true if either the SQLITE_NO_COLOR compile-time option is used
+-** or if the NO_COLOR environment variable exists
++** or if NO_COLOR exists or Windows cannot display built-in colors.
+ */
+ static int shellNoColor(void){
+ #if defined(SQLITE_NO_COLOR) || defined(SQLITE_SHELL_FIDDLE)
+   return 1;
++#elif defined(_WIN32)
++  return getenv("NO_COLOR")!=0 || !shellConsoleColor();
+ #else
+   return getenv("NO_COLOR")!=0;
+@@ -41065,6 +41099,4 @@
+ int SQLITE_CDECL wmain(int argc, wchar_t **wargv){
+   int rc, i;
+-  DWORD mode;
+-  HANDLE hOut;
+   char **argv = malloc( sizeof(char*) * (argc+1) );
+   char **orig = argv;
+@@ -41091,7 +41123,4 @@
+   }
+   argv[argc] = 0;
+-  hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+-  GetConsoleMode(hOut, &mode);
+-  SetConsoleMode(hOut, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+   _setmode(_fileno(stdout),_O_BINARY); /* Bug 2026-08-03T08:52:42Z */
+   rc = utf8_main(argc, argv);
