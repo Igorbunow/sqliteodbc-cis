@@ -1,11 +1,13 @@
 # Explicit ODBC descriptors on Wine and Windows
 
-[Standalone report and reproducer](REPORT.md) · [Proposed Wine patch](odbc32.patch) · [Windows comparison](#independent-windows-control)
+[Standalone report and reproducer](REPORT.md) · [Local Wine patch](odbc32.patch) · [Windows comparison](#independent-windows-control)
 
 Use this procedure to distinguish failure to **allocate** a descriptor
-from failure to **share** or **release** it. This is a test-only proposal
-for Wine. The SQLite ODBC driver and its packages do not apply this patch.
-No upstream submission has been made.
+from failure to **share** or **release** it. This patch is for local
+experiments only. SQLiteODBC-CIS packages do not apply it. The patch,
+its regression test and the example were developed with LLM assistance.
+[WineHQ contributor policies](https://gitlab.winehq.org/winehq/winehq/-/wikis/home#no-llm-generated-code)
+exclude LLM-generated code. Do not submit these files to WineHQ.
 
 ## Reproduce the allocation error
 
@@ -61,7 +63,7 @@ Use a clean Wine checkout and a build directory on a path without spaces.
 Install the build dependencies for your Wine checkout. The targeted
 build here uses GCC, MinGW-w64, make, flex, bison, Perl and the Wine source
 tools. The revision below reproduces the comparison. Check applicability
-again before proposing this patch against a later revision.
+again before testing a later revision locally.
 
 ~~~bash
 git init wine

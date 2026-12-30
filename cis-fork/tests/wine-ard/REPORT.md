@@ -1,5 +1,8 @@
 # odbc32 rejects explicit descriptor allocation on a connected ODBC 3 handle
 
+This is a local test record. The accompanying code was generated with
+LLM assistance and is outside [WineHQ contribution policy](https://gitlab.winehq.org/winehq/winehq/-/wikis/home#no-llm-generated-code).
+
 ## Reproduction
 
 Use a Windows ODBC 3 driver with explicit descriptor support and an
@@ -30,7 +33,13 @@ The [allocation contract](https://learn.microsoft.com/en-us/sql/odbc/reference/s
 assigns an explicit descriptor to a connection. A supporting driver should
 receive the DBC and return a descriptor which can be freed.
 
-## Cause and proposed change
+The guarded DuckDB client passed both allocation and free sequences on
+native Windows build 22622 x64. On unmodified WineHQ Devel 12.0-rc3
+the same client connected but received −2 for both requests.
+The standalone client confirmed both failures in the same fresh prefix.
+This comparison did not reach shared descriptor release on Windows.
+
+## Cause and local experiment
 
 In [SQLAllocHandle](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/odbc32/proxyodbc.c#L669-L685),
 the manager checks the input against `SQL_HANDLE_STMT` and exits before

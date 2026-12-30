@@ -64,7 +64,37 @@ disconnects on a sharing mismatch. Windows Python 3.11 under the patched
 Wine runtime completed two allocation cases and kept four sharing cases
 open. The original runtime had six open cases. Both runs removed the
 temporary user key. The standard-user warning branch was also simulated.
-A native Windows run with this independent driver remains open.
+
+### Native DuckDB comparison
+
+Run `20261230T213718.412723Z` used the [guarded launcher](wine-ard/README.md#independent-windows-control)
+from `bdd6d8f` on Windows build 22622 x64. Run `20261230T220337.147034Z`
+used the same launcher on Debian 13 amd64 with stock WineHQ Devel 12.0-rc3
+in a fresh, isolated prefix without DLL overrides. Both sessions reported
+elevated access. The launcher and DuckDB ODBC 2.0.1.0 x64 DLL hashes matched
+the verified kit. Each of the six children connected to the in-memory
+database on each platform. Both parents confirmed temporary HKCU tree removal.
+
+| Cases | Windows x64 | Stock Wine 12.0-rc3 x64 |
+| --- | --- | --- |
+| Manager allocation and free, regular and Std | Both passed and cleaned up | Both failed at allocation with `SQL_INVALID_HANDLE` |
+| Direct shared ARD, two release strategies | Both observed 2 and 4 | Both observed 2 and 4 |
+| Manager shared ARD, two release strategies | Both observed 2 and 4 | Both failed at allocation with `SQL_INVALID_HANDLE` |
+| Total | 2 passed, 4 open | 0 passed, 6 open |
+
+Both initial sizes were 2 and 3. Wherever attachment succeeded, the
+first size stayed at 2 when the second changed to 4. The guard disconnected
+before the planned detach or release. Native Windows therefore matched the
+private Wine patch on all six classifications. The standalone client
+also confirmed return −2 and a null descriptor for both entry points on
+stock Wine 12.0-rc3. Repeating each entry point with the ODBC debug
+channel confirmed that the connection handle returned for type 2 was
+the same one used for the successful connection and as input for type 4.
+Both traces showed successful disconnect and cleanup. These results
+isolate the allocation problem in Wine. They cannot explain the [Windows access violation](#native-windows-and-wine-comparison)
+after shared descriptor release. Retain explicit detachment for SQLiteODBC-CIS
+on the affected Windows manager. Use a control that first demonstrates
+sizes 4 and 4 when investigating that separate issue.
 
 ## Alpha.4 manager comparison
 

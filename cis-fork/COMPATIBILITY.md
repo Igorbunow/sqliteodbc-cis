@@ -610,10 +610,11 @@ On [Wine 10](tests/WINDOWS-ACCEPTANCE.md#wine-10-on-debian) and
 the manager returned `SQL_INVALID_HANDLE` when allocating the descriptor
 on the connection. Neither release path ran through these managers.
 The direct x86 and x64 clients passed both release paths on all three builds.
-The [proposed Wine fix](tests/wine-ard/REPORT.md) passed all 18 cases
-in a private comparison. The [independent DuckDB control](tests/WINDOWS-ACCEPTANCE.md#independent-driver-limits)
-confirmed the allocation issue but could not confirm shared sizes.
-Keep the Windows workaround above.
+The [local Wine patch](tests/wine-ard/REPORT.md) passed all 18 cases
+in a private comparison. The [independent DuckDB control](tests/WINDOWS-ACCEPTANCE.md#native-duckdb-comparison)
+passed both allocation checks on Windows. Shared sizes differed even
+with direct calls, so the test stopped before release. Keep the Windows
+workaround above for SQLiteODBC-CIS.
 
 ## International compatibility
 
