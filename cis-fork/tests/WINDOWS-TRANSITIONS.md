@@ -206,6 +206,24 @@ py -3-64 -I -B -X utf8 $Launcher cycle $Pin
 
 ## Recovery
 
+If the log proves that the cycle, identity, snapshots and the x86 and
+x64 CHAR checks all passed, but the international suite stopped, keep
+the original evidence. With a verified controller supporting
+`resume-international`, confirm that `check` reports the expected
+candidate. Use the launcher and digest supplied for the corrected tests.
+
+~~~powershell
+py -3-64 -I -B -X utf8 $Launcher resume-international $Pin
+~~~
+
+This action checks the installed candidate, then runs the international
+suite, ODBC clients, full x64 regression, UI and ICU checks, diagnostics
+and installed CLI tests. It never requests removal or setup. An absent,
+different or modified installation stops the run. Read `station.log`
+in the new run directory. A final line ending in `remaining checks from
+international` covers only those tests. Keep the original cycle log
+alongside this result.
+
 - For a busy file, save work and close its owner. Use **Resource
   Monitor → CPU → Associated Handles** to search for the filename.
   If the wizard is still open, click **Retry** there. A mismatch, denied

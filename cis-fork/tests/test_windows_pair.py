@@ -152,6 +152,31 @@ class PairTests(unittest.TestCase):
         finally:
             path.write_bytes(original)
 
+    def test_registered_driver_from_combined_pair(self):
+        '''Exercise the international child lookup, including its actual path and hash checks.'''
+        import test_windows_trace as trace
+
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, ProgramFiles=d), patch.multiple(
+            station, HERE=self.here, NEW=self.new
+        ), patch.object(trace, 'ROOT', self.here), patch.object(
+            t, 'INTERNATIONAL_KITS', ()
+        ), redirect_stdout(StringIO()):
+            station.register(self.plan)
+            root = Path(d) / 'SQLiteODBC-CIS'
+            dll = root / 'x64' / 'sqlite3odbc-cis.dll'
+            for package in (self.old, self.new):
+                with self.subTest(package=package.name), patch.object(
+                    trace, 'registered_driver', return_value=dll
+                ):
+                    shutil.copytree(self.trials[package], root, dirs_exist_ok=True)
+                    self.assertEqual(trace.verified_live_driver(package.name, 'sqlite3.exe'), dll)
+                    dll.write_bytes(b'changed')
+                    with self.assertRaisesRegex(AssertionError, 'Wrong installed x64'):
+                        trace.verified_live_driver(package.name)
+                with patch.object(trace, 'registered_driver', return_value=root / 'x86' / dll.name):
+                    with self.assertRaisesRegex(AssertionError, 'registered x64 driver'):
+                        trace.verified_live_driver(package.name)
+
     def test_index_paths(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -253,6 +278,7 @@ class PairTests(unittest.TestCase):
                 DATA=self.here.parents[1] / 'acceptance' / self.here.name,
                 compare=Mock(return_value=[]),
                 regression=Mock(),
+                remaining_checks=Mock(),
                 diagnostic=Mock(),
                 installed_cli=Mock(),
             ), patch('test_pyodbc.checked_wheel'), patch.dict(
@@ -271,14 +297,24 @@ class PairTests(unittest.TestCase):
                     'dsn': 'marker changed before setup',
                     'marker': 'marker changed before setup',
                     'restart': 'Cycle must start',
+                    'resume': 'Resume requires the verified installed candidate',
                 }
                 if fault:
-                    with self.assertRaisesRegex(RuntimeError, errors[fault]):
+                    with self.assertRaisesRegex(ValueError if fault == 'resume' else RuntimeError, errors[fault]):
                         station.execute(action, self.pin, parent, self.plan, self.files)
                     self.assertEqual(len(calls), int(fault in ('marker', 'dsn')))
                 else:
                     station.execute(action, self.pin, parent, self.plan, self.files)
-                    if action == 'cycle':
+                    if action == 'resume-international':
+                        self.assertEqual((calls, profiles, connections), ([], [], []))
+                        station.compare.assert_not_called()
+                        station.regression.assert_not_called()
+                        station.remaining_checks.assert_called_once()
+                        station.diagnostic.assert_called_once()
+                        station.installed_cli.assert_called_once()
+                        self.assertIn('remaining checks from international', output.getvalue())
+                        self.assertNotIn('cycle and regression', output.getvalue())
+                    elif action == 'cycle':
                         self.assertEqual(connections, [self.old, self.new, self.old, self.new])
                         self.assertEqual((len(profiles), len(calls)), (1, 6))
                     else:
@@ -286,6 +322,13 @@ class PairTests(unittest.TestCase):
                         self.assertEqual(package, expected)
                         self.assertEqual(len(calls), 0 if start == expected else 2 if start else 1)
                 self.assertEqual('WARNING Administrator' in output.getvalue(), admin)
+
+    def test_resume_without_wizards(self):
+        for admin in (False, True):
+            for start in (self.old, self.new, None):
+                with self.subTest(admin=admin, start=start):
+                    self.replay(admin, start, 'resume-international', None if start == self.new else 'resume')
+            self.replay(admin, self.new, 'resume-international', 'dll')
 
     def test_transition(self):
         for admin in (False, True):

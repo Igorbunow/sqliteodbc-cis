@@ -40,6 +40,7 @@ def register(plan):
         t.LABEL[directory] = item['version']
     t.PREVIOUS[NEW] = PREV
     t.PROFILE_KITS += (PREV, NEW)
+    t.INTERNATIONAL_KITS += (PREV, NEW)
     t.SNAPSHOT_KITS += (PREV, NEW)
     t.RC_UI[NEW] = UI, UI_PIN, '--candidate'
 
@@ -126,6 +127,10 @@ def regression(t, root, log, pin, files, plan):
                     ),
                     'International probe failed',
                 )
+    remaining_checks(t, root, log, pin, files, plan)
+
+
+def remaining_checks(t, root, log, pin, files, plan):
     subtest('_intl', log, pin, 'PASS Windows international')
     t.run(root, log, plan['tests'], files, True, candidate=NEW)
     t.combined_x64(root, log, plan['tests'], files, candidate=NEW)
@@ -177,6 +182,16 @@ def transition(action, root, log, pin, plan, files):
         k.GetACP() == 1251 and (k.GetThreadLocale() & 0xFFFF) == 0x0419 and k.AreFileApisANSI(),
         'Full suite needs ACP 1251, Russian regional format and ANSI file APIs',
     )
+    if action == 'resume-international':
+        # Never fall through to upgrade_pair, even with a missing installation.
+        check(installed(t, root) == NEW, 'Resume requires the verified installed candidate')
+        print('Continuing at the international checks. No setup or removal.', flush=True)
+        remaining_checks(t, root, log, pin, files, plan)
+        diagnostic(t, root, log, pin)
+        installed_cli(t, root)
+        print('PASS', VERSION, 'remaining checks from international')
+        return
+
     print('Checking the existing drivers and installation files.', flush=True)
     print(
         'If a wizard reports a file in use, save your work, close the program using it and click Retry.',
@@ -290,7 +305,7 @@ def execute(action, pin, log, plan, files):
     register(plan)
     print('Action', action, 'Windows', sys.getwindowsversion().build, 'Python', sys.version.split()[0])
     print('Pair', t.LABEL[PREV], VERSION, pin)
-    if action in ('cycle', 'upgrade', 'rollback'):
+    if action in ('cycle', 'upgrade', 'rollback', 'resume-international'):
         transition(action, root, log, pin, plan, files)
         return
     if action == 'check':
@@ -324,7 +339,7 @@ def execute(action, pin, log, plan, files):
     elif action in ('_memory', '_file', '_step'):
         child_report(action)
     else:
-        raise ValueError('Use check, cycle, upgrade, rollback, identity or diagnostic.')
+        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, identity or diagnostic.')
 
 
 def main(action, pin, plan, files):

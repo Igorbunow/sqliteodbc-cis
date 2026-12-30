@@ -54,10 +54,52 @@ came from `e7758bab1fd85bb08b11d13c0c0640df01fbd7a6`.
   uninstaller or incorrect component selection stopped removal. A
   changed DSN or database after removal stopped setup. Registry, wizards
   and connection calls were simulated in replay.
-- **Pending on Windows.** Run the full cycle, including UAC where
-  applicable, check the same User DSN and database throughout, and
-  complete the suite on the final candidate. Keep the
-  [earlier interrupted run](#alpha2-upgrade-preflight) separate.
+
+### Native Alpha.3 cycle and interrupted regression
+
+Windows build 22622, x64 Python 3.14.11, ACP 1251 and Russian regional
+format. Run `20261230T195129.255456Z` matched the package and transition
+digests above. The console was elevated. The controller issued a warning
+and continued. This run does not establish standard-user access.
+
+| Installed version | Step | Result from the same temporary User DSN |
+| --- | --- | --- |
+| Alpha.2.1 | Before removal | Exact x64 driver, read-only, `9007199254740993` |
+| Alpha.3 | Upgrade | Same driver path, mode and value |
+| Alpha.2.1 | Rollback | Same driver path, mode and value |
+| Alpha.3 | Return | Same driver path, mode and value |
+
+The three changes passed the 17-file and component checks, including the
+expected uninstallers and both registry views. All four `SQLConnectW`
+calls used the same test name. The controller checked the registry
+values and DSN list entry during the cycle and confirmed cleanup at the
+end. The retained database SHA-256 matched the original
+`b3ccdaf35ee2fb30623e3313f5e95ed3c910501412219947658088dc3f3c0f19`.
+An independent read-only check returned `ok` from `PRAGMA integrity_check`
+and one integer row with the exact marker. This result covers the
+temporary DSN and database only. It does not explain the
+[earlier interrupted removal](#alpha2-upgrade-preflight).
+
+**The transition passed. The overall command ended with `FAIL cycle`.**
+Identity passed for both versions. The installed snapshots, six catalog
+paths and all 120 CHAR cases passed across x86 and x64, both StepAPI
+settings and both conversion modes. The next international test rejected
+the x64 DLL in `20261230T195219.235282Z`. Its logged digest exactly
+matched the candidate above. The controller omitted the new pair from
+the combined-package lookup. The test consequently searched the root
+of the manifest for `sqlite3odbc-cis.dll` instead of using
+`x64/sqlite3odbc-cis.dll`. Offline reproduction with the original
+kit and the real DLL confirmed the error. The international suite and
+subsequent runtime checks still need a separate result on Alpha.3.
+
+The corrected test controller passed offline replay with both actual
+trial installations. Eight additional cases covered
+[`resume-international`](WINDOWS-TRANSITIONS.md#recovery) with a normal
+and elevated account. Only the intact candidate reached the remaining
+checks. A missing installation, the previous version and a changed DLL
+all stopped without a wizard. Separate lookup tests accepted the expected
+x64 payload and rejected an x86 registration or a substituted DLL.
+These simulations do not replace the remaining Windows run.
 
 ## Windows 0.13.0-alpha.2.1 combined package
 
