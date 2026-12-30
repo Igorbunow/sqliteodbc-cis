@@ -1,5 +1,7 @@
 """Offline Windows transition checks. No real registry, UAC or installer."""
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
+from hashlib import sha256
+from io import StringIO
 from itertools import product
 from pathlib import Path
 import stat
@@ -60,6 +62,71 @@ class RemovalTests(unittest.TestCase):
             transition.wait_combined_removal()
             self.assertEqual(wait.call_count, 2)
             self.assertEqual(kernel.CloseHandle.call_count, 2)
+
+    def test_access_is_only_informational(self):
+        for admin in (False, True):
+            output = StringIO()
+            shell = SimpleNamespace(IsUserAnAdmin=lambda: admin)
+            with patch.object(transition.C, 'WinDLL', create=True, return_value=shell), redirect_stdout(output):
+                transition.report_access()
+                print('next check')
+            self.assertEqual('WARNING' in output.getvalue(), admin)
+            self.assertTrue(output.getvalue().endswith('next check\n'))
+
+    def test_lock_guidance_is_specific_to_sharing_errors(self):
+        for code in (16, 32, 33, 170, 1224, 5, 1223):
+            error = PermissionError()
+            error.winerror = code
+            error.filename = 'example.dll'
+            output = StringIO()
+            with redirect_stdout(output):
+                transition.explain_failure(error, 'transition.log')
+            message = output.getvalue()
+            self.assertIn('transition.log', message)
+            self.assertEqual('Retry' in message, code not in (5, 1223))
+            if code == 5:
+                self.assertIn('denied', message)
+            elif code == 1223:
+                self.assertIn('cancelled', message)
+            else:
+                for word in ('example.dll', '.exit', 'terminal'):
+                    self.assertIn(word, message)
+
+    def test_snapshot_in_both_pinned_manifests_without_version_registration(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(transition, 'check_path'):
+            previous, candidate = (Path(temp) / name for name in ('old', 'new'))
+            for folder in (previous, candidate):
+                folder.mkdir()
+                manifest = folder / 'SHA256SUMS'
+                for arches in ((), ('x64',), ('x86',), ('x86', 'x64')):
+                    data = ''.join('0' * 64 + f'  {a}/cis-snapshot.exe\n' for a in arches).encode()
+                    manifest.write_bytes(data)
+                    with patch.dict(transition.PACKAGES, {folder: (sha256(data).hexdigest(),)}):
+                        if len(arches) == 1:
+                            with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
+                                transition.has_snapshot(folder)
+                        else:
+                            self.assertEqual(transition.has_snapshot(folder), bool(arches))
+                        manifest.write_bytes(data + b'changed')
+                        with self.assertRaisesRegex(RuntimeError, 'Unexpected manifest'):
+                            transition.has_snapshot(folder)
+
+    def test_report_missing_and_additional_entries(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'other').touch()
+            transition.check_inventory(root, {Path('other')})
+            with self.assertRaisesRegex(RuntimeError, r"Missing: 'tool.exe'\nAdditional: 'other'"):
+                transition.check_inventory(root, {Path('tool.exe')})
+
+    def test_missing_test_dsn_is_distinct_from_changed_value(self):
+        transition.reg.HKEY_CURRENT_USER = 1
+        transition.reg.REG_SZ = 1
+        transition.odbc.ODBC_INI = 'ODBC'
+        for entry, status in [(None, 'missing'), (('other', 1), 'changed')]:
+            transition.value.return_value = entry
+            with self.assertRaisesRegex(RuntimeError, f'Temporary User DSN trial is {status}'):
+                transition.profile_snapshot('trial')
 
 
 class AltiumBrowseTests(unittest.TestCase):

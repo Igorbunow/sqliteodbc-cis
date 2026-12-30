@@ -226,17 +226,23 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def verify(folder, name, pin):
+def manifest_entries(folder, name, pin):
     check_path(folder, True)
     manifest = folder / name
     check_path(manifest)
     data = manifest.read_bytes()
     require(sha256(data).hexdigest() == pin, f'Unexpected manifest {manifest}')
-    files = {}
     for line in data.decode('ascii').splitlines():
         expected, relative = line.split('  ', 1)
         path = folder / relative
         require(path.is_relative_to(folder) and '..' not in path.parts, 'Unexpected manifest path')
+        yield relative, expected
+
+
+def verify(folder, name, pin):
+    files = {}
+    for relative, expected in manifest_entries(folder, name, pin):
+        path = folder / relative
         check_path(path.parent, True)
         require(digest(path) == expected, f'Checksum mismatch {path}')
         files[relative] = expected
@@ -287,12 +293,34 @@ def expect(key, view, fields):
         require(value(key, name, view) == (expected, kind), f'Unexpected {key} / {name} (view {view})')
 
 
+def has_snapshot(package):
+    """Recognize both sides of a local upgrade from their pinned manifests."""
+    entries = dict(manifest_entries(package, 'SHA256SUMS', PACKAGES[package][0]))
+    present = [f'{arch}/cis-snapshot.exe' in entries for arch in ARCHES]
+    require(all(present) or (not any(present) and package not in SNAPSHOT_KITS),
+            f'Incomplete x64/x86 cis-snapshot.exe package in {package}')
+    return all(present)
+
+
+def check_inventory(root, expected):
+    actual = {p.relative_to(root) for p in root.rglob('*')}
+    if actual == expected:
+        return
+    details = [f'Unexpected installation contents in {root}']
+    for label, paths in [('Missing', expected - actual), ('Additional', actual - expected)]:
+        if paths:
+            details.append(label + ': ' + ', '.join(ascii(str(p)) for p in sorted(paths)[:12]))
+    details.append('Leave these files in place. Check the package and log before retrying.')
+    raise RuntimeError('\n'.join(details))
+
+
 def state(root, package, *, x64_only=False, before_setup=False):
     """Keep strict installed checks. Only interactive setup may review remnants."""
     combined = package in PREVIOUS
     require(not x64_only or combined, 'Only the combined package can retain just x64')
     product = PRODUCT if combined else {OLD: LEGACY, None: None}[package]
     installed = ARCHES if combined and not x64_only else ('x64',)
+    snapshot = combined and has_snapshot(package)
     files = set()
     for arch, view in zip(ARCHES, (reg.KEY_WOW64_64KEY, reg.KEY_WOW64_32KEY)):
         for key in (PRODUCT, LEGACY):
@@ -309,7 +337,7 @@ def state(root, package, *, x64_only=False, before_setup=False):
         expect(listing, view, {odbc.DRIVER: 'Installed'})
         expect(key, view, {'Driver': str(dll), 'Setup': str(dll), 'UsageCount': 1, 'DriverODBCVer': '03.80'})
         files.update(subdir / name for name in (abi.DLL, *TOOLS.values()))
-        if package in SNAPSHOT_KITS:
+        if snapshot:
             files.add(subdir / 'cis-snapshot.exe')
     if package is None:
         # Both uninstall entries and both ODBC registry views were checked
@@ -338,7 +366,7 @@ def state(root, package, *, x64_only=False, before_setup=False):
         for arch in installed:
             check_path(root / arch, True)
             expected.add(Path(arch))
-    require({p.relative_to(root) for p in root.rglob('*')} == expected, 'Unexpected installation contents')
+    check_inventory(root, expected)
     for relative in sorted(files):
         actual = digest(root / relative)
         require(actual == digest(package / relative), f'Installed file mismatch {relative}')
@@ -390,7 +418,15 @@ def elevated(path, arguments, during=None, *, expected_exit=0):
         kernel.CloseHandle(info.hProcess)
 
 
+def close_clients():
+    print('Save your work and close applications using the driver. In sqlite3, type .exit.')
+    print('Close other terminals and Explorer windows in the driver folder, including x64 and x86.')
+    print('If the wizard reports a file or folder in use, release it and click Retry there.', flush=True)
+
+
 def wizard(path, arguments=None):
+    if path.name.lower() == 'uninstall.exe':
+        close_clients()
     print('Complete the wizard for', path, arguments or '', flush=True)
     elevated(path, arguments)
 
@@ -421,7 +457,11 @@ def profile_snapshot(name):
     view = reg.KEY_WOW64_64KEY
     hive = reg.HKEY_CURRENT_USER
     listing = odbc.ODBC_INI + r'\ODBC Data Sources'
-    require(value(listing, name, view, hive) == (odbc.DRIVER, reg.REG_SZ), 'DSN list changed')
+    registration = value(listing, name, view, hive)
+    if registration != (odbc.DRIVER, reg.REG_SZ):
+        status = 'missing' if registration is None else 'changed'
+        raise RuntimeError(f'Temporary User DSN {name} is {status} in ODBC Data Sources. '
+                           'Keep the log. Do not edit the registry or recreate this test DSN.')
     with reg.OpenKey(hive, odbc.ODBC_INI + '\\' + name, 0, reg.KEY_READ | view) as handle:
         return sorted(reg.EnumValue(handle, i) for i in range(reg.QueryInfoKey(handle)[1]))
 
@@ -604,12 +644,15 @@ def cycle_x86(root, log, pin):
     print('PASS x86 restoration only' if resume else 'PASS Windows x86 removal and restoration')
 
 
-def system_dsn(root, log, pin, files, *, cycle=False):
-    """Keep the caller's access for both managers. Only the helper and wizards request elevation."""
+def report_access():
     access = 'administrator' if C.WinDLL('shell32').IsUserAnAdmin() else 'standard'
     print('Python access', access)
     if access == 'administrator':
-        print('This run cannot establish standard-user access.')
+        print('WARNING Administrator session accepted. Continuing. Standard-user access is untested.')
+
+
+def system_dsn(root, log, pin, files, *, cycle=False):
+    """Keep the caller's access for both managers. Only the helper and wizards request elevation."""
     packages()
     if cycle and value(PRODUCT, 'Components', reg.KEY_WOW64_64KEY) == (X64_TOOLS, reg.REG_DWORD):
         state(root, NEW, x64_only=True)
@@ -956,8 +999,12 @@ def run(root, log, pin, files, apply, *, candidate=NEW):
     def attempt(label, function, *args):
         try:
             function(*args)
-        except Exception:
-            traceback.print_exc()
+        except Exception as exc:
+            if isinstance(sys.stderr, Transcript):
+                traceback.print_exc(file=sys.stderr.stream)
+                explain_failure(exc, sys.stderr.stream.name)
+            else:
+                traceback.print_exc()
             failures.append(label)
 
     marker = create_marker(log)
@@ -1019,6 +1066,23 @@ def live12(root, files, client):
         sys.argv = previous
     verify(data, 'FIXTURE-SHA256SUMS', pin)
     state(root, DRAFT12)
+
+
+def explain_failure(exc, path):
+    code = getattr(exc, 'winerror', None)
+    target = getattr(exc, 'filename', None)
+    if code in (16, 32, 33, 170, 1224):
+        print('Windows reports a file or folder in use:', target or 'see the log', f'(error {code})')
+        close_clients()
+        print('If the wizard has closed, check the installation state before retrying.')
+    elif code == 1223 or isinstance(exc, KeyboardInterrupt):
+        print('Operation cancelled.')
+    elif code == 5 or isinstance(exc, PermissionError):
+        print('Windows denied access to', target or 'a required file or registry key.')
+        print('Check the path and permissions. Keep the installation intact.')
+    else:
+        print(str(exc) or type(exc).__name__)
+    print('Details are in', path)
 
 
 class Transcript:
@@ -1130,6 +1194,7 @@ def main():
                 require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and
                         os.environ.get('PROCESSOR_ARCHITECTURE') == 'AMD64', 'Use Windows x64 Python')
                 print('Windows', sys.getwindowsversion().build, 'Python', sys.version.split()[0])
+                report_access()
                 files = verify(HERE, 'TEST-SHA256SUMS', args.manifest)
                 sys.path.insert(0, str(HERE))
                 import winreg as reg
@@ -1190,7 +1255,8 @@ def main():
                         checked_wheel(wheels, f'cp{sys.version_info.major}{sys.version_info.minor}')
                     if candidate in PROFILE_KITS:
                         from test_windows_multifile import installed as check_files
-                        if candidate in SNAPSHOT_KITS:
+                        snapshot = has_snapshot(candidate)
+                        if snapshot:
                             require('test_snapshot.py' in files, 'Snapshot checks are missing')
                             import test_snapshot
                     if candidate in INTERNATIONAL_KITS:
@@ -1202,7 +1268,7 @@ def main():
                     if candidate in PROFILE_KITS:
                         check_files(root / 'x64' / abi.DLL, log, views=candidate == ALPHA113,
                                     access=candidate == ALPHA114, columns=candidate == ALPHA115,
-                                    snapshots=target if candidate in SNAPSHOT_KITS else None)
+                                    snapshots=target if snapshot else None)
                         verify(HERE, 'TEST-SHA256SUMS', args.manifest)
                     if candidate in INTERNATIONAL_KITS:
                         international(root, log, args.manifest, files, candidate, cp932=args.alpha124_cp932)
@@ -1250,8 +1316,9 @@ def main():
                     cycle_x86(root, log, args.manifest)
                     return 0
                 run(root, log, args.manifest, files, args.combined)
-            except (Exception, KeyboardInterrupt):
-                traceback.print_exc()
+            except (Exception, KeyboardInterrupt) as exc:
+                traceback.print_exc(file=stream)
+                explain_failure(exc, path)
                 if args.capture_grid:
                     print('FAIL Capture grid. Restore your previous DBC if needed and keep the logs.')
                     return 1

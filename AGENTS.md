@@ -25,6 +25,26 @@ The Debian transfer directory `/media/test/note/` is `C:\333\` on the
 Windows x64 acceptance station. Prepare and verify files on Debian. The
 operator runs installation and acceptance commands on Windows.
 
+Accept both standard and already elevated Windows sessions in every
+station launcher and its child tests. Never refuse, abort, skip tests
+or require a restart solely because the operator is an administrator.
+At most, warn that the run cannot establish standard-user access, then
+continue with the same checks. Keep UAC, integrity checks and recovery
+protections intact.
+
+Before transfer, simulate both access levels against the actual previous
+and candidate package layouts. Exercise the installed-file comparison
+for both versions, including each selected architecture and tool. Do
+not mock out the inventory check. Confirm that missing, modified and
+unexpected files still stop the operation before removal.
+
+Explain failures on screen in plain English. For a confirmed sharing
+or lock error, name the affected resource when available, ask the
+operator to save work and close the application using it, and say
+how to retry. Distinguish locks, access denial, cancellation and
+inventory differences. Report missing and additional files separately.
+Keep technical tracebacks in the run log and show its location.
+
 The operator grants standing authorization to prepare the usual Windows
 x64 CIS upgrade with UAC and automated acceptance whenever needed. Do
 this without asking for confirmation again for each build. Provide one
