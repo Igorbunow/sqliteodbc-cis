@@ -143,10 +143,21 @@ Extra empty Enters are counted separately. Check that each Enter gives
 one new prompt on its own line. Two prompts on one row fail the test.
 Save a screenshot before answering Y for correct output, N for a
 problem or R to repeat that architecture. Use `--arch x86` or `--arch x64`
-to repeat one case later. The runner checks console modes and inspects
-the recent test rows in memory. It logs a summary without saving screen
-contents. If the marker scrolled away or screen reading is unavailable,
-`OPEN` requires visual review. A screenshot is still needed for colors.
+to repeat one case later.
+
+The runner first launches the selected shell with `exit 0` alone.
+It compares its final input and output modes with the same shell
+running SQLite. Both runs start with the original modes. The runner
+restores and checks those modes after each run, even on cancellation.
+Compare `Shell only` and `Shell + SQLite` in the log. A difference
+between their exit modes fails the test even if the text looks correct.
+A matching change in both runs is reproducible without SQLite. Only the
+current console is affected. Leave its settings alone during this check.
+
+The runner inspects the recent test rows in memory and logs a summary
+without saving screen contents. If the marker scrolled away or screen
+reading is unavailable, `OPEN` requires visual review. A screenshot is
+still needed for colors.
 
 ## Altium DbLib viewing
 

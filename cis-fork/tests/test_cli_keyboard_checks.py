@@ -81,23 +81,66 @@ class KeyboardTests(unittest.TestCase):
             exe.write_bytes(b'test')
             digest = hashlib.sha256(b'test').hexdigest()
             for host in ('cmd', 'powershell'):
-                command = cli.shell_command(host)
-                test = SimpleNamespace(modes=Mock(return_value=(7, 3)), rows=lambda _: screen())
-                args = exe, digest, command, test, 'BEGIN'
+                commands = cli.shell_commands(host)
+                test = SimpleNamespace(modes=Mock(return_value=(7, 3)), restore=Mock(), rows=lambda _: screen())
+                args = exe, digest, commands, test, 'BEGIN', Mock()
                 self.assertTrue(cli.trial(*args).startswith('PASS'))
+                control, = run.call_args_list[-2].args
                 actual, = run.call_args.args
+                self.assertEqual(control[0], actual[0])
+                self.assertNotIn('sqlite3', ' '.join(control))
+                self.assertTrue(' '.join(control).endswith('exit 0'))
                 self.assertEqual(Path(actual[0]).name, host + '.exe')
                 self.assertIn('/d' if host == 'cmd' else '-NoProfile', actual)
                 self.assertIn(r'.\sqlite3.exe -noinit -list -noheader', ' '.join(actual))
                 self.assertIn(':memory:', ' '.join(actual))
                 self.assertNotIn(str(exe), ' '.join(actual))
-                test.modes.side_effect = [(7, 3), (7, 7)]
-                self.assertIn('FAIL console modes', cli.trial(*args))
+                self.assertEqual(test.restore.call_count, 2)
             run.reset_mock()
             exe.write_bytes(b'changed')
             with self.assertRaisesRegex(RuntimeError, 'changed'):
                 cli.trial(*args)
             run.assert_not_called()
+
+    def test_shell_control_and_cleanup(self):
+        original = (503, 3)
+        shell = (487, 7)
+        console = cli.Console.__new__(cli.Console)
+        console.stdin, console.stdout = 0, 1
+        modes = list(original)
+        console.modes = lambda: tuple(modes)
+        console.rows = lambda marker: screen()
+
+        def change(handle, mode):
+            modes[handle] = mode
+            return True
+
+        console.api = SimpleNamespace(SetConsoleMode=change)
+        with tempfile.TemporaryDirectory() as tmp, patch('builtins.print'):
+            exe = Path(tmp) / 'x64' / 'sqlite3.exe'
+            exe.parent.mkdir()
+            exe.write_bytes(b'bytes')
+            args = exe, hashlib.sha256(b'bytes').hexdigest(), ('control', 'test'), console, 'BEGIN', Mock()
+
+            def launch(command, **kwargs):
+                self.assertEqual(console.modes(), original)
+                modes[:] = shell if command == 'control' else outcome
+                if command == 'test' and cancel:
+                    raise KeyboardInterrupt
+                return SimpleNamespace(returncode=0)
+
+            with patch.object(cli.subprocess, 'run', side_effect=launch):
+                cancel = False
+                for outcome, expected in [(shell, 'PASS'), ((487, 3), 'FAIL'), ((503, 7), 'FAIL')]:
+                    self.assertTrue(cli.trial(*args).startswith(expected))
+                    self.assertEqual(console.modes(), original)
+                cancel = True
+                with self.assertRaises(KeyboardInterrupt):
+                    cli.trial(*args)
+                self.assertEqual(console.modes(), original)
+                console.api.SetConsoleMode = lambda *args: True
+                with self.assertRaisesRegex(RuntimeError, 'Cannot restore'):
+                    cli.trial(*args)
 
     def test_verified_pair_and_retries(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -117,7 +160,7 @@ class KeyboardTests(unittest.TestCase):
                 with patch.object(cli.sys, 'platform', 'win32'), \
                         patch.object(cli.C, 'WinDLL', return_value=shell, create=True), \
                         patch.object(cli, 'Console'), patch('builtins.print'), \
-                        patch.object(cli, 'shell_command', return_value=['cmd.exe']), \
+                        patch.object(cli, 'shell_commands', return_value=(['cmd.exe'], ['cmd.exe'])), \
                         patch('builtins.input', side_effect=['R', 'Y', 'Y']), \
                         patch.object(cli, 'trial', side_effect=['OPEN', 'PASS', 'PASS']) as trial:
                     self.assertEqual(cli.run(args, events.append), 0)

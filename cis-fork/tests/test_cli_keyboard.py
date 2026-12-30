@@ -29,6 +29,7 @@ class Console:
         self.api = k = C.WinDLL('kernel32', use_last_error=True)
         k.GetStdHandle.argtypes, k.GetStdHandle.restype = [W.DWORD], W.HANDLE
         k.GetConsoleMode.argtypes = [W.HANDLE, C.POINTER(W.DWORD)]
+        k.SetConsoleMode.argtypes = [W.HANDLE, W.DWORD]
         k.GetConsoleScreenBufferInfo.argtypes = [W.HANDLE, C.POINTER(Info)]
         k.ReadConsoleOutputCharacterW.argtypes = [W.HANDLE, W.LPWSTR, W.DWORD, W._COORD, C.POINTER(W.DWORD)]
         self.stdin, self.stdout = k.GetStdHandle(-10), k.GetStdHandle(-11)
@@ -41,6 +42,19 @@ class Console:
                 raise RuntimeError('Use a real console. Remove pipes and redirection.')
             values.append(mode.value)
         return tuple(values)
+
+    def restore(self, saved):
+        """Restore both handles, including after an interrupted shell command."""
+        current = self.modes()
+        failed = []
+        for handle, value, old in zip((self.stdin, self.stdout), current, saved):
+            if value != old and not self.api.SetConsoleMode(handle, old):
+                failed.append(C.get_last_error())
+        actual = self.modes()
+        if failed or actual != saved:
+            errors = f' Windows errors {failed}.' if failed else ''
+            raise RuntimeError(f'Cannot restore console modes {saved}. Read back {actual}.{errors} '
+                               'Close this window and retry in a fresh console.')
 
     def rows(self, marker):
         """Inspect only the marked test region. Never log console text."""
@@ -120,7 +134,7 @@ def verify(folder, pin, arches):
     return entries
 
 
-def shell_command(host):
+def shell_commands(host):
     """Use the Windows system shell with fixed arguments and inherited handles."""
     folder = C.create_unicode_buffer(32768)
     size = C.WinDLL('kernel32').GetSystemDirectoryW(folder, len(folder))
@@ -128,14 +142,27 @@ def shell_command(host):
         raise RuntimeError('Cannot locate the Windows system directory.')
     system = Path(folder.value)
     if host == 'cmd':
-        return [str(system / 'cmd.exe'), '/d', '/q', '/c',
-                r'.\sqlite3.exe', '-noinit', '-list', '-noheader', ':memory:']
-    return [str(system / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe'),
-            '-NoLogo', '-NoProfile', '-Command',
-            r"& .\sqlite3.exe -noinit -list -noheader ':memory:'; exit $LASTEXITCODE"]
+        prefix = [str(system / 'cmd.exe'), '/d', '/q', '/c']
+        return prefix + ['exit', '0'], prefix + [
+            r'.\sqlite3.exe', '-noinit', '-list', '-noheader', ':memory:']
+    prefix = [str(system / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe'),
+              '-NoLogo', '-NoProfile', '-Command']
+    return prefix + ['exit 0'], prefix + [
+        r"& .\sqlite3.exe -noinit -list -noheader ':memory:'; exit $LASTEXITCODE"]
 
 
-def trial(exe, digest, command, console, marker):
+def measure(command, console, saved, work, env):
+    """Capture the exit state before cleanup. Both trials start in the same modes."""
+    if console.modes() != saved:
+        raise RuntimeError('Console modes changed between checks. Retry in a fresh console.')
+    try:
+        child = subprocess.run(command, cwd=work, env=env)
+        return child.returncode, console.modes()
+    finally:
+        console.restore(saved)
+
+
+def trial(exe, digest, commands, console, marker, note):
     env = os.environ.copy()
     for name in ('SQLITE_PS1', 'SQLITE_PS2', 'NO_COLOR', 'SQLITE_DEBUG_BREAK'):
         env.pop(name, None)
@@ -146,16 +173,23 @@ def trial(exe, digest, command, console, marker):
             raise RuntimeError('SQLite changed after package verification. Check the test package.')
         (Path(work) / 'sqlite3.exe').write_bytes(data)
         env['SQLITE_HISTORY'] = str(Path(work) / 'history')
-        before = console.modes()
+        # A nested shell can change shared console flags even without SQLite.
+        control, command = commands
+        saved = console.modes()
+        code, baseline = measure(control, console, saved, work, env)
+        note(f'Shell only | exit {code}, modes {saved} -> {baseline}, restored {saved}')
+        if code:
+            return f'FAIL shell control exited with {code}'
         print(marker, flush=True)
-        child = subprocess.run(command, cwd=work, env=env)
-        after = console.modes()
-        if after != before:
-            return f'FAIL console modes changed from {before} to {after}'
-        if child.returncode:
-            return f'FAIL shell or SQLite exited with {child.returncode}'
-        result = assess(console.rows(marker), exe.parent.name)
-        return f'{result} | exit 0, console modes restored {after}'
+        code, after = measure(command, console, saved, work, env)
+        rows = console.rows(marker)
+        note(f'Shell + SQLite | exit {code}, modes {saved} -> {after}, restored {saved}')
+        if code:
+            return f'FAIL shell or SQLite exited with {code}'
+        result = assess(rows, exe.parent.name)
+        if after != baseline:
+            return f'FAIL console modes {after} differ from shell control {baseline} | screen: {result}'
+        return result
 
 
 def run(args, note):
@@ -164,9 +198,10 @@ def run(args, note):
     if C.WinDLL('shell32').IsUserAnAdmin():
         note('WARNING Administrator session accepted. Standard-user access is untested.')
     console = Console()
-    command = shell_command(args.host)
+    commands = shell_commands(args.host)
     note(f'Console modes {console.modes()}')
-    note('Launching ' + subprocess.list2cmdline(command))
+    note('Control ' + subprocess.list2cmdline(commands[0]))
+    note('Launching ' + subprocess.list2cmdline(commands[1]))
     arches = ['x64', 'x86'] if args.arch == 'both' else [args.arch]
     folder = args.package.resolve()
     results = []
@@ -179,7 +214,7 @@ def run(args, note):
             print('Then type each line in order. Press Enter ONCE after each line.')
             print(*STEPS, sep='\n', flush=True)
             marker = 'BEGIN ' + secrets.token_hex(6)
-            result = trial(folder / arch / 'sqlite3.exe', digest, command, console, marker)
+            result = trial(folder / arch / 'sqlite3.exe', digest, commands, console, marker, note)
             note(result)
             print(f'Save {args.host}-{arch}.png now. Check one prompt per Enter, 42, Привет|6 and PLAIN_OK.')
             while True:

@@ -162,7 +162,22 @@ including an x86 session that exited before the SQL checks. The earlier
 syntax errors followed incomplete multiline input. The corrected sequence
 above passed. The revised runner explicitly launches the requested shell.
 Both CLIs passed a Wine `cmd.exe` pseudoterminal check with six empty
-main inputs. Native CMD on Windows and native ARM64 remain unverified.
+main inputs.
+
+On the same Windows station at 14:31:10 UTC, runner `10da928` explicitly
+started System32 `cmd.exe /d /q /c` from elevated PowerShell. Both
+verified CLIs displayed single prompts, matching version lines, `42`,
+`Привет|6` and `PLAIN_OK`. The operator confirmed both screenshots.
+x86 passed with nine main prompts, three blank main inputs, one blank
+continuation, exit zero and unchanged modes `(487, 7)`.
+
+The combined log is **FAIL**. For x64 the input and output mode pair
+changed from `(503, 3)` to `(487, 7)` across CMD and SQLite together.
+The mouse input bit cleared and the VT output bit was set. The old
+runner returned before checking the exit code or screen. The screenshot
+shows two blank main inputs. This run alone cannot attribute the mode
+change to either process. x64 needs a repeat with three blank inputs
+and an empty shell control. Native ARM64 remains unverified.
 
 ## Windows 0.13.0-alpha.1 driver identity
 
