@@ -6,6 +6,36 @@
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
 
+## Linux 0.13.0-alpha.2 ODBC probe
+
+Local Debian amd64 glibc build from `d07d6a5b7c748123984a03d8efd353439e65fad7`.
+SHA-256 of the package SHA256SUMS file
+`4f42bd44b5e917fec30702a458eafb689ee4a41da718561e6262e73f76e34cf7`.
+Both [package regressions](../../docs/BUILDING.md#linux-amd64-test-build)
+passed with the pinned legacy fixture and pyodbc 5.5.0 on Python 3.13.5.
+The private manager passed the strict 126-case SQLite diagnostic check.
+With Debian's system unixODBC, `--allow-unixodbc-ansi-field` accounted
+for 42 known ANSI field-length differences. The Linux prompt retained
+its upstream behavior. The bundled deployment suite passed installation,
+a failed update, upgrade from Alpha.1, rollback, refusal cases, removal
+and reinstallation in a temporary directory.
+
+Run the [standalone probe](../../docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
+in a fresh process per manager and compare `--expect-revision` with the
+build record. Check the following cases separately.
+
+| Case | Local result |
+| --- | --- |
+| Registered driver, memory only | Both managers identified the expected revision, package, SQLite 3.55.0 and SQL_DRIVER_VER `00.13.0000`. |
+| `--self-test`, repeated with `--step-api` | Catalog and primary key metadata, multilingual text, exact BIGINT, independent commit and rollback reads, and cleanup passed. |
+| Absolute driver path | Both opened an ASCII path, including spaces. The private manager also loaded a path containing Cyrillic. |
+| Cyrillic directory, direct path versus ASCII driver registration for the same file | System unixODBC returned `01000` for the direct path. The registered name worked. Both routes worked with the private manager. |
+| Missing driver, wrong revision (Alpha.1), connection attributes pasted as driver | Both managers reported the missing driver without its name. The wrong revision stopped before the file test. The parser rejected the attributes. No path, SQL or secret appeared in any JSON report. |
+
+The manager version string was identical for the two runs. It does not
+identify a private patch level. The probe establishes what its own
+process loaded. It cannot identify the library inside a CAD client.
+
 ## Linux 0.13.0-alpha.1 driver identity
 
 Debian amd64 glibc, local build from `4875886546b30072a4059571367cd32eb8d2cb1c`.

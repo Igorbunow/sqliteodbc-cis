@@ -10,3 +10,6 @@ cis-fork/unicode/casefold_table.h text eol=lf
 cis-fork/unicode/ucd-16.0.0/*.txt -text -whitespace
 cis-fork/unicode/case_mapping_table.h text eol=lf
 cis-fork/unicode/normalization_table.h text eol=lf
+# The Windows package checks compare patch and manifest digests across hosts.
+cis-fork/packaging/patches/sqlite/*/*.patch text eol=lf
+cis-fork/packaging/patches/sqlite/*/series.json text eol=lf

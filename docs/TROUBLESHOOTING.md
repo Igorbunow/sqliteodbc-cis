@@ -140,6 +140,26 @@ LD_LIBRARY_PATH="$package" .venv/bin/python -I -B cis-fork/tools/odbc_probe.py \
   driver-manager traces and third-party library messages can contain
   private information. Leave tracing off for this check.
 
+**Linux path check.** If a library exists but an absolute path with
+non-ASCII characters produces `01000`, retry using an ASCII driver
+name. This [worked on Debian](../cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe)
+with the same file. The bundled manager accepted the direct path too.
+To compare without modifying your registration, set `library` to the
+absolute driver filename and use a temporary configuration for one
+process. The command below assumes a single-line path.
+
+~~~bash
+(
+  set -eu
+  test -f "$library"
+  config=$(mktemp -d)
+  trap 'rm -f -- "$config/odbcinst.ini" && rmdir -- "$config"' EXIT
+  printf '[CISProbe]\nDriver=%s\n' "$library" > "$config/odbcinst.ini"
+  ODBCSYSINI="$config" ODBCINSTINI=odbcinst.ini \
+    .venv/bin/python -I -B cis-fork/tools/odbc_probe.py --driver CISProbe --self-test
+)
+~~~
+
 ## Collect a diagnostic
 
 First [identify the loaded driver](../cis-fork/ODBC_API.md#identify-a-loaded-driver)

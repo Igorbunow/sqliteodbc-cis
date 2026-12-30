@@ -46,6 +46,8 @@ data and a reversible setup for any installation or registry experiment.
 Run [the DSN-free check](../../docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
 with the same Python architecture as the driver. Run `python3 -I -B cis-fork/tests/test_odbc_probe.py`
 for offline input, redaction and cleanup tests without an installed driver.
+See the [Linux probe results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe)
+and [Windows package checks](WINDOWS-ACCEPTANCE.md#windows-0130-alpha2-local-checks).
 
 ## SQLite shell prompts
 

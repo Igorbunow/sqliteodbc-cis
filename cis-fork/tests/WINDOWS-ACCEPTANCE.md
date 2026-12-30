@@ -7,8 +7,56 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.13.0-alpha.2 local checks
+
+Source `d07d6a5b7c748123984a03d8efd353439e65fad7`, local unsigned packages.
+Reproduce with the [Debian build guide](../../docs/LOCAL-BUILDS.md) and
+the [prompt checks](README.md#sqlite-shell-prompts). Each digest below
+covers the package's SHA256SUMS file.
+
+| Package | SHA-256 |
+| --- | --- |
+| x86, x64 and ARM64 | `dc11884a231bf1b9bd848e58c7bb9a84c062204a416d5ea997be35e9b30c8052` |
+| XP x86 and x64 | `624ce335759c4ff7f3893a1728bc7e0b8d50ec4366a35c266474c699411f3514` |
+| 98 and 2000 x86 | `d7c675475f8fe9265eabf6d17f78f8a8b62517f1f6697cc82c386affd1386742` |
+
+- The combined package passed inspection of 15 programs and six shared
+  documents, dialogs, PE imports and exports. All three current targets
+  recorded the same [SQLite 3.55.0 patch](../packaging/patches/sqlite/3.55.0/series.json).
+  The staged `shell.c` hash was
+  `ee58d8a728a908d058eb16d0f2ffdc70e333f310f0ded4477a3fe3d0099a0a98`.
+  All three CLIs import GetConsoleMode and SetConsoleMode.
+- Under Wine, both current x86 and x64 CLIs produced zero ESC sequences
+  on redirected default output. Forced interactive main and continuation
+  prompts, `NO_COLOR`, explicit prompts, `.prompt --color` on a pipe,
+  SQL result escaping and batch output passed. A compiled Win32 mock
+  covered refused changes and cleanup. These checks cannot show what
+  a real Windows terminal draws.
+- The combined installer under Wine passed changes to the selected
+  components, both removal orders, architecture refusals and rollback
+  with an open DLL. Both installed clients verified the wide version,
+  legacy setting and reconnect. Cross-architecture snapshot publication
+  and rollback passed.
+- The experimental packages selected an empty series for 3.53.4.
+  Wine exercised the 98 and 2000 drivers, temporary registration,
+  manager A/W and removal. The 2000 CLI also passed WAL and exact BIGINT
+  checks. The 98 package does not have a SQLite shell.
+  XP x86 passed in both prefix types. XP x64 passed in the 64-bit
+  prefix. The suite covered installed ODBC, portable DLLs, the CLI,
+  DBC conversion, snapshots, duplicate setup and locked-file removal.
+  Use a UTF-8 host locale for Wine. With `LC_ALL=C` the Cyrillic DBC field
+  argument failed on 2000 and XP. The same binaries passed under
+  `LC_ALL=C.UTF-8`.
+
+Keep native x86/x64 console rendering, native ARM64, actual old systems
+and the laptop upgrade separate from the Wine results. For the next
+native comparison run the [ODBC probe](../../docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
+and take one screenshot per architecture with `--console --windows-vt`.
+Check the original console mode after each child, including the SQL
+error case.
 
 ## Windows 0.13.0-alpha.1 driver identity
 

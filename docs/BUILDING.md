@@ -529,7 +529,9 @@ The [series directory](../cis-fork/packaging/patches/sqlite) is keyed by
 the SQLite header version. Each `series.json` identifies the profile,
 target, verified `shell.c` input and ordered changes. Each entry records
 why it exists, upstream status, patch SHA-256 and expected file SHA-256
-after that step. The combined installer compares all three records.
+after that step. Keep patches and series manifests in LF format. The
+repository enforces this for Windows checkouts so that verification
+uses the same bytes. The combined installer compares all three records.
 Look for `sqlite_patch` in `build-info.txt` or the standalone x64
 `build.log`. The older Windows profile has an explicit empty list.
 Import, Linux and macOS never apply the Windows series.

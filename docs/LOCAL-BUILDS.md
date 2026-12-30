@@ -303,9 +303,14 @@ through installation of the i386 loader and wineserver in a disposable
 VM. Skip the combined installer. From the same checkout and shell run
 
 ~~~bash
-python3 -B cis-fork/tests/test_wine_legacy.py "$legacy" \
+LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_wine_legacy.py "$legacy" \
   --wine /usr/lib/wine/wine --wineserver /usr/lib/wine/wineserver64
 ~~~
+
+Run Wine under a UTF-8 host locale for the Cyrillic field argument.
+On Debian, inheriting `LC_ALL=C` from a build shell can make the DBC
+test fail with “Unknown BIGINT field”. The command above scopes the
+locale to this test.
 
 The test uses two new win32 prefixes. It checks OS refusal, the direct
 driver, registration, duplicate refusal, the actual DLL selected through
@@ -399,12 +404,14 @@ commands. Run from a checkout that includes the [XP test](../cis-fork/tests/test
 and the matching [installed client](../cis-fork/tests/windows_installed.c).
 
 ~~~bash
-python3 -B cis-fork/tests/test_wine_xp.py "$xp" \
+LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_wine_xp.py "$xp" \
   --wine /usr/lib/wine/wine --wine64 /usr/lib/wine/wine64 \
   --wineserver /usr/lib/wine/wineserver64
 ~~~
 
-Expect two OS and removal checks and three installed ODBC client checks.
+Keep the UTF-8 host locale for this invocation. The DBC test passes
+a Cyrillic field name on the command line. Expect two OS and removal
+checks and three installed ODBC client checks.
 The test creates its own win32 and win64 prefixes, checks refusal on a
 newer emulated OS, switches only those prefixes to XP and runs the
 installer silently. It checks registration, the actual DLL loaded by
