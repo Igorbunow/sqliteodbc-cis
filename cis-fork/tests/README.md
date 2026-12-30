@@ -139,8 +139,27 @@ python3 -I -B "$KIT/windows_manager.py" verify "$PIN"
 For [Wine on amd64](../../docs/LOCAL-BUILDS.md#wine-on-amd64), use the
 same isolated prefix where both matching drivers are already installed
 in the default directory. Keep `WINEARCH=win64` and set `WINEPREFIX`
-to its absolute path. Use the loader paths from the Wine guide. Let
-Wine finish initializing that prefix before timing ODBC calls.
+to its absolute path. Each Wine build needs its own prefix. Debian's
+separate loader paths are in the Wine guide.
+
+With WineHQ Stable on Debian amd64 and both architecture packages
+installed, the same launcher runs both clients. In the shell for that
+private prefix, select the matching server and launcher together.
+For a separately unpacked WineHQ Devel build, set `WINE_BIN` to the
+absolute path of its `opt/wine-devel/bin` directory instead.
+
+~~~sh
+WINE_BIN=/opt/wine-stable/bin
+export WINESERVER="$WINE_BIN/wineserver"
+WINE32="$WINE_BIN/wine"
+WINE64="$WINE_BIN/wine"
+"$WINE64" --version
+~~~
+
+Let Wine finish initializing the prefix and installing the combined
+package before timing ODBC calls. Keep the same kit and pin across
+runs. Record the Wine build separately because different releases can
+report the same manager file version.
 
 ~~~sh
 python3 -I -B -X utf8 "$KIT/windows_manager.py" run "$PIN" --wine "$WINE32" --wine64 "$WINE64"

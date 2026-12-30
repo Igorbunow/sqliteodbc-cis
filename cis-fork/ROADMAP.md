@@ -30,12 +30,12 @@ transitions. The [remaining checks](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-ac
 passed without reinstalling. Alpha.4 compares shared row descriptor release and
 version queries directly and through the Windows driver manager.
 
-| Milestone | Delivered | Still to verify |
+| Milestone | Delivered | Status and follow-up |
 | --- | --- | --- |
-| Alpha.1, steps 1 and 2 | [Getting started with CAD](../docs/CAD.md), driver identification and the compatibility switch on [Linux](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries) | Repeat the ANSI version check with the updated Wine dispatch. |
+| Alpha.1, steps 1 and 2 | [Getting started with CAD](../docs/CAD.md), driver identification and the compatibility switch on [Linux](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries) | The [WineHQ retest](tests/WINDOWS-ACCEPTANCE.md#winehq-on-debian) passed ANSI version queries on x86 and x64. |
 | Alpha.2, step 3 and [shell fixes](#alpha2-windows-sqlite-shell) | [Diagnostic probe](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe) and versioned SQLite patches. The Alpha.2.1 qualification build passed [ten Linux startup checks](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha21-package-startup) and the [installed Windows console checks](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha21-combined-package). | The native upgrade was one-way. Step 4 moved to Alpha.3. |
 | Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | All four native reads and the [continuation](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed) passed in an elevated session. Standard-user acceptance remains open. |
-| Alpha.4, manager compatibility | [Windows and Wine comparison](tests/WINDOWS-ACCEPTANCE.md#native-windows-and-wine-comparison) on x86 and x64. Native ANSI version calls passed. Explicit ARD detachment avoided the crash on both architectures. | Compare implicit release on another manager build or with an independent driver. Repeat the version probe on a newer Wine build. |
+| Alpha.4, manager compatibility | [Windows and Wine comparison](tests/WINDOWS-ACCEPTANCE.md#native-windows-and-wine-comparison) on x86 and x64. Native ANSI version calls passed. Explicit ARD detachment avoided the crash on both architectures. | Compare implicit release on another Windows manager build or with an independent driver. Wine 10, 11.0 and 12.0-rc3 stopped at allocation. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
@@ -82,7 +82,8 @@ locale's column names independently of existing value tests.
    builds, including read-only connections, A/W and both StepAPI modes.
    Confirm that a stored view cannot invoke the functions. Use package
    hashes and attestations for provenance. The [native Windows comparison](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries)
-   passed on x86 and x64. See the [Wine 10 comparison](tests/WINDOWS-ACCEPTANCE.md#wine-10-on-debian) for ANSI timeouts.
+   passed on x86 and x64. The [Wine 10 timeouts](tests/WINDOWS-ACCEPTANCE.md#wine-10-on-debian)
+   did not recur on [WineHQ 11.0 or 12.0-rc3](tests/WINDOWS-ACCEPTANCE.md#winehq-on-debian).
 
 3. **Make diagnosis reproducible outside the test lab.** Add a small
    example to [Troubleshooting](../docs/TROUBLESHOOTING.md) and a reusable

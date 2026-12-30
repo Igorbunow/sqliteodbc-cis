@@ -605,9 +605,11 @@ statement cleanup without explicit detachment.
 
 The [isolated comparison](tests/README.md#windows-manager-comparison)
 distinguishes allocation, shared array size, restoration and reuse.
-On [Wine 10](tests/WINDOWS-ACCEPTANCE.md#wine-10-on-debian) the manager
-rejected explicit descriptor allocation before either release case.
-The direct x86 and x64 clients passed both release paths.
+On [Wine 10](tests/WINDOWS-ACCEPTANCE.md#wine-10-on-debian) and
+[WineHQ 11.0 and 12.0-rc3](tests/WINDOWS-ACCEPTANCE.md#winehq-on-debian),
+the manager returned `SQL_INVALID_HANDLE` when allocating the descriptor
+on the connection. Neither release path ran through these managers.
+The direct x86 and x64 clients passed both release paths on all three builds.
 
 ## International compatibility
 

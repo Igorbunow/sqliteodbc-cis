@@ -38,8 +38,8 @@ calls the [manager W entry point](https://github.com/wine-mirror/wine/blob/wine-
 with the driver's connection handle. This is a plausible explanation for
 the timeout when the driver only exports the W function. The
 [Wine 11 source](https://github.com/wine-mirror/wine/blob/wine-11.0/dlls/odbc32/proxyodbc.c#L3156-L3166)
-dispatches to the driver's W function. Runtime confirmation on that
-version remains open.
+dispatches to the driver's W function. The [WineHQ reruns](#winehq-on-debian)
+completed both ANSI cases on each architecture.
 
 The [ODBC allocation contract](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlallochandle-function?view=sql-server-ver17#allocating-a-descriptor-handle)
 associates an explicit descriptor with the connection. The
@@ -48,6 +48,32 @@ checks for a statement handle here. The same check appears in the
 [Wine 11 source](https://github.com/wine-mirror/wine/blob/wine-11.0/dlls/odbc32/proxyodbc.c#L621-L634).
 This explains the early allocation error. Keep using the standard
 connection handle in the test.
+
+### WineHQ on Debian
+
+Both reruns used Debian 13 amd64, independent win64 prefixes with x86
+support, the same combined Alpha.3 installer and the [same 18 cases](#alpha4-manager-comparison).
+The two driver hashes matched the plan before and after each run.
+The Wine managers all reported file version `3.520.6301.0`. For each
+WineHQ run we also compared both installed `odbc32.dll` files with the
+corresponding x86 and x64 files from the selected Wine distribution.
+
+| WineHQ packages | UTC run | Passed | Open |
+| --- | --- | --- | --- |
+| Stable 11.0 (`11.0.0.0~trixie-1`) | `20261230T210711.225744Z` | 14/18 | Four descriptor allocations |
+| Devel 12.0-rc3 (`12.0~rc3~trixie-1`, unpacked separately) | `20261230T210910.996693Z` | 14/18 | Four descriptor allocations |
+
+On each build the four former timeouts passed. The unsuffixed ANSI
+`SQLGetInfo(SQL_DRIVER_VER)` returned `00.13.0000` in 10 bytes on both
+x86 and x64, alone and after a 20-byte W result on the same connection.
+The tests do not call the separate `SQLGetInfoA` export.
+
+The other 14 cases matched Wine 10 on each build. Direct calls restored
+array sizes 2 and 3 and fetched 17 and 23 with both release strategies.
+Through the manager, `SQLAllocHandle(SQL_HANDLE_DESC, dbc, ...)` still
+returned `SQL_INVALID_HANDLE` (`-2`) before sharing or detaching any ARD.
+Both controllers exited with 2. A Wine retest of release needs a manager
+that first accepts descriptor allocation on the connection.
 
 ### Native Windows and Wine comparison
 
@@ -58,17 +84,17 @@ Alpha.3 drivers. The x86 and x64 manager files reported version
 DLL hashes before and after the run. The plan and DLL hashes matched
 the [Wine run](#wine-10-on-debian).
 
-All 18 children reported a result on each system. **Windows passed
-16/18. Wine 10 passed 10/18.** Each row below applies to both x86 and
-x64. The two Windows exceptions occurred in separate test processes.
+All 18 children reported a result on each system. Each row applies to both
+x86 and x64. The two Windows exceptions occurred in separate test processes.
 
-| Cases per architecture | Windows | Wine 10 |
-| --- | --- | --- |
-| Direct W version, manager W version and ANSI manager control | All three cases passed | All three cases passed |
-| Manager ANSI version alone and after W | Both passed | Both timed out at the ANSI version query |
-| Direct ARD with and without prior detachment | Both passed | Both passed |
-| Manager ARD with prior detachment | Passed | Descriptor allocation failed before attachment |
-| Manager ARD without prior detachment | Access violation on the first statement after release | Descriptor allocation failed before attachment |
+| Cases per architecture | Windows | Wine 10 | [WineHQ 11.0 and 12.0-rc3](#winehq-on-debian) |
+| --- | --- | --- | --- |
+| Direct W version, manager W version and ANSI manager control | All three passed | All three passed | All three passed |
+| Manager ANSI version alone and after W | Both passed | Both timed out | Both passed |
+| Direct ARD with and without prior detachment | Both passed | Both passed | Both passed |
+| Manager ARD with prior detachment | Passed | Allocation failed | Allocation failed |
+| Manager ARD without prior detachment | Access violation on the first statement after release | Allocation failed | Allocation failed |
+| **Total for both architectures** | **16/18** | **10/18** | **14/18 on each build** |
 
 On Windows `SQL_DRIVER_VER` was `00.13.0000` with 10 ANSI bytes and
 20 W bytes, including W followed by ANSI on one connection. The ANSI
@@ -475,7 +501,8 @@ unsuffixed ANSI SQLGetInfo call for SQL_DRIVER_VER timed out after 8 seconds
 following a successful W call. This happened on each architecture with
 both the stable 0.12.0 DLL and the alpha DLL under Wine 10. The explicit
 SQLGetInfoA alias is a stub there. The comparison cannot establish the
-cause of the timeout.
+cause of the timeout. See the [WineHQ reruns](#winehq-on-debian) for the
+results with newer managers and the Alpha.3 driver.
 
 ### Native upgrade and version queries
 
