@@ -608,7 +608,8 @@ distinguishes allocation, shared array size, restoration and reuse.
 On [Wine 10](tests/WINDOWS-ACCEPTANCE.md#wine-10-on-debian) and
 [WineHQ 11.0 and 12.0-rc3](tests/WINDOWS-ACCEPTANCE.md#winehq-on-debian),
 the manager returned `SQL_INVALID_HANDLE` when allocating the descriptor
-on the connection. Neither release path ran through these managers.
+on the connection. [WineHQ #61161](https://bugs.winehq.org/show_bug.cgi?id=61161)
+tracks this allocation failure. Neither release path ran through these managers.
 The direct x86 and x64 clients passed both release paths on all three builds.
 The [local Wine patch](tests/wine-ard/REPORT.md) passed all 18 cases
 in a private comparison. The [independent DuckDB control](tests/WINDOWS-ACCEPTANCE.md#native-duckdb-comparison)

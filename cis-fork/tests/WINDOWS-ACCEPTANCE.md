@@ -96,6 +96,22 @@ after shared descriptor release. Retain explicit detachment for SQLiteODBC-CIS
 on the affected Windows manager. Use a control that first demonstrates
 sizes 4 and 4 when investigating that separate issue.
 
+### WineHQ bug 61161
+
+[WineHQ #61161](https://bugs.winehq.org/show_bug.cgi?id=61161) records the
+DuckDB allocation failure on Wine 11.0 and 12.0-rc3. The
+[public attachment 83293](https://bugs.winehq.org/attachment.cgi?id=83293)
+matched the original ZIP byte for byte (5,126 bytes, SHA-256
+`5a4c842c7283dd4c3b97ff421b110ed0bae2b5be16c3251293281410b3208705`).
+It contains four ODBC traces, two console captures and two control log
+excerpts. The patch and test clients remain local experiments.
+
+In the two 12.0-rc3 ODBC traces, compare lines 7–9, 36–38 and 40–41.
+Each process uses its own connection handle. Within each process that
+handle works for connect and disconnect, but explicit descriptor allocation
+returns −2. The [stock Wine retest](wine-ard/README.md#recheck-stock-wine)
+covers this allocation failure independently of the native Windows release issue.
+
 ## Alpha.4 manager comparison
 
 [Procedure and result codes](README.md#windows-manager-comparison).

@@ -57,6 +57,23 @@ Exit 2 is the observed **unfixed** result. On an updated build inspect
 the actual result first. The exact failure has a successful connection,
 return code −2 and a null handle. The [report](REPORT.md) explains why.
 
+## Recheck stock Wine
+
+For [WineHQ #61161](https://bugs.winehq.org/show_bug.cgi?id=61161), use the
+verified client and DLL above in a fresh win64 prefix of the unmodified
+Wine release. Leave `WINEDLLOVERRIDES` unset for this run. The laboratory
+`probe` helper above disables optional components and expects the old failure.
+Record `wine --version`, register the DLL in the test prefix as shown above
+and run [both client commands](REPORT.md#reproduction) in separate processes.
+Repeat with `WINEDEBUG=+odbc` to compare with the
+[original traces](../WINDOWS-ACCEPTANCE.md#winehq-bug-61161).
+
+Check the return value **and** the descriptor. Both runs must connect,
+return a non-null descriptor, release it, disconnect and exit 0.
+A setup or cleanup error is inconclusive. If allocation succeeds, rerun
+the [SQLiteODBC-CIS matrix](../README.md#windows-manager-comparison)
+on the same stock Wine build. Track native Windows release separately.
+
 ## Test the Wine patch
 
 Use a clean Wine checkout and a build directory on a path without spaces.
