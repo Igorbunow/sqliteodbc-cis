@@ -217,7 +217,7 @@ def require(condition, message):
 def check_path(path, directory=False):
     info = path.lstat()
     kind = stat.S_ISDIR if directory else stat.S_ISREG
-    require(kind(info.st_mode) and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+    require(kind(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
             f'Unexpected file type or redirect at {path}')
 
 
@@ -316,7 +316,7 @@ def check_inventory(root, expected):
 
 def state(root, package, *, x64_only=False, before_setup=False):
     """Keep strict installed checks. Only interactive setup may review remnants."""
-    combined = package in PREVIOUS
+    combined = package in PREVIOUS or package in PROFILE_KITS
     require(not x64_only or combined, 'Only the combined package can retain just x64')
     product = PRODUCT if combined else {OLD: LEGACY, None: None}[package]
     installed = ARCHES if combined and not x64_only else ('x64',)
@@ -886,13 +886,14 @@ def source_label(candidate):
     return PACKAGES[previous][2] if previous in (DRAFT, DRAFT09) else LABEL[previous]
 
 
-def upgrade_pair(root, log, pin, files, candidate, *, rollback=False):
+def upgrade_pair(root, log, pin, files, candidate, *, rollback=False, cycle=False, revalidate=None):
     """Switch one verified pair. Never remove an installed target on a retry."""
     require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, *PROFILE_KITS),
             'Expected a combined upgrade target')
     # Both directions verify the same two manifests, including on a setup retry.
     pair = candidate
     previous = PREVIOUS[pair]
+    require(not cycle or (not rollback and revalidate is not None), 'Cycle requires a verified pair')
     if rollback:
         require(pair in RC_UI, 'Expected a verified RC recovery pair')
         previous, candidate = candidate, previous
@@ -900,6 +901,8 @@ def upgrade_pair(root, log, pin, files, candidate, *, rollback=False):
     view = reg.KEY_WOW64_64KEY
 
     def checkpoint(package):
+        if revalidate is not None:
+            revalidate()
         verify(HERE, 'TEST-SHA256SUMS', pin)
         verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
         packages(pair)
@@ -917,6 +920,9 @@ def upgrade_pair(root, log, pin, files, candidate, *, rollback=False):
     else:
         start = previous
     checkpoint(start)
+    if cycle and start != previous:
+        raise RuntimeError(f'Cycle must start on {LABEL[previous]}. Use rollback to restore it first. '
+                           'Use upgrade to resume setup or test the installed candidate without removing it.')
     if start == candidate:
         print(f'{LABEL[candidate]} already installed. Runtime checks only.')
         return False
@@ -928,28 +934,35 @@ def upgrade_pair(root, log, pin, files, candidate, *, rollback=False):
     print('Recovery package if installation is absent', INSTALLER[previous], flush=True)
     with profile(marker, root / 'x64' / abi.DLL) as name:
         before = profile_snapshot(name)
-        if start == previous:
+        targets = (candidate, previous, candidate) if cycle else (candidate,)
+        if start is not None:
             connect('x64', name, log)
-            checkpoint(previous)
+        current = start
+        for number, target in enumerate(targets, 1):
+            print(f'Transition {number}/{len(targets)} to {LABEL[target]}', flush=True)
+            if current is not None:
+                checkpoint(current)
+                require(profile_snapshot(name) == before and digest(marker) == original,
+                        'User DSN or marker changed before removal')
+                label = LABEL[current] if rollback or cycle else source_label(pair)
+                print(f'1/2 Remove {label}. Close clients and select all five removal boxes.', flush=True)
+                wizard(root / 'uninstall.exe', '/CISREMOVE=all')
+                wait_combined_removal()
+            checkpoint(None)
+            if target in (RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, *PROFILE_KITS):
+                print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
+            if target in PROFILE_KITS:
+                print('Setup may offer to remove verified remnants. If a file is in use, close its '
+                      'applications and click Retry in the same wizard.', flush=True)
             require(profile_snapshot(name) == before and digest(marker) == original,
-                    'User DSN or marker changed before removal')
-            label = LABEL[previous] if rollback else source_label(candidate)
-            print(f'1/2 Remove {label}. Close clients and select all five removal boxes.', flush=True)
-            wizard(root / 'uninstall.exe', '/CISREMOVE=all')
-            wait_combined_removal()
-        checkpoint(None)
-        if candidate in (RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, *PROFILE_KITS):
-            print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
-        if candidate in PROFILE_KITS:
-            print('Setup may offer to remove verified remnants. If a file is in use, close its '
-                  'applications and click Retry in the same wizard.', flush=True)
-        require(profile_snapshot(name) == before and digest(marker) == original,
-                'User DSN or marker changed before setup')
-        print(f'2/2 Install {LABEL[candidate]}. Keep all five components selected.', flush=True)
-        wizard(INSTALLER[candidate], '/CISARCH=both /CISCOMPONENTS=7')
-        checkpoint(candidate)
-        require(profile_snapshot(name) == before, 'User DSN changed during setup')
-        connect('x64', name, log)
+                    'User DSN or marker changed before setup')
+            print(f'2/2 Install {LABEL[target]}. Keep all five components selected.', flush=True)
+            wizard(INSTALLER[target], '/CISARCH=both /CISCOMPONENTS=7')
+            checkpoint(target)
+            require(profile_snapshot(name) == before, 'User DSN changed during setup')
+            connect('x64', name, log)
+            require(digest(marker) == original, 'Upgrade marker changed')
+            current = target
     require(digest(marker) == original, 'Upgrade marker changed')
     print('PASS unchanged upgrade marker', original)
     return True if start == previous else None
@@ -1074,6 +1087,7 @@ def explain_failure(exc, path):
     if code in (16, 32, 33, 170, 1224):
         print('Windows reports a file or folder in use:', target or 'see the log', f'(error {code})')
         close_clients()
+        print('In resmon.exe use CPU > Associated Handles to search for the file or folder name.')
         print('If the wizard has closed, check the installation state before retrying.')
     elif code == 1223 or isinstance(exc, KeyboardInterrupt):
         print('Operation cancelled.')

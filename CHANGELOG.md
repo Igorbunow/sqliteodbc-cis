@@ -13,6 +13,15 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+## 0.13.0-alpha.3
+
+- Prepare Windows qualification from two clean combined packages and
+  their trial installations. A pinned manifest replaces per-build edits
+  to the launcher. Verify the scripts, fixtures, selected components and
+  both installers before switching versions.
+- Check upgrade, rollback and return to the candidate with one disposable
+  User DSN and database. Retain separate recovery and runtime-only paths.
+
 - [Check Linux packages](cis-fork/packaging/LINUX.md#diagnose-a-missing-loader)
   against the client and CLI loader before installation. A mismatch
   reports the expected archive for the client architecture and C library.
