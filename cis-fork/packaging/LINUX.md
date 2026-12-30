@@ -79,8 +79,12 @@ in ANSI SQL and completed connection strings even in C.UTF-8.
    profile, driver installation or change to the system sqlite3
    command is required. This directory is independent of Windows DSNs.
 
-SQL_DRIVER_VER retains 0.99991 for compatibility. The CIS package
-version appears in the driver filename and build-info.txt.
+SQL_DRIVER_VER reports the numeric package version by default. For
+applications requiring the old value 0.99991 set LegacyDriverVer=1 in
+the DSN or connection string. The build record keeps driver_ver for
+older deployment tools and records the default in sql_driver_ver.
+Use the [identity query](../ODBC_API.md#identify-a-loaded-driver) on
+the loaded ODBC connection to check the full version and source commit.
 
 ## Private installation and rollback
 

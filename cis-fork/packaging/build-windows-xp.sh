@@ -55,7 +55,7 @@ for arch in x86 x64; do
     ln -s ../sqlite3 "$dir/sqlite3"
     (
         cd "$dir"
-        bash "$here/windows-core.sh" "$prefix" "$version" "$dest" xp "$dest/cis-snapshot.exe"
+        bash "$here/windows-core.sh" "$prefix" "$version" "$commit" "$dest" xp "$dest/cis-snapshot.exe"
         make -C "$root/cis-fork/tools/dbc" OUT="$dir/dbc" MINGW="$prefix" CIS_BUILD_VERSION="$version"
         cp dbc/cis-dbc{,-gui}.exe "$dest/"
         "${prefix}gcc" -std=gnu11 -O2 -Wall -Wextra -Werror -static-libgcc -s \

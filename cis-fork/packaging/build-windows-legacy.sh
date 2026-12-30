@@ -54,9 +54,9 @@ for profile in win98 win2000; do
     (
         cd "$dir"
         case "$profile" in
-            win98) bash "$here/windows-core.sh" "$prefix" "$version" "$dest" win98 ;;
+            win98) bash "$here/windows-core.sh" "$prefix" "$version" "$commit" "$dest" win98 ;;
             win2000)
-                bash "$here/windows-core.sh" "$prefix" "$version" "$dest" win2000 "$dest/cis-snapshot.exe"
+                bash "$here/windows-core.sh" "$prefix" "$version" "$commit" "$dest" win2000 "$dest/cis-snapshot.exe"
                 make -C "$root/cis-fork/tools/dbc" OUT="$dir/dbc" MINGW="$prefix" MINOR=0 CIS_BUILD_VERSION="$version"
                 cp dbc/cis-dbc{,-gui}.exe "$dest/" ;;
         esac

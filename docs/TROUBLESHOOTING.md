@@ -21,6 +21,10 @@ file can behave differently through a different manager or binding.
 
 ## Collect a diagnostic
 
+First [identify the loaded driver](../cis-fork/ODBC_API.md#identify-a-loaded-driver)
+inside the affected application. For an older build without the SQL functions,
+compare the installed file with a trusted package and its build record.
+
 Read all diagnostic records on the failing handle before the next ODBC
 operation. Retain SQLSTATE, native code, message, row and column when
 available. A reported SQLite syntax offset counts UTF-8 bytes from zero

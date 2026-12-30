@@ -14,10 +14,11 @@ for the tools available on each experimental platform.
 [Changes](CHANGELOG.md) ·
 [Contribute](CONTRIBUTING.md)
 
-**[Source version](cis-fork/VERSION)** · [Release notes](CHANGELOG.md#0120) · [Package verification](docs/BUILDING.md#verify-a-release-download)
+**[Source version](cis-fork/VERSION)** · [Release notes](CHANGELOG.md) · [Package verification](docs/BUILDING.md#verify-a-release-download)
 For a downloaded build, use its bundled instructions and the source at
 the matching release tag. Check `build-info.txt` for the exact revision.
-The version returned by `SQL_DRIVER_VER` is the upstream compatibility number.
+See [which build the client loaded](cis-fork/ODBC_API.md#identify-a-loaded-driver)
+and how to keep the earlier `SQL_DRIVER_VER` for older applications.
 
 ## What you can do
 

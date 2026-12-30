@@ -142,4 +142,5 @@
 #define IDC_AC_STATUS                    546
 #define IDC_AC_RESET                     547
 #define IDC_UNICODESEARCH_NFC            548
+#define IDC_LEGACY_VER                   549
 #define IDC_STATIC                      -1

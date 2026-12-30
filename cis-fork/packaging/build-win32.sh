@@ -39,7 +39,7 @@ cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casef
         echo "CIS Windows x86 $version"
         "${prefix}gcc" --version
         cat sqlite-features.rsp
-        bash "$here/windows-core.sh" "$prefix" "$version" package current "${CIS_SNAPSHOT_STAGE:+$CIS_SNAPSHOT_STAGE/x86/cis-snapshot.exe}"
+        bash "$here/windows-core.sh" "$prefix" "$version" "$commit" package current "${CIS_SNAPSHOT_STAGE:+$CIS_SNAPSHOT_STAGE/x86/cis-snapshot.exe}"
     } 2>&1 | tee package/build.log
     if grep -Eiq '(^|[[:space:]])warning([[:space:]:]|$)' package/build.log; then
         echo 'Compiler warnings in x86 build' >&2

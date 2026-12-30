@@ -166,6 +166,7 @@ install any earlier release to follow the examples.
 | Linux example using the packaged `cis-odbc` launcher | 0.9.0 with the launcher and a matching libc |
 | Windows ARM64 option and all ten Linux targets | 0.10.0 |
 | Multi-file views, access grants and `cis-snapshot` | 0.11 series or later with these components |
+| [Driver identification](../cis-fork/ODBC_API.md#identify-a-loaded-driver), numeric SQL_DRIVER_VER and LegacyDriverVer | 0.13.0-alpha.1 or later |
 | Experimental 98 and 2000 | Source with the legacy builder, introduced in the 0.12.0 RC3 series |
 | Experimental XP | Source with the XP builder, introduced in the 0.12.0 RC2 series |
 | Experimental macOS Universal 2 | 0.12 series with the experimental ZIP and a compatible native unixODBC installation |

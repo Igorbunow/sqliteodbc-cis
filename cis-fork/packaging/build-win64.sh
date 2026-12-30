@@ -56,7 +56,7 @@ cp "$work/source.log" "$out/build.log"
  sha256sum sqlite-features.rsp sqlite-cli-clock.h
  "${prefix}gcc" --version
  sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h cis_win_utf8.h cis_strings.inc resource.h.in cis_unicode.c cis_icu.h casefold_table.h case_mapping_table.h normalization_table.h cis_cli_init.c
- bash "$here/windows-core.sh" "$prefix" "$version" . current "${CIS_SNAPSHOT_STAGE:+$CIS_SNAPSHOT_STAGE/x64/cis-snapshot.exe}"
+ bash "$here/windows-core.sh" "$prefix" "$version" "$commit" . current "${CIS_SNAPSHOT_STAGE:+$CIS_SNAPSHOT_STAGE/x64/cis-snapshot.exe}"
  "${prefix}objdump" -f sqlite3odbc-cis.dll
  "${prefix}objdump" -p sqlite3odbc-cis.dll > "$out/pe-info.txt"
  grep -q 'file format pei-x86-64' <("${prefix}objdump" -f sqlite3odbc-cis.dll)

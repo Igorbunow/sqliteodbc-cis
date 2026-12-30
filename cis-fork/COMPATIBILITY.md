@@ -61,6 +61,7 @@ See [minimum feature levels](../docs/PLATFORMS.md#feature-requirements) for olde
 | ParameterMetadata | Auto. Legacy reports unbound parameters as long text. | Parameter metadata |
 | MultiStatements | Off. SQLMoreResults advances to the next command and may perform writes. Use only with trusted SQL. | Execution |
 | CheckCursorValues | Off. Sets the default for [optimistic cursor writes](#concurrent-positioned-updates). Applications may override it. | Concurrency |
+| LegacyDriverVer | Off. Report the numeric package version by default. Enable only for clients expecting 0.99991. | [Advanced, DSN or string](ODBC_API.md#identify-a-loaded-driver) |
 | StepAPI | Advanced. Enable stepping on eligible queries. | Execution |
 | NoTXN | Advanced → Disable transactions. Leave off for manual commits and rollback. Enabling it requires ODBC autocommit and reports SQL_TC_NONE. Explicit SQL transaction commands remain available. | Connection and execution |
 | SyncPragma, JournalMode | Advanced. The default synchronization is NORMAL. An empty journal choice sends no request. WAL may persist. | Storage |

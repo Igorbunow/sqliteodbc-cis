@@ -50,7 +50,8 @@ build_slice() {
     local flags=(-std=gnu11 -O2 -arch "$arch" -mmacosx-version-min=14.0 -Isqlite3)
     clang "${flags[@]}" -Wall -Wextra -c "$unicode/cis_unicode.c" "$unicode/cis_cli_init.c"
     # linux-odbc.rsp contains the shared unixODBC ABI and SQLite defines.
-    clang "${flags[@]}" -I"$sdk_prefix/include" @"$here/linux-odbc.rsp" \
+    python3 -B "$here/driver-version.py" "$version" "$commit" > cis-version.h
+    clang "${flags[@]}" -I"$sdk_prefix/include" -include cis-version.h @"$here/linux-odbc.rsp" \
         -DDRIVER_VER_INFO="\"$(cat "$src/VERSION")\"" -c "$src/sqlite3odbc.c"
     grep -Fq 'SQLITE_SHELL_INIT_PROC();' sqlite3/shell.c
     clang "${flags[@]}" @"$here/sqlite-features.rsp" -DSQLITE_SHELL_INIT_PROC=cis_cli_init -c sqlite3/shell.c

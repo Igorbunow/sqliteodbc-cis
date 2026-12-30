@@ -785,6 +785,24 @@ CIS_STRING(CIS_T_HELP_JOURNAL,
     L"在可写连接时请求。WAL 可能持久生效。保持不变则不发送请求。OFF 和 MEMORY 有丢失数据的风险。",
     L"在可寫連線時請求。WAL 可能持久生效。保持不變則不發送請求。OFF 和 MEMORY 有丟失資料的風險。")
 
+CIS_STRING(CIS_T_LABEL_LEGACY_VER,
+    L"Report version 0.99991",
+    L"Сообщать версию 0.99991",
+    L"Version 0.99991 melden",
+    L"Indicar versión 0.99991",
+    L"バージョン 0.99991 を返す",
+    L"报告版本 0.99991",
+    L"回報版本 0.99991")
+
+CIS_STRING(CIS_T_HELP_LEGACY_VER,
+    L"Return 0.99991 for SQL_DRIVER_VER only when a client requires it. SQL build functions still identify the installed driver.",
+    L"Возвращать 0.99991 в SQL_DRIVER_VER для программ, которым нужна старая версия. SQL-функции по-прежнему показывают фактическую сборку.",
+    L"Nur für ältere Programme 0.99991 als SQL_DRIVER_VER melden. Die SQL-Funktionen zeigen weiterhin die tatsächliche Version.",
+    L"Devolver 0.99991 en SQL_DRIVER_VER para clientes que lo requieran. Las funciones SQL siguen indicando la versión real.",
+    L"必要な場合のみ SQL_DRIVER_VER で 0.99991 を返します。SQL 関数は実際のビルドを示します。",
+    L"仅在客户端需要时让 SQL_DRIVER_VER 返回 0.99991。SQL 函数仍显示实际版本。",
+    L"僅在用戶端需要時讓 SQL_DRIVER_VER 傳回 0.99991。SQL 函式仍顯示實際版本。")
+
 CIS_STRING(CIS_T_HELP_SYNCP,
     L"SQLite write synchronization. The driver defaults to NORMAL. OFF reduces protection against power loss.",
     L"Синхронизация записи SQLite. По умолчанию NORMAL. OFF снижает защиту при отключении питания.",

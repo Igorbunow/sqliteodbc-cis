@@ -26,6 +26,8 @@ MACHINES = {(1, 3): ('i386', 'i386', 'x86'), (2, 62): ('amd64', 'x86_64', 'x86_6
 PACKAGE = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
 LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
 UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
+MAJOR, MINOR, PATCH = PACKAGE.split('-', 1)[0].split('.')
+ODBC_VERSION = f'{int(MAJOR):02}.{int(MINOR):02}.{int(PATCH):04}'
 FILES = {LIBRARY, 'sqlite3', 'cis-snapshot', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
          'odbc.ini.example', 'build-info.txt', 'deploy-linux.py',
          'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
@@ -99,7 +101,7 @@ def manifest(folder, commit):
     require([line for line in lines if line.startswith('target=')] == [f'target=linux-{target()[0]}'],
             'Mismatched Linux architecture')
     for item in (f'package={PACKAGE}', 'sqlite_source=bundled',
-                 f'sqlite_version={VERSION}', f'driver_ver={UPSTREAM}'):
+                 f'sqlite_version={VERSION}', f'driver_ver={UPSTREAM}', f'sql_driver_ver={ODBC_VERSION}'):
         require(item in lines, f'Missing {item}')
     if commit:
         require('tree=clean' in lines and f'commit={commit}' in lines, 'Wrong source revision or dirty tree')
@@ -135,6 +137,29 @@ def elf(path, driver):
         print('PASS ODBC exports', len(names))
     require(needed == expected, f'{path.name} dependencies {needed}')
     print('PASS ELF', path.name, sorted(needed))
+
+
+def identity(library, revision):
+    # The private Probe1 profile created by profiles() points at the read-only fixture.
+    for direct in (True, False):
+        module = C.CDLL(str(library) if direct else 'libodbc.so.2')
+        for mode in ('A', 'W'):
+            api = CursorAPI(module, mode, direct)
+            if mode == 'A':
+                api.encoding = 'utf-8'
+            for step in (0, 1):
+                for value in ('', '1', '0'):
+                    option = f'LegacyDriverVer={value};' if value else ''
+                    with api.opened(f'DSN=Probe1;StepAPI={step};{option}') as dbc:
+                        require(info_text(api, dbc, 7) == (UPSTREAM if value == '1' else ODBC_VERSION),
+                                'Unexpected SQL_DRIVER_VER')
+                        require(('LegacyDriverVer=' in api.completed) == bool(value) and
+                                option in api.completed, 'LegacyDriverVer replay')
+                        require(scalar(api, dbc, 'SELECT cis_driver_version()') == PACKAGE,
+                                'Loaded the wrong package')
+                        require(scalar(api, dbc, 'SELECT cis_driver_revision()') == revision,
+                                'Loaded the wrong revision')
+    print('PASS package identity, legacy override, A/W and both StepAPI settings')
 
 
 def example(folder, package):
@@ -243,7 +268,10 @@ def main():
                 probe = Path(__file__).with_name('test_unixodbc_connections.py')
                 subprocess.run([sys.executable, '-B', probe, '--linux', package], check=True)
             example(folder, package)
-            profiles(folder, library, UPSTREAM)
+            profiles(folder, library, ODBC_VERSION)
+            revision, = [line[7:] for line in (package / 'build-info.txt').read_text().splitlines()
+                         if line.startswith('commit=')]
+            identity(library, revision)
             verify_preview(library)
             verify_multifile(library, full=args.regression)
             if args.regression:

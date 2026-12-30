@@ -104,7 +104,7 @@ def build_slice(cpu, tag, prefix, work):
     flags = ['clang-19', '-target', cpu + '-apple-macos14.0', '-nostdlibinc', '-isystem',
              sdk / 'include/any-macos-any', '-I', brew / 'include', '-I', sqlite, '-std=gnu11', '-O2', '-c']
     version = (SOURCE / 'VERSION').read_text().strip()
-    run(*flags, '@' + str(HERE / 'linux-odbc.rsp'), f'-DDRIVER_VER_INFO="{version}"', SOURCE / 'sqlite3odbc.c')
+    run(*flags, '-include', work / 'cis-version.h', '@' + str(HERE / 'linux-odbc.rsp'), f'-DDRIVER_VER_INFO="{version}"', SOURCE / 'sqlite3odbc.c')
     run(*flags, UNICODE / 'cis_unicode.c', UNICODE / 'cis_cli_init.c')
     features = '@' + str(HERE / 'sqlite-features.rsp')
     run(*flags, features, '-DSQLITE_SHELL_INIT_PROC=cis_cli_init', sqlite / 'shell.c')
@@ -125,6 +125,8 @@ def build(args, work):
         subprocess.run([sys.executable, '-B', UNICODE / f'generate-{table}.py', '--check'], cwd=ROOT, check=True)
     subprocess.run([sys.executable, '-B', HERE / 'prepare-sqlite.py', 'bundled',
                     '--output', work / 'sqlite3'], cwd=ROOT, check=True)
+    (work / 'cis-version.h').write_bytes(subprocess.check_output(
+        [sys.executable, '-B', HERE / 'driver-version.py', args.version, args.commit]))
     (work / 'driver.exports').write_text(''.join(f'_{s}\n' for s in sorted(EXPORTS)))
     for cpu, (tag, prefix) in CPUS.items():
         build_slice(cpu, tag, prefix, work)

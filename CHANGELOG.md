@@ -8,8 +8,22 @@ test builds have different scopes. For exact test conditions use the
 [acceptance index](cis-fork/tests/README.md). For planned work see the
 [roadmap](cis-fork/ROADMAP.md).
 
-[0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
+[Development](#0130-alpha1) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
+
+## 0.13.0-alpha.1
+
+- **Compatibility change.** Packaged drivers now return `00.13.0000` for
+  SQL_DRIVER_VER in this series at patch level zero. Clients requiring
+  `0.99991` can select `LegacyDriverVer=1` per DSN or connection, including
+  the Advanced page in both Windows dialogs. Existing profiles are left intact.
+- [Identify the loaded driver](cis-fork/ODBC_API.md#identify-a-loaded-driver)
+  with `cis_driver_version()` and `cis_driver_revision()` independently of
+  the compatibility setting. The SQLite engine and ODBC interface versions
+  keep their own meanings.
+- Added [manual Capture and DbLib examples](docs/CAD.md) and a
+  [settings matrix](docs/SETTINGS.md) covering configuration methods,
+  defaults and use cases.
 
 ## 0.12.0
 

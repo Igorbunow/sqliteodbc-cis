@@ -38,6 +38,7 @@ pkg="$work/result/package"
     cd "$work"
     # GNU windres stores the low WORD of 99991. llvm-rc rejects overflow.
     # Preserve the existing numeric resource and both full version strings.
+    python3 -B "$here/driver-version.py" "$version" "$commit" > cis-version.h
     grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in
     sed -i -e "s/--VERS_C--/0,$((99991 & 65535))/" \
            -e "s/^#define CIS_PACKAGE_VERSION .*/#define CIS_PACKAGE_VERSION \"$version\"/" resource.h.in
@@ -46,7 +47,7 @@ pkg="$work/result/package"
     cat sqlite-features.rsp
     "$cc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_unicode.c cis_cli_init.c
     make -f Makefile.mingw64-cross MINGW="$prefix" SQLITE3_FEATURE_FLAGS=@sqlite-features.rsp \
-        ADD_CFLAGS='-DWITHOUT_SHELL=1 -DCIS_UNICODE=1' sqlite3odbc.o sqlite3odbcres.o sqlite3a10n.o
+        ADD_CFLAGS='-DWITHOUT_SHELL=1 -DCIS_UNICODE=1 -include cis-version.h' sqlite3odbc.o sqlite3odbcres.o sqlite3a10n.o
     # Importing odbc32 causes LLD to omit the driver's own ODBC exports.
     "$cc" -shared -s -Wl,--no-insert-timestamp -o "$pkg/sqlite3odbc-cis.dll" sqlite3odbc.o sqlite3odbcres.o sqlite3a10n.o cis_unicode.o \
         -lodbccp32 -lgdi32 -lcomdlg32 -lcomctl32 -ladvapi32 -lshell32 -luser32 -lkernel32

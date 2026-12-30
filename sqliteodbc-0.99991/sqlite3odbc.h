@@ -161,6 +161,7 @@ typedef struct dbc {
     int multi_sql;             /**< Explicit SQLExecDirect batches enabled */
     int legacy_params; /**< Disable automatic parameter type inference */
     int exact_binary_decimal; /**< Use exact binary values for decimal targets */
+    int legacy_driver_ver;   /**< Return upstream SQL_DRIVER_VER on this connection */
     int bigint_as_text;      /**< Report declared BIGINT columns as VARCHAR(20) */
     int decimal_types;       /**< Report explicit DECIMAL and NUMERIC precision and scale */
     int check_cursor_values; /**< Default to optimistic concurrency for cursor writes */

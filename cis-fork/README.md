@@ -326,6 +326,11 @@ SQLite version and pending trace setting. It does not test file access.
 
 ### Test database and runtime version
 
+For the version used by an actual ODBC client, [query its connection](ODBC_API.md#identify-a-loaded-driver).
+The default SQL_DRIVER_VER reports the numeric package release. Use
+**Advanced → Report version 0.99991** or `LegacyDriverVer=1` only if the
+client checks the older value. The setup window shows its own build.
+
 The DSN configuration dialog displays the actual SQLite runtime version reported by `sqlite3_libversion()`. Click **Test database** before saving to open the filename currently shown in the dialog in read-only mode and read the SQLite schema. A missing or invalid database, inaccessible schema or locked database is reported as a SQLite error. The probe does not save the DSN, create the database, execute writes, or load extensions/attach databases. It accepts ordinary file paths (including environment-variable expansion); SQLite URI filenames and `:memory:` are not supported by this probe. SQLite itself may access or create WAL shared-memory sidecars where permitted. Use a test copy if filesystem immutability is required. This is a basic database-access check, not a full ODBC, DSN persistence, encoding, write-permission or extension test. The probe does not apply the DSN lock timeout; it reports a busy database immediately.
 
 ## Data handling
@@ -738,7 +743,7 @@ For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated Pow
 
 ## Licensing and attribution
 
-The original project is Christian Werner's SQLite ODBC Driver (<http://www.ch-werner.de/sqliteodbc/>). Keep all copyright notices, `license.terms`, upstream version and source history. Fork-specific version: see `cis-fork/VERSION`; upstream driver version remains `0.99991` for compatibility. The name is descriptive, not an official Cadence product. New code and documentation are distributed under the upstream terms; SQLite is public domain. No proprietary Devart or Cadence code is included.
+The original project is Christian Werner's SQLite ODBC Driver (<http://www.ch-werner.de/sqliteodbc/>). Keep all copyright notices, `license.terms`, upstream version and source history. The package version comes from the build. The upstream source version remains `0.99991`. The name is descriptive, not an official Cadence product. New code and documentation are distributed under the upstream terms; SQLite is public domain. No proprietary Devart or Cadence code is included.
 
 ## ODBC API coverage
 

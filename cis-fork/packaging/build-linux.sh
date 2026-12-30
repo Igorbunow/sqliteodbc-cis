@@ -140,7 +140,8 @@ cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casef
     # Reuse the exact same SQLite and Unicode objects across both binaries.
     flags=("${abi[@]}" -std=gnu11 -D_FILE_OFFSET_BITS=64 -O2 -fPIC -Isqlite3 -Werror)
     "$cc" "${flags[@]}" -Wall -Wextra -c cis_unicode.c cis_cli_init.c
-    "$cc" "${flags[@]}" -Wall "${includes[@]}" @linux-odbc.rsp -DDRIVER_VER_INFO="\"$upstream\"" -c sqlite3odbc.c
+    python3 -B "$here/driver-version.py" "$version" "$commit" > cis-version.h
+    "$cc" "${flags[@]}" -Wall "${includes[@]}" -include cis-version.h @linux-odbc.rsp -DDRIVER_VER_INFO="\"$upstream\"" -c sqlite3odbc.c
     grep -Fq 'SQLITE_SHELL_INIT_PROC();' sqlite3/shell.c
     "$cc" "${flags[@]}" @sqlite-features.rsp -DSQLITE_SHELL_INIT_PROC=cis_cli_init -c sqlite3/shell.c
     "$cc" "${flags[@]}" @sqlite-features.rsp -c sqlite3/sqlite3.c
@@ -174,7 +175,9 @@ cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casef
         printf 'libc=%s\n' "$libc"
         if (( ${#abi[@]} )); then printf 'abi_flags=%s\n' "${abi[*]}"; fi
         printf 'sqlite_source=bundled\nsqlite_version=%s\n' "$sqlite_version"
+        # Keep driver_ver for existing deploy-linux.py readers.
         printf 'driver_ver=%s\n' "$upstream"
+        awk '/^#define CIS_ODBC_VERSION / {gsub(/"/, "", $3); print "sql_driver_ver=" $3}' cis-version.h
         "$cc" --version | sed -n '1p'
         if [[ -n $host && $libc == musl ]]; then
             echo 'build=cross'

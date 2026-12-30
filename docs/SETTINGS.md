@@ -100,6 +100,7 @@ later can activate it. [Review the policy](../cis-fork/COMPATIBILITY.md#windows-
 
 | Key | DSN | String | Editor | Prompt | Default and use |
 | --- | --- | --- | --- | --- | --- |
+| `LegacyDriverVer` | Yes | Yes | Advanced | Yes | Off. [Report version 0.99991](../cis-fork/ODBC_API.md#identify-a-loaded-driver) only for clients requiring the upstream value of SQL_DRIVER_VER. |
 | `SyncPragma` | Yes | Yes | Advanced | Yes | NORMAL. Controls SQLite synchronization. OFF increases the risk of data loss after power failure. |
 | `JournalMode` | Yes | Yes | Advanced | — | Empty leaves the mode alone. A writable connection may request WAL, which can persist. Test on a copy first. |
 | `ShortNames` | Yes | Yes | Advanced | Yes | Off. Request short column names. Prefer explicit SQL aliases. |

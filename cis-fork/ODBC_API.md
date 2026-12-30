@@ -8,6 +8,54 @@ Applications can also use ODBC 2.x and 3.0 modes. Query `SQLGetFunctions`
 and `SQLGetInfo` through the actual driver manager. Check behavior on the
 chosen connection before relying on optional features.
 
+## Identify a loaded driver
+
+Requires a packaged build with [driver identification](../docs/PLATFORMS.md#feature-requirements).
+Run this direct query on the **same ODBC connection** the application
+uses. No table or write access is required.
+
+~~~sql
+SELECT cis_driver_version() AS package_version,
+       cis_driver_revision() AS source_commit,
+       sqlite_version() AS engine_version;
+~~~
+
+The first value includes any alpha, RC or test suffix. The second is the
+source commit recorded at build time. A source archive without Git metadata
+returns SQL NULL for a missing revision. Unpackaged builds can also lack
+the package version. These values are descriptive. Verify the package
+against its checksums and build record before trusting it. A locally
+modified tree can have the same commit as a clean build.
+
+The driver registers these functions for direct use only. A stored view
+or trigger cannot call them. A standalone SQLite shell, an earlier driver
+or another provider may report **no such function**. Inspect
+`SQL_DRIVER_NAME`, the client architecture, DSN, manager and installed
+package before assuming which DLL or shared library was loaded.
+
+| Interface | Meaning |
+| --- | --- |
+| `SQL_DRIVER_VER` | Numeric package major, minor and patch in [ODBC format](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function) with two, two and four digits. Pre-release and stable builds can share this number. |
+| `SQL_DRIVER_ODBC_VER` | Supported ODBC interface level. |
+| `SQL_DBMS_VER` | SQLite engine version formatted for ODBC. |
+| `SQL_DM_VER` | Driver manager version, when available through the manager. |
+
+**Upgrade compatibility.** Older packages returned `0.99991`.
+Clients that check that exact string or compare the old minor number
+may reject the new format. Set **Advanced → Report version 0.99991**
+on a dedicated Windows DSN, add `LegacyDriverVer=1` to a Unix DSN or
+use the following string for one connection.
+
+~~~text
+DSN=CISDemo;LegacyDriverVer=1;
+~~~
+
+`LegacyDriverVer=0` explicitly requests the current numeric format.
+A string value takes precedence over the DSN. SQLConnect reads the
+saved setting. Reconnect after changes. This switch affects only
+`SQL_DRIVER_VER`. SQL build functions always report the loaded build.
+Use a fresh string to follow later changes to a DSN.
+
 ## Transactions and results
 
 - With autocommit enabled, successful commands can commit independently.

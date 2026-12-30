@@ -291,6 +291,14 @@ static struct dl_sqlite3_funcs {
 #define DRIVER_VER_INFO "0.0"
 #endif
 
+/* Package builders supply the version separately from upstream VERSION.
+ * A raw source build has no package provenance to report. */
+#ifndef CIS_ODBC_VERSION
+#define CIS_ODBC_VERSION DRIVER_VER_INFO
+#define CIS_DRIVER_VERSION NULL
+#define CIS_DRIVER_REVISION NULL
+#endif
+
 #ifndef COLATTRIBUTE_LAST_ARG_TYPE
 #ifdef _WIN64
 #define COLATTRIBUTE_LAST_ARG_TYPE SQLLEN *
@@ -6232,6 +6240,15 @@ odbc_user(sqlite3_context *ctx, int argc, sqlite3_value **args)
     sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
 }
 
+static void
+odbc_build_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
+{
+    (void)argc;
+    (void)args;
+    /* sqlite3_result_text returns SQL NULL for a missing build field. */
+    sqlite3_result_text(ctx, sqlite3_user_data(ctx), -1, SQLITE_STATIC);
+}
+
 static int
 register_odbc_system(DBC *d)
 {
@@ -6240,6 +6257,12 @@ register_odbc_system(DBC *d)
 #ifdef SQLITE_DIRECTONLY
     flags |= SQLITE_DIRECTONLY;
 #endif
+    rc = sqlite3_create_function(d->sqlite, "cis_driver_version", 0, flags,
+                                 (void *)CIS_DRIVER_VERSION, odbc_build_string, 0, 0);
+    if (rc != SQLITE_OK) return rc;
+    rc = sqlite3_create_function(d->sqlite, "cis_driver_revision", 0, flags,
+                                 (void *)CIS_DRIVER_REVISION, odbc_build_string, 0, 0);
+    if (rc != SQLITE_OK) return rc;
     rc = sqlite3_create_function(d->sqlite, "cis_db", 0, flags, d, odbc_database, 0, 0);
     if (rc != SQLITE_OK) return rc;
     return sqlite3_create_function(d->sqlite, "cis_user", 0, SQLITE_UTF8, d, odbc_user, 0, 0);
@@ -22683,7 +22706,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #endif
         return info_text(d, dest, valMax, valLen, wide, drvname);
     case SQL_DRIVER_VER:
-        return info_text(d, dest, valMax, valLen, wide, DRIVER_VER_INFO);
+        return info_text(d, dest, valMax, valLen, wide,
+                         d->legacy_driver_ver ? DRIVER_VER_INFO : CIS_ODBC_VERSION);
     case SQL_FETCH_DIRECTION:
 	*((SQLUINTEGER *) val) = SQL_FD_FETCH_NEXT | SQL_FD_FETCH_FIRST |
 	    SQL_FD_FETCH_LAST | SQL_FD_FETCH_PRIOR | SQL_FD_FETCH_ABSOLUTE |
@@ -24908,6 +24932,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char seconds[32];
     char exactdec[32] = "";
     char bigtext[32] = "";
+    char legacyver[32] = "";
     char decimals[32] = "";
     char checkvalues[32] = "";
     char exact_shadow[32] = "";
@@ -24988,6 +25013,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
     getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
     getdsnattr(buf, "BigIntAsText", bigtext, sizeof(bigtext));
+    getdsnattr(buf, "LegacyDriverVer", legacyver, sizeof(legacyver));
     getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     getdsnattr(buf, "ExactShadowTables", exact_shadow, sizeof(exact_shadow));
@@ -25053,6 +25079,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #endif
     SQLGetPrivateProfileString(buf, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
     SQLGetPrivateProfileString(buf, "BigIntAsText", "0", bigtext, sizeof(bigtext), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "LegacyDriverVer", "0", legacyver, sizeof(legacyver), ODBC_INI);
     SQLGetPrivateProfileString(buf, "DecimalTypes", "0", decimals, sizeof(decimals), ODBC_INI);
     SQLGetPrivateProfileString(buf, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     SQLGetPrivateProfileString(buf, "ExactShadowTables", "0", exact_shadow, sizeof(exact_shadow), ODBC_INI);
@@ -25145,6 +25172,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SetTraceFile(d, tracef);
     d->exact_binary_decimal = multi_enabled(exactdec);
     d->bigint_as_text = multi_enabled(bigtext);
+    d->legacy_driver_ver = multi_enabled(legacyver);
     d->decimal_types = multi_enabled(decimals);
     d->check_cursor_values = multi_enabled(checkvalues);
     d->exact_shadow = multi_enabled(exact_shadow);
@@ -25386,7 +25414,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     char seconds[32];
     char exactdec[32] = "";
     char bigtext[32] = "";
-    int bigtext_supplied;
+    char legacyver[32] = "";
+    int bigtext_supplied, legacyver_supplied;
     char decimals[32] = "";
     int decimals_supplied;
     char checkvalues[32] = "";
@@ -25488,6 +25517,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
     getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
     bigtext_supplied = getdsnattr(buf, "BigIntAsText", bigtext, sizeof(bigtext));
+    legacyver_supplied = getdsnattr(buf, "LegacyDriverVer", legacyver, sizeof(legacyver));
     decimals_supplied = getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     checkvalues_supplied = getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     exact_shadow_supplied = getdsnattr(buf, "ExactShadowTables", exact_shadow, sizeof(exact_shadow));
@@ -25502,6 +25532,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !exactdec[0])
         SQLGetPrivateProfileString(dsn, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
+    if (dsn[0] && !legacyver_supplied)
+        SQLGetPrivateProfileString(dsn, "LegacyDriverVer", "0", legacyver, sizeof(legacyver), ODBC_INI);
     if (dsn[0] && !bigtext[0])
         SQLGetPrivateProfileString(dsn, "BigIntAsText", "0", bigtext, sizeof(bigtext), ODBC_INI);
     if (dsn[0] && !decimals[0])
@@ -25529,6 +25561,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 #endif
     d->exact_binary_decimal = multi_enabled(exactdec);
     d->bigint_as_text = multi_enabled(bigtext);
+    d->legacy_driver_ver = multi_enabled(legacyver);
     d->decimal_types = multi_enabled(decimals);
     d->check_cursor_values = multi_enabled(checkvalues);
     d->exact_shadow = multi_enabled(exact_shadow);
@@ -25719,6 +25752,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"StepAPI", sflag},
             {"MultiStatements", d->multi_sql ? "1" : "0"},
             {"ExactBinaryDecimal", d->exact_binary_decimal ? "1" : "0"},
+            {"LegacyDriverVer", legacyver_supplied ? (d->legacy_driver_ver ? "1" : "0") : NULL},
             {"BigIntAsText", bigtext_supplied ? (d->bigint_as_text ? "1" : "0") : NULL},
             {"DecimalTypes", decimals_supplied ? (d->decimal_types ? "1" : "0") : NULL},
             {"CheckCursorValues", checkvalues_supplied ? (d->check_cursor_values ? "1" : "0") : NULL},
@@ -33663,7 +33697,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_INCREMENTAL_BLOB   41
 #define KEY_STRICT_OEMCP       42
 #define KEY_UNICODESEARCH_NFC  43
-#define NUMOFKEYS              44
+#define KEY_LEGACY_VER         44
+#define NUMOFKEYS              45
 
 typedef struct {
     BOOL supplied;
@@ -33708,6 +33743,7 @@ static struct {
     { "StepAPI", KEY_STEPAPI },
     { "ExactBinaryDecimal", KEY_EXACT_DECIMAL },
     { "BigIntAsText", KEY_BIGINT_TEXT },
+    { "LegacyDriverVer", KEY_LEGACY_VER },
     { "DecimalTypes", KEY_DECIMAL_TYPES },
     { "CheckCursorValues", KEY_CURSOR_VALUES },
     { "ExactShadowTables", KEY_EXACT_SHADOW },
@@ -34125,6 +34161,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_EXACT_DECIMAL].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ExactBinaryDecimal",
                              multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_LEGACY_VER].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "LegacyDriverVer",
+                             multi_enabled(setupdlg->attr[KEY_LEGACY_VER].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_BIGINT_TEXT].supplied) &&
         !WriteVerifiedOption(parent, dsn, "BigIntAsText",
                              multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr) ? "1" : "0")) return FALSE;
@@ -34340,6 +34379,9 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_EXACT_DECIMAL].supplied)
         SQLGetPrivateProfileString(dsn, "ExactBinaryDecimal", "0", setupdlg->attr[KEY_EXACT_DECIMAL].attr,
                                    sizeof(setupdlg->attr[KEY_EXACT_DECIMAL].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_LEGACY_VER].supplied)
+        SQLGetPrivateProfileString(dsn, "LegacyDriverVer", "0", setupdlg->attr[KEY_LEGACY_VER].attr,
+                                   sizeof(setupdlg->attr[KEY_LEGACY_VER].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_BIGINT_TEXT].supplied)
         SQLGetPrivateProfileString(dsn, "BigIntAsText", "0", setupdlg->attr[KEY_BIGINT_TEXT].attr,
                                    sizeof(setupdlg->attr[KEY_BIGINT_TEXT].attr), ODBC_INI);
@@ -34966,6 +35008,7 @@ static const struct {
     { IDC_JOURNAL, PAGE_ADVANCED, CIS_T_HELP_JOURNAL },
     { IDC_SYNCPTEXT, PAGE_ADVANCED, CIS_T_EMPTY },
     { IDC_SYNCP, PAGE_ADVANCED, CIS_T_HELP_SYNCP },
+    { IDC_LEGACY_VER, PAGE_ADVANCED, CIS_T_HELP_LEGACY_VER },
     { IDC_SHORTNAM, PAGE_ADVANCED, CIS_T_HELP_SHORTNAM },
     { IDC_LONGNAM, PAGE_ADVANCED, CIS_T_HELP_LONGNAM },
     { IDC_JDCONV, PAGE_ADVANCED, CIS_T_HELP_JDCONV },
@@ -35131,6 +35174,7 @@ LocalizeControls(HWND dialog)
         { IDC_ADVISORY_RO, CIS_T_LABEL_ADVISORY_RO },
         { IDC_IGNORE_CONNECTION_RO, CIS_T_LABEL_IGNORE_CONNECTION_RO },
         { IDC_SYNCPTEXT, CIS_T_LABEL_SYNCPTEXT },
+        { IDC_LEGACY_VER, CIS_T_LABEL_LEGACY_VER },
         { IDC_SHORTNAM, CIS_T_LABEL_SHORTNAM },
         { IDC_LONGNAM, CIS_T_LABEL_LONGNAM },
         { IDC_JDCONV, CIS_T_LABEL_JDCONV },
@@ -36371,6 +36415,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
         CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
         CheckDlgButton(hdlg, IDC_BIGINT_TEXT, multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr));
+        CheckDlgButton(hdlg, IDC_LEGACY_VER, multi_enabled(setupdlg->attr[KEY_LEGACY_VER].attr));
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_EXACT_SHADOW, multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr));
@@ -36563,6 +36608,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    }
             strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_BIGINT_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_BIGINT_TEXT) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_LEGACY_VER].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_VER) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_EXACT_SHADOW].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_SHADOW) == BST_CHECKED ? "1" : "0");
@@ -36744,6 +36790,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
         CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
         CheckDlgButton(hdlg, IDC_BIGINT_TEXT, multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr));
+        CheckDlgButton(hdlg, IDC_LEGACY_VER, multi_enabled(setupdlg->attr[KEY_LEGACY_VER].attr));
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_EXACT_SHADOW, multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr));
@@ -36849,6 +36896,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    }
             strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_BIGINT_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_BIGINT_TEXT) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_LEGACY_VER].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_VER) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_EXACT_SHADOW].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_SHADOW) == BST_CHECKED ? "1" : "0");
@@ -37063,6 +37111,8 @@ retry:
             {"StepAPI", setupdlg->attr[KEY_STEPAPI].attr},
             {"MultiStatements", multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr) ? "1" : "0"},
             {"ExactBinaryDecimal", multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr) ? "1" : "0"},
+            {"LegacyDriverVer", prompt || setupdlg->attr[KEY_LEGACY_VER].supplied ?
+                (multi_enabled(setupdlg->attr[KEY_LEGACY_VER].attr) ? "1" : "0") : NULL},
             /* Replaying a DSN must pick up later changes to its column policy. */
             {"BigIntAsText", prompt || setupdlg->attr[KEY_BIGINT_TEXT].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr) ? "1" : "0") : NULL},
@@ -37140,6 +37190,7 @@ retry:
     }
     d->exact_binary_decimal = multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr);
     d->bigint_as_text = multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr);
+    d->legacy_driver_ver = multi_enabled(setupdlg->attr[KEY_LEGACY_VER].attr);
     d->decimal_types = multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr);
     d->check_cursor_values = multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr);
     d->exact_shadow = multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr);
