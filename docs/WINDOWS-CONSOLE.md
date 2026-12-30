@@ -212,3 +212,10 @@ text at `0x3` with `.prompt --no-color` and working colors at `0x7`.
 All three runs returned the same row. The test restored `0x3` without
 changing the registry. To repeat it, use the
 [three-way prompt test](../cis-fork/tests/README.md#sqlite-shell-prompts).
+
+In the [Alpha.2 native check](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight),
+the x86 and x64 shells showed readable colors from PowerShell and
+Command Prompt. The PowerShell comparison started with VT off. Both
+executables restored the original mode after normal exit and after
+a deliberate SQL error. Before an upgrade, exit SQLite and close
+any [terminal opened in the installation folder](TROUBLESHOOTING.md#find-a-windows-lock).

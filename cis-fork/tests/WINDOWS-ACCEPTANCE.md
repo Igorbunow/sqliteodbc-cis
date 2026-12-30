@@ -111,9 +111,10 @@ SQL error cases and `0x7` after the inherited VT case. Exit 1 was
 expected only for the SQL error. The PowerShell screenshots show
 colored prompts in A and C, plain prompts in B and `42|OK` in all
 three cases on both architectures. No raw escape codes were visible.
-A separate x64 Command Prompt screenshot also shows a readable
-colored prompt. That window started in the installed x64 folder.
-Close it before the next removal, even after exiting SQLite.
+Separate Command Prompt screenshots show the colored transient
+database banner and prompt for both x64 and x86. Each terminal
+started in its installed architecture folder. Close both windows
+before removal, even after exiting SQLite.
 
 An independent replay in a disposable 64-bit Wine prefix used the same
 two installers and checked both generated uninstallers by hash. The
