@@ -13,6 +13,35 @@ import zipfile
 SCRIPT = Path(__file__).resolve().parents[1] / "packaging" / "prepare-sqlite.py"
 
 
+def check_windows_series(info, profile="current", *, staged=False):
+    """Check packaged patch evidence without requiring GNU patch on the client."""
+    suffix = "" if profile == "current" else "-" + profile
+    pin = json.loads((SCRIPT.parent / f"sqlite-source{suffix}.json").read_bytes())
+    version = pin["version"]
+    folder = SCRIPT.parent / "patches/sqlite" / version
+    raw = (folder / "series.json").read_bytes()
+    series = json.loads(raw)
+    source = SCRIPT.parents[2] / "third_party" / ("sqlite" + suffix) / "shell.c"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    if (series["version"], series["profile"], series["target"], series["input_sha256"]) != (
+            version, profile, "windows", digest) or digest != pin["files_sha256"]["shell.c"]:
+        raise ValueError("Wrong shell input or patch series")
+    expected = [f"sqlite_patch_series={version}/{profile}/windows {hashlib.sha256(raw).hexdigest()}"]
+    if not series["patches"]:
+        expected.append("sqlite_patches=none")
+    for i, item in enumerate(series["patches"], 1):
+        name = item["file"]
+        patch_hash = hashlib.sha256((folder / name).read_bytes()).hexdigest()
+        if patch_hash != item["sha256"]:
+            raise ValueError("Changed patch")
+        digest = item["output_sha256"]
+        expected.append(f"sqlite_patch_{i}={name} {patch_hash} shell.c={digest}")
+    if [line for line in info if line.startswith("sqlite_patch")] != expected:
+        raise ValueError("Wrong packaged SQLite patch evidence")
+    if staged and [line for line in info if line.endswith("  shell.c")] != [f"{digest}  shell.c"]:
+        raise ValueError("Unexpected staged shell.c")
+
+
 class SourcesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -96,8 +125,15 @@ class SourcesTest(unittest.TestCase):
         for profile, suffix in [("current", ""), ("windows-xp", "-windows-xp")]:
             dest = self.out / profile
             vendor = SCRIPT.parents[2] / ("third_party/sqlite" + suffix)
-            subprocess.run([sys.executable, "-B", SCRIPT, "bundled", "--profile", profile,
-                            "--windows", "--output", dest], check=True, stdout=subprocess.PIPE)
+            proc = subprocess.run([sys.executable, "-B", SCRIPT, "bundled", "--profile", profile,
+                                   "--windows", "--output", dest], check=True, stdout=subprocess.PIPE)
+            sha = hashlib.sha256((dest / "shell.c").read_bytes()).hexdigest()
+            info = [line for line in proc.stdout.decode().splitlines() if line.startswith("sqlite_patch")]
+            check_windows_series(info + [sha + "  shell.c"], profile, staged=True)
+            with self.assertRaises(ValueError):
+                check_windows_series(info[:-1], profile)
+            with self.assertRaises(ValueError):
+                check_windows_series(info + ["wrong  shell.c"], profile, staged=True)
             for name in self.data:
                 same = (dest / name).read_bytes() == (vendor / name).read_bytes()
                 self.assertEqual(same, profile != "current" or name != "shell.c")

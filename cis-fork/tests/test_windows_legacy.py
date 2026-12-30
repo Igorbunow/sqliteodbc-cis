@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import zipfile
 
+from test_sqlite_sources import check_windows_series
 from test_engine_features import require
 from test_odbc_inventory import EXPORTS
 from test_windows_xp import ROOT, SOURCE, FILES, DOCS, NEW_API
@@ -85,7 +86,9 @@ def verify(folder, tree='clean'):
         z.extractall(tmp)
         pkg = Path(tmp) / name
         manifest(pkg, files)
-        info = set((pkg / 'build-info.txt').read_text().splitlines())
+        lines = (pkg / 'build-info.txt').read_text().splitlines()
+        check_windows_series(lines, 'windows-xp')
+        info = set(lines)
         require({f'package={version}', f'commit={commit}', f'tree={tree}', 'target=windows-legacy-x86',
                  'mode=experimental', 'sqlite_source=bundled', 'sqlite_profile=windows-xp',
                  'sqlite_version=3.53.4', 'authenticode=unsigned'} <= info, 'Wrong identity')

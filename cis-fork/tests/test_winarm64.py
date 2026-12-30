@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from test_sqlite_sources import check_windows_series
 from test_engine_features import VERSION, digest, require
 from test_odbc_inventory import EXPORTS
 from test_win32_abi import PROBE, case
@@ -50,14 +51,14 @@ def manifest(package, commit):
             'Checksum mismatch')
     version = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
     info = (package / 'build-info.txt').read_text(encoding='ascii').splitlines()
+    check_windows_series(info, staged=True)
     require(re.fullmatch('[0-9a-f]{40}', commit), 'Expected full source revision')
     for field in ('tree=clean', 'target=windows-arm64', 'mode=local', 'sqlite_source=bundled',
                   'compiler_target=aarch64-w64-windows-gnu', 'authenticode=unsigned',
                   f'package={version}', f'commit={commit}'):
         key = field.split('=')[0] + '='
         require([line for line in info if line.startswith(key)] == [field], f'Expected {field}')
-    for source in (ROOT / 'cis-fork/packaging/sqlite-features.rsp', ROOT / 'third_party/sqlite/sqlite3.c',
-                   ROOT / 'third_party/sqlite/shell.c'):
+    for source in (ROOT / 'cis-fork/packaging/sqlite-features.rsp', ROOT / 'third_party/sqlite/sqlite3.c'):
         require(f'{digest(source)}  {source.name}' in info, f'Unexpected input {source.name}')
     for name in (DLL, CLI, DBC, GUI):
         machine(package / name)

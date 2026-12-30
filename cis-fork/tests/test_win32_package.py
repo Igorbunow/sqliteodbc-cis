@@ -6,6 +6,7 @@ import re
 import struct
 import subprocess
 
+from test_sqlite_sources import check_windows_series
 from test_odbc_inventory import EXPORTS
 from test_port_libraries import check_exports
 from test_engine_features import VERSION, digest, require
@@ -90,13 +91,14 @@ def main():
     package = args.package.resolve(strict=True)
     manifest(package)
     info = (package / 'build-info.txt').read_text(encoding='ascii').splitlines()
+    check_windows_series(info, staged=True)
     fields = ['target=windows-x86', 'mode=local', 'sqlite_source=bundled', f'package={PACKAGE}',
               'compiler_target=i686-w64-mingw32', 'authenticode=unsigned']
     if args.commit:
         fields.extend(['tree=clean', f'commit={args.commit}'])
     for field in fields:
         require(field in info, f'Missing {field}')
-    for source in (ROOT / 'cis-fork/packaging/sqlite-features.rsp', SOURCE / 'sqlite3.c', SOURCE / 'shell.c'):
+    for source in (ROOT / 'cis-fork/packaging/sqlite-features.rsp', SOURCE / 'sqlite3.c'):
         require(f'{digest(source)}  {source.name}' in info, f'Unexpected source {source.name}')
     names = check_pe(package / DLL, True)
     check_pe(package / CLI, False)

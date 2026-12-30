@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import zipfile
 
+from test_sqlite_sources import check_windows_series
 from test_engine_features import require
 from test_win32_package import check_pe, resource, resources
 
@@ -77,7 +78,9 @@ def main():
             z.extractall(base)
         pkg = base / name
         check(pkg, portable)
-        info = set((pkg / 'build-info.txt').read_text().splitlines())
+        lines = (pkg / 'build-info.txt').read_text().splitlines()
+        check_windows_series(lines, 'windows-xp')
+        info = set(lines)
         require({f'package={version}', f'commit={commit}', f'tree={args.tree}', 'target=windows-xp-x86-x64',
                  'mode=experimental', 'sqlite_source=bundled', 'sqlite_profile=windows-xp',
                  'sqlite_version=3.53.4', 'authenticode=unsigned'} <= info, 'Wrong XP identity')

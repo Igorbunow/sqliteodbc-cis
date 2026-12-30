@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 import test_winarm64
+from test_sqlite_sources import check_windows_series
 from test_engine_features import digest, require
 from test_win32_package import PACKAGE, ROOT, check_language_imports, check_pe, resources
 
@@ -47,6 +48,7 @@ def check(package, commit, *, mode='local', signing='unsigned'):
     require(sorted(entries) == sorted(f'{digest(package / name)}  {name}' for name in FILES),
             'Package checksum mismatch')
     info = (package / 'build-info.txt').read_text(encoding='ascii').splitlines()
+    check_windows_series(info)
     expected = {f'package={PACKAGE}', f'mode={mode}', f'commit={commit}', 'tree=clean',
                 'sqlite_source=bundled', f'authenticode={signing}', 'target=windows-x86-x64-arm64'}
     require(re.fullmatch('[0-9a-f]{40}', commit) and expected <= set(info), 'Wrong build identity')
