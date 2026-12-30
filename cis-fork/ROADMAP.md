@@ -23,8 +23,21 @@ Start with the [0.13.0 plan](#plan-for-0130) or the
 **Goal.** Help any SQLite ODBC user identify the driver a client actually
 loaded, reproduce a problem with disposable data and verify an upgrade or
 rollback. The [0.12.0 results](#stable-0120-handoff) are the baseline.
-Begin with documentation. The first alpha covers steps 1 and 2. The
-second adds steps 3 and 4 and the [Windows shell fix](#alpha2-windows-sqlite-shell) before the full RC run.
+The driver and SQLite shell are unchanged in Alpha.3. The immediate
+acceptance target is a full Windows upgrade, rollback and return using
+the [same disposable User DSN](tests/WINDOWS-TRANSITIONS.md).
+
+| Milestone | Delivered | Still to verify |
+| --- | --- | --- |
+| Alpha.1, steps 1 and 2 | [Getting started with CAD](../docs/CAD.md), driver identification and the compatibility switch on [Linux](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries) | Investigate the separate Wine ANSI timeout. |
+| Alpha.2, step 3 and [shell fixes](#alpha2-windows-sqlite-shell) | [Diagnostic probe](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe) and versioned SQLite patches. The Alpha.2.1 qualification build passed [ten Linux startup checks](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha21-package-startup) and the [installed Windows console checks](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha21-combined-package). | The native upgrade was one-way. Step 4 moved to Alpha.3. |
+| Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | Run the full cycle on native Windows. Compare all four reads and close the runtime checks on the final installation. |
+
+The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
+left a DSN list mismatch with no confirmed cause. Keep it separate from
+an uninterrupted cycle. After the cycle, prioritize the [compatibility investigations](#compatibility-investigations)
+and keep the [RC matrix](#platform-and-release-decisions) separate from
+these targeted checks.
 
 ### Start with the reader
 
@@ -82,21 +95,23 @@ locale's column names independently of existing value tests.
    A probe describes its own process. Use the SQL query inside another
    application to identify that application's connection.
 
-4. **Prepare upgrade tests without editing scripts for each release.**
-   Replace hard-coded package pairs in [the Windows controller](tests/transition_windows.py)
-   with a manifest generated from verified previous and candidate packages.
-   Pin both installers, installed DLLs, uninstallers, selected components,
-   scripts and fixtures. Check the manifest against an independently
-   trusted digest before UAC. Reject a missing rollback package, wrong
-   architecture or changed file. Replay a recorded transition offline,
-   then exercise upgrade and rollback on Windows with a temporary DSN.
-   Keep previous logs and prove the DSN and database survived both steps.
+4. **Verify a Windows upgrade and rollback.** The
+   [package pair procedure](tests/WINDOWS-TRANSITIONS.md) derives inputs
+   from two trial installations. A separate digest pins both installers,
+   installed DLLs, uninstallers, selected components, scripts and fixtures.
+   Reject missing recovery inputs, wrong architectures and changed files
+   before removal. Keep both access levels in offline replay. On Windows,
+   require one uninterrupted cycle with unchanged DSN settings, database
+   hash and exact marker value, followed by DSN cleanup and regression
+   tests. Preserve earlier logs. An interrupted run or a setup retry
+   cannot establish continuity.
 
 ### Alpha.2 Windows SQLite shell
 
 The [Windows build series](../docs/BUILDING.md#windows-cli-patch-series)
-and prompt checks implement the following requirements. Native rendering
-needs a separate comparison in a real console.
+and prompt checks implement the following requirements. The [native keyboard runs](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha21-combined-package)
+confirmed single prompts and correct command output on x86 and x64.
+Keep console rendering separate from redirected output in future runs.
 
 Keep the upstream SQLite archives and checked-in amalgamations pristine.
 Ship local changes as ordered patches under

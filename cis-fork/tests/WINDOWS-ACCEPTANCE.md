@@ -7,8 +7,57 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.13.0-alpha.3 package pair
+
+The [pair procedure](WINDOWS-TRANSITIONS.md) was exercised on Debian
+with an isolated Wine x64 prefix and x86 support. Both local installers
+used bundled SQLite and an unsigned NSIS bootstrap. The candidate came
+from clean signed commit `1cdb48d5ed24deb862ca362e77c46eb2ff530140`.
+The previous [Alpha.2.1 package](#windows-0130-alpha21-combined-package)
+came from `e7758bab1fd85bb08b11d13c0c0640df01fbd7a6`.
+
+| Input | SHA-256 |
+| --- | --- |
+| Previous package index | `f70edf6b03a5ab88dfc613fc83df20b789c11556b09931e21c1b03ce648cf68b` |
+| Candidate package index | `831db2320482fe788dddd5f11de878484644eb7e65828267b753f749d27c6044` |
+| Candidate x64 DLL | `985f0498f4a410c9ba4874499dc5092545567ed9aaa189510716124076c61eef` |
+| Candidate x86 DLL | `17460a4e1a52fdb892ed60b728e9c2307fe47647fc4cd9562d8fceb656b13cc0` |
+| Launcher | `24efe7701ac8afe60b8f4649bfa158132f9f00d4f5fb2bb663dafb4edf2ab2d3` |
+| Transition plan | `9ced8b38f16d7f32b91e908efb0d283514d55f8f4eb0c910d28017ca39d1e6e9` |
+
+- The package check covered 15 native binaries and six shared documents.
+  Both SQLite shell patches were applied to a build copy. ARM64 had
+  static checks only.
+- The Wine installer suite passed version checks on both architectures,
+  changes to installed components, both removal orders, refusal of an
+  interrupted removal, rollback on a locked file and successful removal
+  after releasing the file. Snapshot creation, publication and rollback
+  passed across x86 and x64.
+- A separate Wine trial used real silent setup and removal operations.
+  The sequence was Alpha.2.1 → Alpha.3 → Alpha.2.1 → Alpha.3.
+  The same x64 User DSN returned `9007199254740993` on all four
+  read-only `SQLConnectW` opens with the expected DLL loaded. Its
+  registry values, list entry and database SHA-256 stayed unchanged.
+  The trial compared all 16 installed payloads with each package,
+  captured both generated uninstallers and confirmed their hashes on
+  reinstallation. Both candidate CLIs passed terminal input (nine
+  single prompts each, including three empty lines), multiline SQL,
+  Unicode and redirected output. This trial did not exercise UAC.
+- Offline replay passed for the earlier Alpha.2 to Alpha.2.1 pair and
+  this pair. For each pair the controller exercised 42 combinations,
+  including normal and elevated accounts, missing registration, an
+  already installed target, recovery, both real 17-file trees and
+  failure injection. A missing or extra file, changed DLL, changed
+  uninstaller or incorrect component selection stopped removal. A
+  changed DSN or database after removal stopped setup. Registry, wizards
+  and connection calls were simulated in replay.
+- **Pending on Windows.** Run the full cycle, including UAC where
+  applicable, check the same User DSN and database throughout, and
+  complete the suite on the final candidate. Keep the
+  [earlier interrupted run](#alpha2-upgrade-preflight) separate.
 
 ## Windows 0.13.0-alpha.2.1 combined package
 
