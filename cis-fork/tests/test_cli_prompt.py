@@ -47,8 +47,10 @@ def probe(command, windows_vt=False):
     check(escape == normal, '-escape off changed the prompt')
     if windows_vt:
         check(normal == plain, 'Windows redirected prompt should be plain')
+        # The transient database warning itself requires argc==1.
         banner = run(command, interactive, transient=True)
-        check(b'transient in-memory' in banner and b'\x1b[' not in banner, 'Redirected banner')
+        check(b'SQLite version ' in banner and b'42|OK' in banner and b'\x1b[' not in banner,
+              'Redirected banner')
         again = run(command, interactive + ['-cmd', '.prompt --color'], no_color=True)
         check(again == plain, 'Color override leaked to a pipe')
         custom = run(command, interactive + ['-cmd', '.prompt "CUSTOM> " "MORE> "'])

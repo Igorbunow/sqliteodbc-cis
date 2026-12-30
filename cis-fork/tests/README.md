@@ -80,7 +80,7 @@ shows the same synthetic query in three modes.
 
 For the current Windows CLI since 0.13.0-alpha.2 add `--windows-vt`.
 This requires plain redirected output even for `-interactive` and
-`.prompt --color`, and verifies the transient banner and custom prompts.
+`.prompt --color`, and verifies the redirected startup banner and custom prompts.
 With `--console` it starts A and B with VT off, checks mode restoration
 after each child, includes a deliberately invalid query with exit 1,
 and starts C with VT on if supported. Expect readable text throughout,
