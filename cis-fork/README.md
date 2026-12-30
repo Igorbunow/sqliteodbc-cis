@@ -99,7 +99,8 @@ when a profile specifies an absolute driver path.
    the 64-bit build is preferred unless **Prefer x86** is checked. Only one tool
    directory is appended per selected scope. Earlier commands with the
    same name keep precedence. Open a new terminal and check
-   `where.exe sqlite3` or `where.exe cis-dbc`.
+   `where.exe sqlite3` or `where.exe cis-dbc`. For literal `[1;32m` in the
+   SQLite shell, see [plain prompts](../docs/TROUBLESHOOTING.md#sqlite-prompt-shows-color-codes).
 6. Reopen setup to add components to the same version. To remove them,
    open **SQLite3 ODBC CIS fork** in Installed apps. Check only what
    you want to remove. Tools apply to every installed architecture.

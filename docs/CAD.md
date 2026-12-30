@@ -24,14 +24,22 @@ unique names throughout. Do not overwrite a DSN or design.
 
 Start the shell for **one** database. Replace the executable path with
 your own and keep the quotes. The example assumes your working directory
-is the empty folder.
+is the empty folder. The command selects plain prompts and pipe-separated
+rows. For an older shell whose `.help prompt` lacks `--no-color`, omit
+`-cmd '.prompt --no-color'`.
 
 ~~~powershell
-& 'C:\path\to\sqlite3.exe' .\capture.db
+& 'C:\path\to\sqlite3.exe' -noinit -bail -list -noheader -cmd '.prompt --no-color' .\capture.db
 ~~~
 
-For Altium use `.\altium.db` instead. Paste the corresponding SQL at
-the `sqlite>` prompt. A graphical SQLite editor works too. Create the
+For Altium use `.\altium.db` instead. The prompt may include the filename
+and end in `->`. If [color codes appear](TROUBLESHOOTING.md#sqlite-prompt-shows-color-codes),
+enter `.prompt --no-color` on a line by itself. Check `.databases` for
+the intended path and `.tables` for an empty table list. If the demo
+table already exists, verify the rows before continuing. Run each SQL
+block only once, without copying the prompt.
+
+A graphical SQLite editor works too. Create the
 empty database, execute the SQL as a script and commit the changes.
 The examples deliberately use ASCII so that code pages do not affect
 this first check.
@@ -158,8 +166,8 @@ For non-ASCII data continue with the [single-catalog test](../cis-fork/tests/CAP
 2. Select **Use Connection String**, enter
    `Provider=MSDASQL;DSN=DemoAltium;` and click **Connect**.
 3. Enable **Resistors** in the table list and select it. Choose
-   **Single key** and set both the database field and design parameter
-   to **PartNumber**. Save the DbLib.
+   **Field Settings → Single key lookup**. Set both **Database field**
+   and **Part parameter** to **PartNumber**. Save the DbLib.
 4. Open **Table Browser**. Check **R-010**, **R-047**, both PartValue
    values and both descriptions. Close and reopen the document, reconnect
    if necessary and compare the same rows. A missing model preview is

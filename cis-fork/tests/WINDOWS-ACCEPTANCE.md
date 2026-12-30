@@ -48,12 +48,56 @@ handle. The run also covered component changes, the CLI, cross-architecture
 snapshot rollback, locked files, refusal paths and complete removal.
 ARM64 had static checks only.
 
-**Open ANSI check.** In separate x86 and x64 processes, the manager's
+**Wine ANSI limitation.** In separate x86 and x64 processes, the manager's
 unsuffixed ANSI SQLGetInfo call for SQL_DRIVER_VER timed out after 8 seconds
 following a successful W call. This happened on each architecture with
 both the stable 0.12.0 DLL and the alpha DLL under Wine 10. The explicit
 SQLGetInfoA alias is a stub there. The comparison cannot establish the
-cause or predict the result on native Windows.
+cause of the timeout.
+
+### Native upgrade and version queries
+
+Run `20261230T060834.805031Z` upgraded the accepted 0.12.0 installation
+to the local alpha on Windows build 22622, x64 Python 3.14.11, ACP 1251
+and LCID 0x0419. Both architectures passed the native manager comparison.
+Each client tried W only, ANSI only and W followed by ANSI on the same
+connection. The lengths below exclude the terminator.
+
+| Installed package | SQL_DRIVER_VER | ANSI bytes | W bytes |
+| --- | --- | --- | --- |
+| 0.12.0 | `0.99991` | 7 | 14 |
+| 0.13.0-alpha.1 | `00.13.0000` | 10 | 20 |
+
+Both alpha clients passed the legacy override, reconnect and SQL build
+checks. The temporary User DSN and marker survived the upgrade. Both
+registry views and the installed files matched. All 38 runtime stages
+passed and 89 inputs were unchanged. The known manager diagnostic length
+exceptions stayed at 6, 9 and 42. The international suite and both ICU
+checks passed. The UI test restored the original language. English fallback
+on an unsupported display language remains open.
+
+The first two attempts stopped before removal because the station wrapper
+rejected an elevated PowerShell window. The revised wrapper logged a
+warning and preserved package checks. This run used administrator access
+and does not establish standard-user access. Recovery files were verified
+without performing a downgrade.
+
+### SQLite shell color investigation
+
+The initial x64 PowerShell session showed literal color codes in the
+prompt before entering the [manual CAD SQL](../../docs/CAD.md#create-the-table).
+In the supplied SQLite 3.55.0 `shell.c`, the Windows `wmain` branch
+that enables virtual terminal processing excludes `__MINGW32__`.
+Neither packaged x86 nor x64 shell imports `SetConsoleMode`.
+
+The [pipe test](README.md#sqlite-shell-prompts) passed on Linux amd64
+and under Wine 10 with the x86 and x64 Windows executables. Each default
+multiline run emitted ten ESC sequences. `NO_COLOR=1` and
+`-cmd '.prompt --no-color'` eliminated them. `-escape off` alone kept
+the same prompt and passed a raw control byte in the synthetic result.
+The x64 shell also produced the expected rows for both demo files under
+Wine, including the restart with an empty Capture file. Pipe tests
+establish what SQLite emits. Console rendering requires a native check.
 
 ### Repeat the manager probe on native Windows
 

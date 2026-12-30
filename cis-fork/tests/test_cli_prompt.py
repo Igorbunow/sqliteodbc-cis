@@ -1,0 +1,65 @@
+"""Check the packaged SQLite CLI's prompt separately from SQL value escaping."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+PLAIN = ['-cmd', '.prompt --no-color']
+QUERY = b"SELECT 40\n+2, 'OK';\n.quit\n"
+CONTROL = b"SELECT 'a'||char(1)||'b';\n.quit\n"
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def run(command, args, sql=QUERY, *, no_color=False, display=False):
+    env = os.environ.copy()
+    for name in ('NO_COLOR', 'SQLITE_PS1', 'SQLITE_PS2'):
+        env.pop(name, None)
+    if no_color:
+        env['NO_COLOR'] = '1'
+    with tempfile.TemporaryDirectory(prefix='cis-prompt-') as work:
+        env['SQLITE_HISTORY'] = 'history'
+        child = subprocess.run([*command, '-noinit', '-bail', '-list', '-noheader', *args, ':memory:'],
+                               input=sql, cwd=work, env=env, timeout=20, stderr=subprocess.PIPE,
+                               stdout=None if display else subprocess.PIPE)
+    check(child.returncode == 0, f'CLI exit {child.returncode}, stderr {child.stderr[:240]!r}')
+    return (child.stdout or b'').replace(b'\r\n', b'\n')
+
+
+def probe(command):
+    """Use only synthetic data. Keep raw control characters inside pipes."""
+    interactive = ['-interactive']
+    help_text = run(command, ['-batch'], b'.help prompt\n')
+    check(b'--no-color' in help_text, 'This shell lacks .prompt --no-color')
+    normal = run(command, interactive)
+    plain = run(command, interactive + PLAIN)
+    env = run(command, interactive, no_color=True)
+    escape = run(command, interactive + ['-escape', 'off'])
+    for out in (normal, plain, env, escape):
+        check(b'42|OK\n' in out, 'Wrong multiline query result')
+    check(b'\x1b[' not in plain and plain == env, 'Plain prompts differ or contain ESC')
+    check(escape == normal, '-escape off changed the prompt')
+    print('Default prompt ESC count', normal.count(b'\x1b['))
+    print('PASS plain main and continuation prompts, NO_COLOR and -escape off comparison')
+    changed = run(command, interactive, b'.prompt --no-color\n'+QUERY)
+    check(changed.endswith(plain.split(b'\n', 2)[-1]), 'In-session prompt change failed')
+    safe = run(command, interactive + PLAIN + ['-escape', 'ascii'], CONTROL)
+    raw = run(command, interactive + PLAIN + ['-escape', 'off'], CONTROL)
+    check(b'a^Ab' in safe and b'\x01' not in safe and b'a\x01b' in raw, 'SQL value escaping')
+    check(b'\x1b[' not in safe + raw, 'Color returned with explicit result escaping')
+    check(run(command, ['-batch']) == b'42|OK\n', 'Unexpected batch output')
+    print('PASS in-session change, result escaping and prompt-free batch output')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('sqlite', type=Path)
+    parser.add_argument('--wine', type=Path, help='Optional path to the matching Wine loader')
+    args = parser.parse_args()
+    prefix = [args.wine.resolve(strict=True)] if args.wine else []
+    probe([*prefix, args.sqlite.resolve(strict=True)])

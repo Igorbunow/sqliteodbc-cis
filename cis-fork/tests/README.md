@@ -40,6 +40,27 @@ Historical reports record failures, retries and machine-specific commands.
 Use the matching revision for a replay. Use a private directory, synthetic
 data and a reversible setup for any installation or registry experiment.
 
+## SQLite shell prompts
+
+Run [test_cli_prompt.py](test_cli_prompt.py) against a packaged CLI that
+lists `--no-color` in `.help prompt`. It needs no DSN. On Windows, use
+the path for each installed architecture.
+
+~~~powershell
+py -3-64 -I -B cis-fork\tests\test_cli_prompt.py 'C:\Program Files\SQLiteODBC-CIS\x64\sqlite3.exe'
+~~~
+
+~~~sh
+python3 -I -B cis-fork/tests/test_cli_prompt.py "$package/sqlite3"
+~~~
+
+On a configured Wine host, pass the Windows executable path and
+`--wine /path/to/loader`. The test isolates prompt variables, uses
+`:memory:` and captures the bytes of forced interactive and batch sessions.
+It checks startup and in-session color changes, a multiline query, and
+control characters in synthetic values. Raw output stays inside a pipe.
+Confirm rendering separately in the affected [terminal](../../docs/TROUBLESHOOTING.md#sqlite-prompt-shows-color-codes).
+
 ## Altium DbLib viewing
 
 The interactive [DbLib check](test_altium_plain.py) uses a disposable

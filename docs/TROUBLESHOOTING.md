@@ -9,6 +9,7 @@ file can behave differently through a different manager or binding.
 | Symptom | First check | Next step |
 | --- | --- | --- |
 | Driver absent or DSN unknown | Check the client process architecture, DSN scope and exact driver name. | [Windows registry views](../cis-fork/README.md#combined-windows-installer) or [Linux private configuration](../cis-fork/packaging/LINUX.md#private-installation-and-rollback) |
+| `[1;32m` or arrows around the SQLite prompt | At a fresh prompt run `.prompt --no-color`. | [Windows console colors and result escaping](#sqlite-prompt-shows-color-codes) |
 | Empty database or wrong tables | Confirm the absolute path. Set `NoCreat=1`. Check duplicate DSN names and cached connection strings. | Review [path overrides](../cis-fork/COMPATIBILITY.md#windows-dsn-connection-policies) and start a fresh process. |
 | Correct in SQLite, garbled in a client | Compare the original value with SQL_C_WCHAR, then SQL_C_CHAR. Check the manager, locale and active ANSI page. | [Text paths](../cis-fork/unicode/INTERNATIONAL.md#choosing-a-client-path) and [Capture display checks](../cis-fork/CAPTURE-LOCALES.md#identify-the-failing-view) |
 | Text contains literal question marks in storage | Check data before insertion and after an independent read. | Recover from an intact source. On Windows use wide binding or test `StrictOEMCP=1` with `OEMCP=1`. |
@@ -18,6 +19,52 @@ file can behave differently through a different manager or binding.
 | R-Tree initialization or schema discovery fails | Check whether `UnicodeSearch=1` is active. | Test an ordinary connection with `ReadOnly=1`. See [engine behavior](SQLITE.md). |
 | A packaged manager fix seems absent | A running application may already have loaded the system manager. | Restart through [cis-odbc](../cis-fork/packaging/LINUX.md#choosing-a-driver-manager). |
 | Setup reports a file in use | Close ODBC clients, administrators and command windows in that folder. | Use the [installer recovery steps](../cis-fork/README.md#combined-windows-installer). |
+
+## SQLite prompt shows color codes
+
+If the shell displays fragments such as `←[1;32m`, `[1;36m` or `[0m`
+around the SQLite version or filename, the terminal is printing the
+prompt's color instructions. This can happen before the first SQL
+statement. Leave the database, Windows code page and ODBC settings alone.
+
+**Already in SQLite?** At the start of a new command, enter the following
+line without a semicolon. The next prompt and SQL continuation lines
+should be plain. To restore colors, use `.prompt --color`.
+
+~~~text
+.prompt --no-color
+~~~
+
+**Starting from PowerShell?** Set the path to your installed shell.
+This example disables colors before the first prompt, skips the startup
+file and opens a disposable in-memory database.
+
+~~~powershell
+$sqlite = 'C:\Program Files\SQLiteODBC-CIS\x64\sqlite3.exe'
+& $sqlite -noinit -list -noheader -cmd '.prompt --no-color' ':memory:'
+~~~
+
+Enter `SELECT 40` on one line, then `+2, 'OK';` on the next. Expect
+`42|OK` and a fresh prompt. Exit with `.quit`. For a file, replace
+`':memory:'` with the quoted file path. Check `.databases` and `.tables`
+before resuming an interrupted [CAD example](CAD.md#create-the-table).
+
+- Check `.help prompt` for `--no-color`. Older shells with a plain prompt
+  can omit the entire `-cmd` pair. For a custom prompt set via
+  `SQLITE_PS1`, `SQLITE_PS2` or a startup file, use
+  `.prompt "sqlite> " "   ...> "` to choose literal prompts for this session.
+- Setting `NO_COLOR=1` in the shell's launch environment also disables
+  the default colors. For scripts, use `-batch` to omit prompts entirely.
+- **Keep result escaping enabled.** `-escape off` and `.mode --escape off`
+  allow raw control characters from SQL values through to the terminal.
+  They leave the prompt colors alone. Avoid these switches for untrusted data.
+
+If you want color, use a console that processes VT sequences. Windows
+uses the processed-output and virtual-terminal flags on the output
+handle. A shell built with MinGW can inherit a console with VT disabled.
+See the [SQLite CLI guide](https://www.sqlite.org/cli.html#customizing_the_prompt),
+[Windows output flags](https://learn.microsoft.com/en-us/windows/console/setconsolemode)
+and [reproduction test](../cis-fork/tests/README.md#sqlite-shell-prompts).
 
 ## Collect a diagnostic
 

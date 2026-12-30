@@ -58,8 +58,8 @@ the DBC and DbLib mapping screens before calling the walkthroughs verified.
    functions. Verify the answers against `build-info.txt` on packaged
    builds, including read-only connections, A/W and both StepAPI modes.
    Confirm that a stored view cannot invoke the functions. Use package
-   hashes and attestations for provenance. The [Windows checks](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity)
-   still need a native A/W comparison after a Wine ANSI timeout.
+   hashes and attestations for provenance. The [native Windows comparison](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries)
+   passed on x86 and x64. The Wine ANSI timeout remains open.
 
 3. **Make diagnosis reproducible outside the test lab.** Add a small
    example to [Troubleshooting](../docs/TROUBLESHOOTING.md) and a reusable
