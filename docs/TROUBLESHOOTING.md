@@ -59,12 +59,20 @@ before resuming an interrupted [CAD example](CAD.md#create-the-table).
   allow raw control characters from SQL values through to the terminal.
   They leave the prompt colors alone. Avoid these switches for untrusted data.
 
-If you want color, use a console that processes VT sequences. Windows
+To keep colors, follow the [Windows console guide](WINDOWS-CONSOLE.md)
+for a temporary launch from PowerShell or cmd.exe, a per-user default
+with rollback and an example for your own application. Windows
 uses the processed-output and virtual-terminal flags on the output
 handle. A shell built with MinGW can inherit a console with VT disabled.
-See the [SQLite CLI guide](https://www.sqlite.org/cli.html#customizing_the_prompt),
-[Windows output flags](https://learn.microsoft.com/en-us/windows/console/setconsolemode)
-and [reproduction test](../cis-fork/tests/README.md#sqlite-shell-prompts).
+In our [Windows test](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#sqlite-shell-color-investigation),
+the same query produced the same rows with raw color codes, plain text
+and working colors. Disabling prompt colors is sufficient for a readable
+session without changing the terminal. To compare the modes in your own
+console, run the [prompt test](../cis-fork/tests/README.md#sqlite-shell-prompts)
+with `--console`.
+
+See the [SQLite CLI guide](https://www.sqlite.org/cli.html#customizing_the_prompt)
+and [Windows output flags](https://learn.microsoft.com/en-us/windows/console/setconsolemode).
 
 ## Collect a diagnostic
 

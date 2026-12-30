@@ -59,7 +59,23 @@ On a configured Wine host, pass the Windows executable path and
 `:memory:` and captures the bytes of forced interactive and batch sessions.
 It checks startup and in-session color changes, a multiline query, and
 control characters in synthetic values. Raw output stays inside a pipe.
-Confirm rendering separately in the affected [terminal](../../docs/TROUBLESHOOTING.md#sqlite-prompt-shows-color-codes).
+To check rendering in a native Windows console, add `--console` to the
+PowerShell invocation from the repository root. This mode loads the
+[Win32 helper](../../docs/examples/with_vt.py) from the checkout.
+Leave stdout attached to the terminal. This option
+shows the same synthetic query in three modes.
+
+1. A uses the inherited console and default shell prompt.
+2. B keeps the console mode and disables color in SQLite.
+3. C requests processed output and VT for the last child. The wrapper
+   restores and checks the original output mode in a finally block.
+   A host without console mode support reports OPEN.
+
+Expect `42|OK` in each case. With VT initially disabled, A may show raw
+codes while B and C should be readable. If VT was already on, A and C
+can look alike. Keep the three prompts and restoration line in the
+screenshot. See the [recorded comparison](WINDOWS-ACCEPTANCE.md#sqlite-shell-color-investigation)
+and [workaround](../../docs/TROUBLESHOOTING.md#sqlite-prompt-shows-color-codes).
 
 ## Altium DbLib viewing
 

@@ -13,6 +13,7 @@ before changing compatibility settings or selecting a production file.
 | [Platforms and clients](PLATFORMS.md) | Windows architecture choices, Linux libc variants, tested clients and limits |
 | [Experimental downloads](PLATFORMS.md#try-an-experimental-package) | File names, first tests on XP, 98/2000, Mac and Linux, and feedback |
 | [Windows](../cis-fork/README.md) | Installer components, DSN editor, presets, languages, diagnostics and recovery |
+| [Windows console colors](WINDOWS-CONSOLE.md) | SQLite prompts in PowerShell and cmd.exe, temporary VT mode, per-user defaults, rollback and a Win32 example |
 | [Linux](../cis-fork/packaging/LINUX.md) | Package verification, private prefix, manager selection, character sets and rollback |
 | [Experimental macOS](../cis-fork/packaging/MACOS.md) | Universal 2 ZIP, Homebrew unixODBC, private data source and test reports |
 | [Manual CAD examples](CAD.md) | Create a table, configure Capture DBC or Altium DbLib and verify two rows by hand |

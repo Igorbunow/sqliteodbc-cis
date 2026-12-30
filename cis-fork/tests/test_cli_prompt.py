@@ -56,10 +56,61 @@ def probe(command):
     print('PASS in-session change, result escaping and prompt-free batch output')
 
 
+def console_trial(current, change, show):
+    """Limit VT processing changes to the live comparison, including on Ctrl+C."""
+    processed, vt = 0x0001, 0x0004
+    original = current()
+    print('Starting stdout mode', hex(original), 'VT', bool(original & vt),
+          'processed', bool(original & processed))
+    try:
+        show('A  Default prompt, original console', [])
+        if current() != original:
+            change(original)
+        show('B  Plain prompt, original console', PLAIN)
+        try:
+            change(original | processed | vt)
+        except OSError as exc:
+            print('OPEN This host refused VT processing, Win32 error', exc.winerror)
+            return
+        check(current() == (original | processed | vt), 'Could not confirm console flag change')
+        show('C  Default prompt, VT enabled for this test', [])
+    finally:
+        if current() != original:
+            change(original)
+        check(current() == original, 'Console mode did not return to the initial value')
+        print('PASS console mode restored', hex(original))
+
+
+def windows_console(exe):
+    from runpy import run_path
+
+    example = Path(__file__).resolve().parents[2] / 'docs/examples/with_vt.py'
+    current, change = run_path(str(example))['output_mode']()
+
+    def show(label, options):
+        print('\n' + label, 'mode', hex(current()), flush=True)
+        run([exe], ['-interactive', *options], b"SELECT 42, 'OK';\n.quit\n", display=True)
+        print('\nExit 0. Mode after child', hex(current()), flush=True)
+
+    try:
+        current()
+    except OSError as exc:
+        print('OPEN No Windows output console. Use a PowerShell window without redirection.', exc.winerror)
+        return
+    console_trial(current, change, show)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('sqlite', type=Path)
     parser.add_argument('--wine', type=Path, help='Optional path to the matching Wine loader')
+    parser.add_argument('--console', action='store_true',
+                        help='Show Windows prompts, temporarily enabling VT for the last one')
     args = parser.parse_args()
+    if args.console and (os.name != 'nt' or args.wine):
+        parser.error('--console requires a native Windows terminal without --wine')
     prefix = [args.wine.resolve(strict=True)] if args.wine else []
-    probe([*prefix, args.sqlite.resolve(strict=True)])
+    exe = args.sqlite.resolve(strict=True)
+    probe([*prefix, exe])
+    if args.console:
+        windows_console(exe)

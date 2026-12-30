@@ -96,8 +96,22 @@ multiline run emitted ten ESC sequences. `NO_COLOR=1` and
 `-cmd '.prompt --no-color'` eliminated them. `-escape off` alone kept
 the same prompt and passed a raw control byte in the synthetic result.
 The x64 shell also produced the expected rows for both demo files under
-Wine, including the restart with an empty Capture file. Pipe tests
-establish what SQLite emits. Console rendering requires a native check.
+Wine, including the restart with an empty Capture file.
+
+Native run `20261230T063442.838971Z` on Windows build 22622 confirmed the
+same byte tests for both installed executables. The shell inherited no
+custom prompt or NO_COLOR variables. A screenshot of the x64 console
+confirmed the following results with the same in-memory query each time.
+
+| Check | Output mode | Prompt | Result |
+| --- | --- | --- | --- |
+| A. Default | 0x3, VT off | Literal escape sequences | `42\|OK` |
+| B. `.prompt --no-color` at startup | 0x3, VT off | Plain, readable | `42\|OK` |
+| C. Default with VT processing | 0x7, VT on | Green version and cyan database name | `42\|OK` |
+
+The wrapper restored and read back mode 0x3. The difference between
+A and C was the VT output flag (0x4). The [interactive test](README.md#sqlite-shell-prompts)
+needs no registry, code page, DSN or database change.
 
 ### Repeat the manager probe on native Windows
 
