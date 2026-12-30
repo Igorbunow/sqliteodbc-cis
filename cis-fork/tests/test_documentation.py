@@ -102,9 +102,9 @@ class DocumentationTests(unittest.TestCase):
     def test_manual_cad_tables(self):
         text = (ROOT / 'docs/CAD.md').read_text()
         scripts = re.findall(r'~~~sql\n(.*?)~~~', text, re.S)
-        self.assertEqual(len(scripts), 2)
+        capture, extension, altium = scripts
         expected = [('R-010', '10k', 'Precision 10k'), ('R-047', '47k', 'Standard 47k')]
-        for table, sql in zip(('Component', 'Resistors'), scripts):
+        for table, sql in zip(('Component', 'Resistors'), (capture, altium)):
             with self.subTest(table=table), closing(sqlite3.connect(':memory:')) as db:
                 script, query = sql.split('SELECT ')
                 db.executescript(script)
@@ -119,6 +119,18 @@ class DocumentationTests(unittest.TestCase):
                     self.assertEqual(db.execute(
                         "SELECT PartNumber FROM Component WHERE Description LIKE '%Precision%'"
                     ).fetchall(), [('R-010',)])
+                    self.assertEqual([r[1:3] for r in db.execute('PRAGMA table_info(TMPPRTS)')],
+                                     [(n, 'VARCHAR(64)') for n in
+                                      ('TMPPRTNO', 'RELPRTNO', 'USERNAME', 'CREATETIME')])
+                    more, model_query = extension.split('SELECT ')
+                    db.executescript(more)
+                    self.assertEqual(db.execute('SELECT ' + model_query).fetchall(), [
+                        ('R-010', 'DEMO_R10K', r'C:\CISDemo\demo.txt'),
+                        ('R-047', 'DEMO_R47K', r'C:\CISDemo\demo.txt')])
+                    self.assertEqual([r[1:3] for r in db.execute('PRAGMA table_info(Component)')][-2:],
+                                     [('PSpiceModel', 'VARCHAR(64)'), ('Datasheet', 'VARCHAR(64)')])
+                    self.assertEqual(db.execute('SELECT * FROM TMPPRTS').fetchall(), [])
+                    self.assertEqual(db.execute('SELECT ' + query).fetchall(), expected)
                 else:
                     self.assertEqual(db.execute(
                         'SELECT [Library Ref], [Footprint Ref] FROM Resistors WHERE PartNumber=?',

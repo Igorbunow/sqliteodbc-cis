@@ -31,6 +31,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | Windows history | [Earlier releases](WINDOWS-RELEASES.md) and [initial driver qualification](WINDOWS-EARLY.md) |
 | API and driver managers | [ODBC audits](ODBC-ACCEPTANCE.md), [diagnostics](DIAGNOSTIC-ACCEPTANCE.md), [default C types](DEFAULT-CTYPE-ACCEPTANCE.md), [SQLNativeSql](SQLNATIVESQL-ACCEPTANCE.md), [NOSCAN](NOSCAN-ACCEPTANCE.md) |
 | International clients | [Generate a database](../unicode/INTERNATIONAL.md#reproduction), [provider tests](../unicode/INTERNATIONAL.md#application-checks), [language coverage](../unicode/INTERNATIONAL.md#language-index) |
+| Saved CAD examples | [Check a DBC or DbLib offline](../../docs/CAD.md#inspect-a-saved-mapping) and [native results](WINDOWS-ACCEPTANCE.md#manual-cad-examples-on-alpha1) |
 | Capture CIS | [Run one test](CAPTURE-TESTS.md), [matrix and evidence](ORCAD-UNICODE-ACCEPTANCE.md), [locale and font recovery](../CAPTURE-LOCALES.md) |
 | Altium Designer | [DbLib viewing](#altium-dblib-viewing), [Capture and Altium results](WINDOWS-ACCEPTANCE.md#capture-cis-and-altium-results-for-the-draft) |
 | Capture fixtures | [Base](ORCAD-CIS-FIXTURE.md), [catalog](ORCAD-CIS-CATALOG.md), [edge cases](ORCAD-CIS-EDGE.md), [types](ORCAD-CIS-TYPES.md), [LIKE escapes](ORCAD-CIS-LIKE-ESCAPE.md), [result metadata](ORCAD-CIS-RESULT-METADATA.md) |

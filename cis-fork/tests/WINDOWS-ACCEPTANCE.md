@@ -113,6 +113,39 @@ The wrapper restored and read back mode 0x3. The difference between
 A and C was the VT output flag (0x4). The [interactive test](README.md#sqlite-shell-prompts)
 needs no registry, code page, DSN or database change.
 
+### Manual CAD examples on Alpha.1
+
+The [manual recipes](../../docs/CAD.md) were exercised with the installed
+x64 driver on Windows build 22622. The initial Capture DSN check found
+a missing User DSN and then missing General protections. With both
+protections saved, the `065916` Capture and `075111` Altium checks on
+2026-12-30 UTC passed. Each connection reported read-only, the candidate
+identity, the PartNumber primary key and the two expected rows. The ODBC
+Precision filter selected R-010 alone. The UI query screenshot is still open.
+
+| Evidence | Result and boundary |
+| --- | --- |
+| Capture CIS | Explorer showed both parts and the resistor preview. Property Editor showed R18 with R-047, 47k and RES_0805 and R19 with R-010, 10k and RES_0603. Both descriptions, PartType and Note matched. The screenshots do not establish a save and reopen. |
+| Configuration | ORCIS-6245 and ORCIS-6250 accompanied SQLSTATE 25006 and SQLite 8. A write was refused. The earlier database lacked TMPPRTS and automatic temporary numbering was checked in the dialog. The saved DBC had the flag off. No SQL trace identified the statement. |
+| Altium Designer 22.9.1 | The saved DbLib enabled Resistors over MSDASQL. The panels showed both key selectors set to PartNumber, five field mappings and both complete rows. A default PartValue was visible without a corresponding saved FieldMap. A separate screenshot after reopening is pending. |
+
+The first `finish` stopped at `PartType Ignore` before checking Altium.
+Its fixed four-transfer expectation rejected a valid six-transfer DBC.
+All seven fields were marked browsable. Only document links should be
+marked. The independent [document checker](check_cad_examples.py) accepted
+the saved transfers with a warning and verified the DbLib separately.
+The original `clean` only checked for absent DSNs. It failed because
+DemoCapture was still registered. No automatic removal was attempted.
+
+Both database hashes matched their pre-client checks. The revised SQL
+adds an empty TMPPRTS with the [fixture schema](ORCAD-CIS-FIXTURE.md).
+The separate full example adds PSpiceModel and Datasheet. The Linux
+amd64 Alpha.1 driver read copies of both returned databases and the new
+nine-column example with read-only DSNs through both the bundled and
+system unixODBC managers. The full example still
+needs native wizard, link, placement and reopen checks. Synthetic model
+identifiers cannot establish simulator compatibility.
+
 ### Repeat the manager probe on native Windows
 
 Use a Git build with [driver identification](../../docs/PLATFORMS.md#feature-requirements)

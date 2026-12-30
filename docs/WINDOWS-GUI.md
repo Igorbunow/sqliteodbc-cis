@@ -8,6 +8,9 @@ To inspect a saved data source, select it and click **Configure**.
 For field help, focus a control and press **F1**. Choose **OK** to save
 or **Cancel** to discard DSN changes. Reconnect the client after saving.
 
+For the native application screenshots, see the [Capture CIS wizard](CAD.md#capture-cis)
+and [Altium DbLib panels](CAD.md#altium-designer).
+
 These are actual English dialogs from the x64 build under Wine at 96 DPI,
 using a disposable profile. The version, paths and code pages in the
 images describe that example. Use your own values. Tab layout and fonts

@@ -24,7 +24,7 @@ Start with the [0.13.0 plan](#plan-for-0130) or the
 loaded, reproduce a problem with disposable data and verify an upgrade or
 rollback. The [0.12.0 results](#stable-0120-handoff) are the baseline.
 Begin with documentation. The first alpha covers steps 1 and 2. The
-second adds steps 3 and 4 before the full RC run.
+second adds steps 3 and 4 and the [Windows shell fix](#alpha2-windows-sqlite-shell) before the full RC run.
 
 ### Start with the reader
 
@@ -33,8 +33,9 @@ without templates, find a [setting](../docs/SETTINGS.md) by task or tab and
 verify the result. Execute the published SQL, compare the settings matrix
 with the driver and record the [actual Windows dialogs](../docs/WINDOWS-GUI.md) with synthetic data.
 The small tables passed the [ODBC check](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity).
-Repeat both recipes in the native applications with fresh DSNs and record
-the DBC and DbLib mapping screens before calling the walkthroughs verified.
+[Native screenshots and saved files](tests/WINDOWS-ACCEPTANCE.md#manual-cad-examples-on-alpha1)
+confirm both clients read the sample rows. Finish the full Capture example,
+check the read-only setup with TMPPRTS and record both clients after reopen.
 
 ### Core work in order
 
@@ -83,6 +84,30 @@ the DBC and DbLib mapping screens before calling the walkthroughs verified.
    architecture or changed file. Replay a recorded transition offline,
    then exercise upgrade and rollback on Windows with a temporary DSN.
    Keep previous logs and prove the DSN and database survived both steps.
+
+### Alpha.2 Windows SQLite shell
+
+Keep the upstream SQLite archives and checked-in amalgamations pristine.
+Ship local changes as ordered patches under
+`cis-fork/packaging/patches/sqlite/<source-version>/`. Record target profiles,
+the verified input hashes, patch order, reason and upstream status.
+Select the series by the **SQLite source version**, independently of the
+driver version. Apply it only to a fresh build copy after source verification.
+Record the applied patch identifiers and hashes in build evidence.
+Fail a required patch on an unknown or mismatched input, a rejected hunk
+or a second application. A profile explicitly requiring no patches should
+build unchanged. Test rebasing or dropping each patch on a SQLite update.
+Do not duplicate or edit vendored source trees.
+
+For the Windows CLI, enable processed output and VT independently of the
+MinGW entry point, honor `NO_COLOR` and explicit prompt settings, and fall
+back to plain prompts on unsupported or redirected output. Restore changed
+flags on exit. Preserve result escaping, batch output, ODBC behavior and
+legacy profiles. Verify [the original failure](tests/WINDOWS-ACCEPTANCE.md#sqlite-shell-color-investigation)
+and update the [prompt checks](tests/README.md#sqlite-shell-prompts)
+for VT off/on, rejected mode changes, redirection, errors and cleanup.
+Run x86 and x64 native checks, inspect ARM64 and exercise each older
+shell profile separately. Keep the diagnostic probe in step 3 in scope.
 
 ### Compatibility investigations
 

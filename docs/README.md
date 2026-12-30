@@ -16,7 +16,7 @@ before changing compatibility settings or selecting a production file.
 | [Windows console colors](WINDOWS-CONSOLE.md) | SQLite prompts in PowerShell and cmd.exe, temporary VT mode, per-user defaults, rollback and a Win32 example |
 | [Linux](../cis-fork/packaging/LINUX.md) | Package verification, private prefix, manager selection, character sets and rollback |
 | [Experimental macOS](../cis-fork/packaging/MACOS.md) | Universal 2 ZIP, Homebrew unixODBC, private data source and test reports |
-| [Manual CAD examples](CAD.md) | Create a table, configure Capture DBC or Altium DbLib and verify two rows by hand |
+| [Manual CAD examples](CAD.md) | Create two rows by hand, follow the Capture DBC and Altium DbLib screenshots, add a PSpice field and check saved mappings |
 | [Windows screenshots](WINDOWS-GUI.md) | Tour every DSN tab and the DBC converter with a disposable profile |
 | [Driver settings](SETTINGS.md) | Compare DSN keys, connection strings, editor tabs, prompts, defaults and use cases |
 | [Connection settings](../cis-fork/COMPATIBILITY.md) | Defaults, overrides, parameter conversion and client-specific policies |
