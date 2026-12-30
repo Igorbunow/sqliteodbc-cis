@@ -14,8 +14,8 @@ before changing compatibility settings or selecting a production file.
 | [Experimental downloads](PLATFORMS.md#try-an-experimental-package) | File names, first tests on XP, 98/2000, Mac and Linux, and feedback |
 | [Windows](../cis-fork/README.md) | Installer components, DSN editor, presets, languages, diagnostics and recovery |
 | [Windows console colors](WINDOWS-CONSOLE.md) | SQLite prompts in PowerShell and cmd.exe, temporary VT mode, per-user defaults, rollback and a Win32 example |
-| [Linux](../cis-fork/packaging/LINUX.md) | Package verification, private prefix, manager selection, character sets and rollback |
-| [Experimental macOS](../cis-fork/packaging/MACOS.md) | Universal 2 ZIP, Homebrew unixODBC, private data source and test reports |
+| [Linux](../cis-fork/packaging/LINUX.md) | [Runtime packages by distribution](../cis-fork/packaging/LINUX.md#install-linux-runtime-packages), client architecture, private prefix, manager selection and rollback |
+| [Experimental macOS](../cis-fork/packaging/MACOS.md) | [Homebrew setup](../cis-fork/packaging/MACOS.md#install-dependencies), ZIP verification, first query and [desktop applications](../cis-fork/packaging/MACOS.md#connect-your-application) |
 | [Manual CAD examples](CAD.md) | Create two rows by hand, follow the Capture DBC and Altium DbLib screenshots, add a PSpice field and check saved mappings |
 | [Capture examples by language](CAD.md#capture-language-examples) | [Russian column names](capture/ru-RU.md), manual table entry, field mapping, search and property tooltips |
 | [Windows screenshots](WINDOWS-GUI.md) | Tour every DSN tab and the DBC converter with a disposable profile |

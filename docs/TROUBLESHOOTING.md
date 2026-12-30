@@ -8,6 +8,9 @@ file can behave differently through a different manager or binding.
 
 | Symptom | First check | Next step |
 | --- | --- | --- |
+| Linux finds `./sqlite3` but reports `required file not found` | Run `python3 ./deploy-linux.py check` in the extracted package. Verify the client bitness and glibc or musl. | [Check the ELF loader and select the archive](../cis-fork/packaging/LINUX.md#diagnose-a-missing-loader) |
+| Linux reports a missing `libodbcinst.so.2`, `libltdl.so.7` or `GLIBC_*` | Match the runtime libraries and their architecture to the client and archive. | [Packages by distribution](../cis-fork/packaging/LINUX.md#install-linux-runtime-packages) |
+| macOS cannot open the driver or list a DSN | Check the Homebrew prefix, process CPU, manager and the profile visible to the application. | [macOS checks](../cis-fork/packaging/MACOS.md#troubleshooting) |
 | Driver absent or DSN unknown | Check the client process architecture, DSN scope and exact driver name. | [Windows registry views](../cis-fork/README.md#combined-windows-installer) or [Linux private configuration](../cis-fork/packaging/LINUX.md#private-installation-and-rollback) |
 | `[1;32m` or arrows around the SQLite prompt | At a fresh prompt run `.prompt --no-color`. | [Windows console colors and result escaping](#sqlite-prompt-shows-color-codes) |
 | Empty database or wrong tables | Confirm the absolute path. Set `NoCreat=1`. Check duplicate DSN names and cached connection strings. | Review [path overrides](../cis-fork/COMPATIBILITY.md#windows-dsn-connection-policies) and start a fresh process. |

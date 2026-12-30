@@ -220,10 +220,12 @@ class DocumentationTests(unittest.TestCase):
         export = subprocess.check_output([sys.executable, '-B', helper, 'win64', ''])
         self.assertFalse(b'/blob//' in export)
         self.assertTrue(b'source file `docs/GETTING-STARTED.md`' in export)
-        # The x86-only test package copies a self-contained guide directly.
-        _, links, _ = self.docs[ROOT / 'cis-fork/packaging/WIN32.md']
-        for number, link in links:
-            self.assertTrue(link.scheme or not link.path, number)
+        # These guides are copied verbatim and must also work outside the checkout.
+        for name in ('WIN32.md', 'MACOS.md'):
+            with self.subTest(manual=name):
+                _, links, _ = self.docs[ROOT / 'cis-fork/packaging' / name]
+                for number, link in links:
+                    self.assertTrue(link.scheme or not link.path, number)
 
 
 if __name__ == '__main__':

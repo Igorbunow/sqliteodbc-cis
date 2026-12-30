@@ -94,6 +94,8 @@ installation and application compatibility remain unverified.
 
 ## Linux
 
+Start with [runtime packages for your distribution](../cis-fork/packaging/LINUX.md#install-linux-runtime-packages)
+and [select the client ABI](../cis-fork/packaging/LINUX.md).
 The package name contains the target below. A `-musl` suffix selects the
 musl build, for example on Alpine. Match the application's libc even in
 a container. Keep one private installation prefix per target.
@@ -119,6 +121,7 @@ for pooling, FILEDSN, SAVEFILE and differences between glibc and musl.
 
 ## macOS (experimental)
 
+Follow the [installation and first query guide](../cis-fork/packaging/MACOS.md#install-dependencies).
 Use the [Universal 2 ZIP](../cis-fork/packaging/MACOS.md) for **Intel x86_64**
 and **Apple Silicon arm64**. Both the driver and SQLite shell target macOS
 14 or later. Each process uses the slice and [Homebrew unixODBC](https://formulae.brew.sh/formula/unixodbc)

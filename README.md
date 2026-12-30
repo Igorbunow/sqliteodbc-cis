@@ -44,8 +44,8 @@ uses the x86 driver even on an x64 desktop. On Linux match the C library too.
 | Windows | Combined installer for x86, x64 and ARM64. Choose one 64-bit driver and optionally x86. | [Windows guide](cis-fork/README.md) |
 | Windows 98 / 98 SE and 2000 SP4 | Experimental x86 ZIP with separate profiles. Native testing pending. | [Compare](docs/PLATFORMS.md#compare-packages) · [Build](docs/LOCAL-BUILDS.md#experimental-windows-98-and-2000-build) · [Test](cis-fork/packaging/WINDOWS-LEGACY.md) |
 | Windows XP | Separate experimental x86 SP3 and x64 SP2 kit with SQLite 3.53.4. Native testing pending. | [Build](docs/LOCAL-BUILDS.md#experimental-windows-xp-build) · [Test](cis-fork/packaging/WINDOWS-XP.md) |
-| macOS | Experimental Universal 2 ZIP for Intel and Apple Silicon, targeting macOS 14 or later. | [Homebrew unixODBC and a private data source](cis-fork/packaging/MACOS.md) |
-| Linux | amd64, i386 and arm64 with glibc or musl. Experimental armhf and riscv64 with both libraries. | [Private installation with unixODBC](cis-fork/packaging/LINUX.md#private-installation-and-rollback) |
+| macOS | Experimental Universal 2 ZIP for Intel and Apple Silicon, targeting macOS 14 or later. | [Install Homebrew unixODBC](cis-fork/packaging/MACOS.md#install-dependencies) · [First query](cis-fork/packaging/MACOS.md#try-a-private-data-source) · [Use an app](cis-fork/packaging/MACOS.md#connect-your-application) |
+| Linux | amd64, i386 and arm64 with glibc or musl. Experimental armhf and riscv64 with both libraries. | [Packages by distribution](cis-fork/packaging/LINUX.md#install-linux-runtime-packages) · [First query](cis-fork/packaging/LINUX.md#run-one-odbc-query-without-python) · [Private installation](cis-fork/packaging/LINUX.md#private-installation-and-rollback) |
 
 For the experimental downloads, [choose the archive and report a test](docs/PLATFORMS.md#try-an-experimental-package).
 The XP installer is separate from regular Windows setup. One legacy ZIP

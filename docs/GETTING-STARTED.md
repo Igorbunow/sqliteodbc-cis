@@ -14,13 +14,20 @@ loads the driver into that process. The driver opens a file using its
 bundled SQLite engine. No database server is required. A successful
 SQLite shell query tests the file but does not exercise this ODBC path.
 
+On Linux first [install the packages for your distribution](../cis-fork/packaging/LINUX.md#install-linux-runtime-packages).
+Use the [one-query test with isql](../cis-fork/packaging/LINUX.md#run-one-odbc-query-without-python)
+for a quick check without Python. For the Python exercise verify that
+`python3 -c 'import sqlite3, pyodbc'` succeeds before step 1.
+
 For Windows XP, 98 or 2000, follow the
 [isolated guest instructions](PLATFORMS.md#try-an-experimental-package).
 The regular Windows installer and the Python exercise below target newer systems.
 
-On macOS start with the [experimental package test](../cis-fork/packaging/MACOS.md).
-It creates a temporary data source using Homebrew unixODBC. The Python
-walkthrough below covers Windows and Linux.
+On macOS use the separate [first connection guide](../cis-fork/packaging/MACOS.md).
+It covers installing Homebrew unixODBC, verifying the ZIP,
+[reading a sample](../cis-fork/packaging/MACOS.md#try-a-private-data-source)
+and [connecting an app](../cis-fork/packaging/MACOS.md#connect-your-application).
+The Python walkthrough below covers Windows and Linux.
 
 For an interactive Windows example without Python, follow the
 [Capture or Altium guide](CAD.md). Compare [all settings](SETTINGS.md)
