@@ -18,7 +18,29 @@ file can behave differently through a different manager or binding.
 | Locked database or timeout | Close pending cursors, finish transactions and identify other writers. | Distinguish the SQLite lock timeout in milliseconds from the query timeout in seconds. |
 | R-Tree initialization or schema discovery fails | Check whether `UnicodeSearch=1` is active. | Test an ordinary connection with `ReadOnly=1`. See [engine behavior](SQLITE.md). |
 | A packaged manager fix seems absent | A running application may already have loaded the system manager. | Restart through [cis-odbc](../cis-fork/packaging/LINUX.md#choosing-a-driver-manager). |
-| Setup reports a file in use | Close ODBC clients, administrators and command windows in that folder. | Use the [installer recovery steps](../cis-fork/README.md#combined-windows-installer). |
+| Setup reports a file or folder in use | Save your work. Close clients and terminals using that path. | [Find the process](#find-a-windows-lock) and retry in the same window. |
+
+## Find a Windows lock
+
+1. Leave the wizard open. Read the exact path. Windows error 32 on
+   `C:\Program Files\SQLiteODBC-CIS\x64` can mean a terminal is still
+   using that folder even after the driver files have been removed.
+2. For a file, check any application names and process IDs (PIDs)
+   shown by the interactive wizard. The installed uninstaller comes
+   from the previous package, so it may show only the path. Windows
+   [Restart Manager](https://learn.microsoft.com/en-us/windows/win32/api/restartmanager/nf-restartmanager-rmgetlist)
+   cannot list users of a directory. An empty list does not prove
+   the path is free.
+3. If necessary press **Win+R**, enter `resmon.exe` and open **CPU**.
+   Expand **Associated Handles**. Search for `SQLiteODBC-CIS`, match
+   the full path and read **Image** and **PID**. A listed handle is
+   a lead. Save your work and close the matching application normally.
+   For `sqlite3.exe`, finish any transaction, enter `.exit`, then close
+   the terminal. Check other terminals and Explorer windows too.
+4. Click **Retry** in the same wizard. Do not kill processes, close
+   individual handles, edit DSNs or manually delete files. For error
+   5, check permissions and file attributes. If removal was interrupted,
+   follow the [recovery steps](../cis-fork/README.md#combined-windows-installer).
 
 ## SQLite prompt shows color codes
 

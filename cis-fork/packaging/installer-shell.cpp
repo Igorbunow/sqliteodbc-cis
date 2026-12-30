@@ -4,6 +4,7 @@
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <restartmanager.h>
 #include <wincrypt.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -131,20 +132,92 @@ static void safeFolder(const Str &path)
     check(path.back() != '\\', L"Choose a subfolder.");
 }
 
+// The elevated plug-in must not search the setup directory for optional DLLs.
+// Only query Restart Manager. Never request shutdown or restart.
+template<class T> static T rmFunction(HMODULE library, const char *name)
+{
+    FARPROC proc=GetProcAddress(library,name);
+    T fn;
+    static_assert(sizeof(fn)==sizeof(proc));
+    std::memcpy(&fn,&proc,sizeof(fn));
+    return fn;
+}
+
+static Str usingFile(const Str &path, decltype(&RmStartSession) start,
+                     decltype(&RmRegisterResources) add, decltype(&RmGetList) list,
+                     decltype(&RmEndSession) end)
+{
+    DWORD session=0, reasons=0;
+    WCHAR key[CCH_RM_SESSION_KEY+1]={};
+    if (!start || !add || !list || !end || start(&session,0,key)!=ERROR_SUCCESS) return {};
+    LPCWSTR file=path.c_str();
+    RM_PROCESS_INFO apps[8]={};
+    UINT needed=0, count=8;
+    DWORD rc=add(session,1,&file,0,nullptr,0,nullptr);
+    if (rc==ERROR_SUCCESS) rc=list(session,&needed,&count,apps,&reasons);
+    end(session);
+    if (rc!=ERROR_SUCCESS || count>8) return {};
+    Str owners;
+    for (UINT i=0; i<count; ++i) {
+        auto &app=apps[i];
+        if (!app.Process.dwProcessId) continue;
+        app.strAppName[CCH_RM_MAX_APP_NAME]=0;
+        Str name=app.strAppName;
+        for (auto &ch:name) if (ch<32) ch=L' ';
+        owners+=L"\n  "+name.substr(0,64)+L" (PID "+std::to_wstring(app.Process.dwProcessId)+L")";
+    }
+    return owners;
+}
+
+static Str fileOwners(const Str &path)
+{
+    HMODULE lib=LoadLibraryExW(L"rstrtmgr.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!lib) return {};
+    struct Release {
+        HMODULE lib;
+        ~Release() { FreeLibrary(lib); }
+    } release{lib};
+    return usingFile(path,rmFunction<decltype(&RmStartSession)>(lib,"RmStartSession"),
+                     rmFunction<decltype(&RmRegisterResources)>(lib,"RmRegisterResources"),
+                     rmFunction<decltype(&RmGetList)>(lib,"RmGetList"),
+                     rmFunction<decltype(&RmEndSession)>(lib,"RmEndSession"));
+}
+
+static Str busyMessage(const Str &path, DWORD error, bool folder, const Str &owners)
+{
+    Str msg=path+L"\nWindows error "+std::to_wstring(error)+L".\n\n";
+    if (error==ERROR_ACCESS_DENIED)
+        return msg+L"Access denied. Check your permissions and the file attributes before retrying.";
+    if (folder)
+        msg+=L"Windows cannot remove this folder while it is open. Save your work. "
+             L"Type .exit in sqlite3, then close any terminal or Explorer window open in this folder.";
+    else
+        msg+=L"Save your work and close the applications using this file.";
+    if (!owners.empty())
+        msg+=L"\n\nApplications reported by Windows:"+owners;
+    else
+        msg+=L"\n\nTo find the process, run resmon.exe. Under CPU > Associated Handles, "
+             L"search for the path above and check Image and PID.";
+    return msg+L"\n\nClick Retry in this window.";
+}
+
 // A retry stays in the same wizard with its setup mutex held. Silent
 // invocations fail immediately. Never stop processes or schedule a reboot.
 struct Retry {
     HWND owner;
     bool interactive;
 
-    void busy(const Str &path, DWORD error) const
+    void busy(const Str &path, DWORD error, bool folder=false) const
     {
-        Str msg=L"Cannot access:\n"+path+L"\n\nWindows error "+std::to_wstring(error)+
-            L". Close the applications using this file or folder, then click Retry.";
         if (!interactive || (error!=ERROR_SHARING_VIOLATION && error!=ERROR_LOCK_VIOLATION &&
-            error!=ERROR_ACCESS_DENIED && error!=ERROR_BUSY && error!=ERROR_CURRENT_DIRECTORY))
-            throw msg;
-        if (MessageBoxW(owner,msg.c_str(),L"SQLite ODBC CIS - file in use",
+            error!=ERROR_ACCESS_DENIED && error!=ERROR_BUSY && error!=ERROR_CURRENT_DIRECTORY &&
+            error!=ERROR_USER_MAPPED_FILE))
+            throw Str(L"Cannot access ")+path+L" (Windows error "+std::to_wstring(error)+L").";
+        // Restart Manager accepts file paths only. A directory needs a handle search.
+        bool denied=error==ERROR_ACCESS_DENIED;
+        Str msg=busyMessage(path,error,folder,folder || denied ? Str() : fileOwners(path));
+        if (MessageBoxW(owner,msg.c_str(),denied ? L"SQLite ODBC CIS - access denied" :
+                        folder ? L"SQLite ODBC CIS - folder in use" : L"SQLite ODBC CIS - file in use",
                         MB_ICONWARNING|MB_RETRYCANCEL)!=IDRETRY)
             throw Str(L"Operation cancelled for ")+path;
     }
@@ -405,7 +478,7 @@ static void tidy(const Str &root, int before, int after, Retry retry)
             DWORD error=GetLastError();
             if (error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND ||
                 error==ERROR_DIR_NOT_EMPTY) break;
-            retry.busy(path,error);
+            retry.busy(path,error,true);
         }
     }
 }

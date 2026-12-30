@@ -8,8 +8,17 @@ test builds have different scopes. For exact test conditions use the
 [acceptance index](cis-fork/tests/README.md). For planned work see the
 [roadmap](cis-fork/ROADMAP.md).
 
-[Development](#0130-alpha2) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
+[Development](#unreleased) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
+
+## Unreleased
+
+- The interactive Windows installer shows application names and PIDs
+  for [busy files](docs/TROUBLESHOOTING.md#find-a-windows-lock) when
+  Windows supplies them. Folder locks include instructions for finding
+  open terminals. Access denial has a separate message.
+- Windows upgrade checks recognize snapshot tools in both package manifests.
+  An already elevated test session continues with a warning.
 
 ## 0.13.0-alpha.2
 

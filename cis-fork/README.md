@@ -109,12 +109,13 @@ when a profile specifies an absolute driver path.
    to remove a user PATH entry. Removing the last driver removes all
    tools and the shared product entry.
 
-During interactive setup or removal, **file in use** shows the path
-and Windows error. Save your work and close clients using the driver,
-including the ODBC administrator and tools. For a busy folder, close
-Explorer windows and move terminal sessions out of it. Click **Retry**
-in the same dialog. Repeat if another process still holds the path.
-The wizard never terminates applications. Silent runs fail on a lock.
+If setup or removal shows **file in use** or **folder in use**, save
+your work. Close clients using the driver, including ODBC Administrator.
+In SQLite type `.exit`, then close the terminal if it was opened in the
+installation folder. Close Explorer windows there too. Check the
+[process name and PID](../docs/TROUBLESHOOTING.md#find-a-windows-lock)
+and click **Retry** in the same dialog. The wizard never terminates
+applications. Silent runs fail on a lock.
 
 If a previous removal stopped midway, use the interactive installer
 and select the former folder. The new uninstaller also offers cleanup
