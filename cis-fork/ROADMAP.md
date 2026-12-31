@@ -4,7 +4,7 @@
 
 ## Current scope
 
-**0.13.0-rc.1 is in qualification.** The [local matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
+**RC1 completed the [GitHub test build](#rc1-github-test).** The [local matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
 covers ten Linux targets and the 18-file layout. The
 [native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#native-windows-0130-rc1)
 passed upgrade, rollback and return from Alpha.8, both client widths
@@ -66,15 +66,53 @@ separate from the verified import.
 Recheck Wine and native ARM64 when the relevant hosts are available. Keep the
 [RC matrix](#platform-and-release-decisions) separate from these checks.
 
+### RC1 GitHub test
+
+[Run 52924078068, attempt 1](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52924078068)
+built `0.13.0-rc.1.test.52924078068.1` from
+[`24c592e`](https://github.com/Igorbunow/sqliteodbc-cis/commit/24c592e85eacd74fe4b8dcf9957577b7439742fc)
+on 31 December 2026. The [test procedure](../docs/BUILDING.md#check-a-full-test-run)
+verified all 18 files, including the two manifests, against the
+[GitHub attestation](https://github.com/Igorbunow/sqliteodbc-cis/attestations/89286703),
+workflow, branch, source and attempt. Offline verification with the saved
+bundle and trusted roots also passed. All nine Actions archive hashes
+matched. The regular setup matched its copy inside the Windows ZIP.
+The four experimental files matched their individual build jobs.
+
+| Test file | SHA-256 |
+| --- | --- |
+| Actions wrapper | `a16f6cbb4ed9e6c524bcfc712acf429c257c988e3d80ba7f4270cbaf1b8de7c4` |
+| SHA256SUMS | `1d3dc4fa369abea329ef72aac7d49593e7bd22a87c45a32dbb1a971cd15d2580` |
+| Windows setup | `0c49e9e5271c077328c44440761f2558707ce32983c7b9f55efb05b336ad4d12` |
+| Windows ZIP | `8f62dcc1c4a12686ff4766df4987c044cd77469bde5d48e7edf8d9cb59d8e203` |
+| XP setup | `331fa8d30e94cbbd5593333a3f56404e4b7b977b564cf90dbc9110389fd5b643` |
+| XP ZIP | `28d7d01a4e9c74e7e10e838be67ef969b2ec10481d6d135d8d9210427fca0e98` |
+| 98/2000 ZIP | `f6bb0ae37ffaad56da32dbb5b968a3b1a86c3b977c04bbcb267b1cef97136b83` |
+| Universal 2 ZIP | `a4783027120dffc30f979311de9a1a165986f73211b371fb53535dfc540cff0f` |
+
+- All ten Linux packages matched their architecture jobs after the expected
+  build-mode and manifest update. The routine workflow ran strict regression
+  and pyodbc on glibc amd64 and i386. The separate [full local run](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
+  covered 150 strict programs and deployment with rollback on all ten targets.
+- [Windows x86 and x64](tests/WINDOWS-ACCEPTANCE.md#rc1-github-binaries-on-windows)
+  passed 14/14 portable checks. Wine covered XP installation and removal,
+  both 98/2000 profiles and the combined x86/x64 setup. Native legacy
+  Windows and ARM64 remain open.
+- The [Intel job](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52924078068/job/163851645747)
+  ran the exact Universal 2 ZIP on macOS 15.8.3 in six seconds. The DSN,
+  commit, rollback, BIGINT, UTF-8 and UTF-16 checks passed. Both slices
+  target macOS 14.0 and export 86 driver functions. Native Apple Silicon
+  and execution on macOS 14 remain open.
+
 ### Remaining work for 0.13.0
 
 Keep driver changes focused on confirmed regressions. Record the client
 test revision separately from the installed driver version, revision and
 hashes. Retain the following order.
 
-1. **RC1, full test build.** Run the complete GitHub test workflow
-   before a draft. Download and verify the [18 expected assets](../docs/BUILDING.md#check-a-full-test-run).
-   Keep both installers and the [last approved release receipt](tests/WINDOWS-TRANSITIONS.md#signed-release-inputs).
+1. **RC1, full test build completed.** The [GitHub test](#rc1-github-test)
+   passed all 18 artifact checks and the [native portable checks](tests/WINDOWS-ACCEPTANCE.md#rc1-github-binaries-on-windows).
+   Retain the installers and the [previous release receipt](tests/WINDOWS-TRANSITIONS.md#signed-release-inputs).
 2. **RC1, pre-draft checks.** Review the [release matrix](tests/README.md#test-selection)
    and any unresolved native or emulation results. Rebuild and requalify
    all targets after any change to candidate code, including the Windows

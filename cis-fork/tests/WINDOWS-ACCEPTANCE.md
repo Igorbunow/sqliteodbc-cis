@@ -7,8 +7,37 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Native RC1](#native-windows-0130-rc1) · [RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[GitHub RC1](#rc1-github-binaries-on-windows) · [Native RC1](#native-windows-0130-rc1) · [RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## RC1 GitHub binaries on Windows
+
+**14/14 passed on 31 December 2026 at 07:48:59 UTC.** The portable
+[GitHub test ZIP](../ROADMAP.md#rc1-github-test) and the
+[client probes](https://github.com/Igorbunow/sqliteodbc-cis/blob/24c592e85eacd74fe4b8dcf9957577b7439742fc/cis-fork/tests/win32_abi.c)
+came from `24c592e`. The station used Windows x64 build 22622 and
+64-bit Python 3.14.11 in an elevated session. The installed
+[local RC1](#native-windows-0130-rc1) stayed in place.
+
+| Portable DLL | SHA-256 | SQLLEN | CLI | Direct W | Manager W | Manager ANSI |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| x64 | `6056e32e2f7fbbd11cfc6aa5be6ba823ddcf89756d2457c85b1c283723ad8b57` | 8 | 1/1 | 2/2 | 2/2 | 2/2 |
+| x86 | `fb74a3cbe9654e6f3097745f7f85def96171c0d9cea19c5c728cf09f5d85e320` | 4 | 1/1 | 2/2 | 2/2 | 2/2 |
+
+Each ODBC route used StepAPI 0 and 1, verified the loaded DLL path,
+transactions, ARD, BIGINT, NFC/NFD, cancellation, retry, SQLTables and
+SQLColumns. All eight private manager profiles reported removal.
+Independent readback on Debian verified all 12 databases, including
+integrity, foreign keys, `9007199254740993` and the exact 131071-byte
+BLOB. All 108 metrics records matched the expected event sequences.
+
+The same portable checks passed 10/14 in Wine 11.0. With NULL optional
+filters, unsuffixed ANSI SQLColumns returned SQL_ERROR on both widths
+and both StepAPI settings. A side-by-side repetition of all eight
+manager cases in the same prefix with local RC1 and GitHub RC1 produced
+identical outcomes. See the [Wine comparison](DIAGNOSTIC-ACCEPTANCE.md#winehq-bug-61162).
+The unsigned test installer passed a separate x86/x64 inventory check
+in Wine. The signed release installer requires its own native cycle.
 
 ## Windows 0.13.0 RC1 local qualification
 
