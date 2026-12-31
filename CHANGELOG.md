@@ -13,6 +13,13 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+## 0.13.0-alpha.7
+
+- Add a [Windows catalog comparison](cis-fork/tests/README.md#windows-catalog-comparison)
+  for six ODBC metadata functions. It distinguishes direct Unicode, manager
+  Unicode, unsuffixed ANSI and explicitly suffixed A calls, including an
+  omitted catalog or schema. The driver and system managers are unchanged.
+
 ## 0.13.0-alpha.6
 
 - Simplify [bug and compatibility reports](CONTRIBUTING.md#report-a-problem).

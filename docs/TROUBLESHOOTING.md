@@ -229,6 +229,22 @@ Invalid arguments return 2 without creating a file. Exit 3 means saving
 the ZIP failed. Check free space and folder permissions. The JSON on
 standard output still describes the probe result.
 
+## A connection works but catalog lookup fails under Wine
+
+If the memory check succeeds and the file test stops at `SQLPrimaryKeys`,
+record the Wine version, driver version and last operation. The
+[Windows catalog comparison](../cis-fork/tests/README.md#windows-catalog-comparison)
+uses disposable data to compare six functions. Start with the failing
+function on `manager-ANSI`, then try `manager-W` and `direct-W` on the same DLL.
+A difference between the two manager entry points helps isolate the call
+that fails. Use `manager-A` separately to test the explicitly suffixed
+export. It can terminate its isolated test process on Wine.
+
+See the [observed results](../cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix)
+and [WineHQ #61162](https://bugs.winehq.org/show_bug.cgi?id=61162).
+Keep omitted arguments distinct from empty strings. Substituting empty
+strings in a real client can change which tables or keys it finds.
+
 ## Collect a diagnostic
 
 First [identify the loaded driver](../cis-fork/ODBC_API.md#identify-a-loaded-driver)

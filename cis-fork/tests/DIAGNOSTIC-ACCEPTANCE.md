@@ -6,6 +6,46 @@
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
 
+## Alpha.7 Windows catalog matrix
+
+The [catalog comparison](README.md#windows-catalog-comparison) used Windows
+Python 3.14.11 x64 on Debian 13 amd64 with fresh win64 prefixes for WineHQ
+11.0 and 12.0-rc3. Each prefix used its packaged `odbc32.dll`, verified
+byte for byte, with no DLL overrides. We repeated the matrix on each manager
+with the installed Alpha.3 build from the [primary key comparison](#wine-primary-key-lookup)
+and the public 0.12.0 x64 DLL. The four combinations produced the same results.
+These are Wine runs. Native Windows has so far verified only the
+[four pyodbc primary key cases](WINDOWS-ACCEPTANCE.md#alpha6-native-issue-attachments)
+from this investigation.
+
+Each cell below counts matching lookups for **one** StepAPI mode.
+Modes 0 and 1 agreed. A match requires the expected rows and cleanup.
+
+| Function | Direct W | Manager W | Manager ANSI without suffix | Data checked |
+| --- | --- | --- | --- | --- |
+| SQLPrimaryKeys | 4/4 | 4/4 | 1/4 | Primary key column |
+| SQLForeignKeys | 20/20 | 20/20 | 1/20 | Both table and column pairs, including one-sided requests |
+| SQLStatistics | 4/4 | 4/4 | 1/4 | Index and indexed column |
+| SQLSpecialColumns | 4/4 | 4/4 | 1/4 | Best row identifier |
+| SQLTables | 8/8 | 8/8 | 1/8 | Table name and type, with and without a type filter |
+| SQLColumns | 8/8 | 8/8 | 1/8 | One named column or all three columns |
+
+Across both modes the two W routes passed 192/192. The unsuffixed ANSI
+route passed 12/96. Every call with at least one NULL string pointer
+returned `SQL_ERROR`, followed by `SQL_NO_DATA` for diagnostic record 1.
+All controls with non-NULL pointers passed. The Alpha.3 trace repeats
+with `WINEDEBUG=+odbc` confirmed 42 errors in StepAPI 0 with SQL_NTS and
+84 across both modes when the lengths of NULL arguments were set to 0.
+These observations extend the [WineHQ #61162 comparison](#winehq-bug-61162)
+to five other functions. The upstream report covers SQLPrimaryKeys.
+
+The explicit A exports are a separate case. Wine reported each function
+as unimplemented and terminated its child process at the first call
+(`0xC0000409`). This left 12 groups containing 96 planned lookups
+incomplete. The final count per DLL and Wine version was 204 matches,
+84 returned errors and 96 unverified lookups. No change to the driver
+or application metadata arguments was made.
+
 ## Alpha.6 issue attachments
 
 The [issue ZIP](../../docs/TROUBLESHOOTING.md#prepare-an-issue-attachment)

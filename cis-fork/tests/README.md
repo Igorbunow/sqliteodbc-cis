@@ -24,6 +24,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | --- | --- |
 | Build identification | [Linux results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows procedure](WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity) |
 | Independent ODBC driver and Wine regression | [Reproduce allocation, compare modules and check DuckDB](wine-ard/README.md) and [review the results](WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks) |
+| Windows catalog metadata | [Compare six functions](#windows-catalog-comparison) and [review Wine results](DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix) |
 | Windows manager vs direct DLL | [Run isolated comparisons](#windows-manager-comparison) and [review the results](WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison) |
 | Windows upgrade and rollback | [Prepare and run a verified pair](WINDOWS-TRANSITIONS.md), [offline replay](WINDOWS-TRANSITIONS.md#offline-tests) and [acceptance record](WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) |
 | Full GitHub test | [Download and verify the 18 files](../../docs/BUILDING.md#check-a-full-test-run) and [RC3 results](../ROADMAP.md#rc3-full-github-test) |
@@ -56,6 +57,67 @@ revision. [Acceptance results](DIAGNOSTIC-ACCEPTANCE.md#alpha6-issue-attachments
 distinguish a failed probe from an archive failure.
 See the [Linux probe results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe)
 and [Windows package checks](WINDOWS-ACCEPTANCE.md#windows-0130-alpha2-local-checks).
+
+## Windows catalog comparison
+
+Run [windows_metadata.py](windows_metadata.py) from the repository root
+with Windows Python matching the installed DLL. It uses the standard
+library, reads the driver registration and creates only in-memory data.
+No DSN, elevation, administrator password or external server is needed.
+Use an ordinary PowerShell window to check standard-user access.
+
+1. Find the DLL for your process architecture in the verified Windows
+   package. Copy its 64-character SHA-256 from the corresponding
+   `SHA256SUMS` entry. Use a package with `CatalogMode=Standard` and the
+   documented Unicode exports. Both the release and development builds
+   in the [test record](DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix)
+   support this procedure.
+2. In PowerShell, from the checkout, run the following for an x64 install.
+   Replace the path if you installed elsewhere. The prompt asks for the
+   expected digest from step 1.
+
+~~~powershell
+$dll = Join-Path $env:ProgramFiles 'SQLiteODBC-CIS\x64\sqlite3odbc-cis.dll'
+$sha = (Read-Host 'Verified x64 DLL SHA-256').Trim()
+py -3-64 -I -B -X utf8 cis-fork\tests\windows_metadata.py --dll $dll --sha256 $sha
+~~~
+
+3. Check the final `METADATA` line. Exit 0 requires all selected rows
+   and cleanup to match. Exit 2 indicates an open or incomplete group,
+   or an invalid option. A setup failure may stop before the matrix.
+   Keep the first error, route, StepAPI mode, function and `CALL` arguments.
+   Check local logs for machine details before sharing them.
+
+The full run has 384 lookups. Each function gets a fresh process for
+each route and StepAPI mode, a new in-memory database and a fresh
+statement for every call. The script verifies the loaded DLL path.
+Columns and tables use narrow ASCII identifiers to isolate argument
+handling from the client code page. The connection, DDL and diagnostics
+use W calls on every route. Only the catalog entry point varies.
+
+| Selector | Catalog entry point |
+| --- | --- |
+| `--route direct-W` | Call the driver's W export directly. The DLL exposes only W for these functions. |
+| `--route manager-W` | Request W through the Windows manager. |
+| `--route manager-ANSI` | Request the unsuffixed function, as in the pyodbc primary-key trace. |
+| `--route manager-A` | Request the explicitly suffixed A export. Some Wine builds stop at an unimplemented entry point. |
+
+To retest [WineHQ #61162](https://bugs.winehq.org/show_bug.cgi?id=61162),
+append `--function SQLPrimaryKeys --route manager-ANSI --step 0` to
+the command above. Expect four single-row results containing only `id`.
+Run the same command with `--null-length 0` to change the length on NULL
+pointers alone. The default is SQL_NTS. An empty string always uses
+a non-NULL terminated buffer. Keep these inputs distinct.
+
+`OPEN` includes a failed call or a row mismatch. For a failed call,
+`diag=100` means SQLGetDiagRecW returned no record. `INCOMPLETE`
+counts the whole group if the client stops, times out after 30 seconds
+or omits an expected result or cleanup. Remaining groups still run.
+Use Windows Python inside a disposable prefix for Wine tests. Keep
+Wine's built-in manager and record its version separately.
+
+For offline checks on Debian, run
+`python3 -B cis-fork/tests/test_windows_metadata.py`.
 
 ## SQLite shell prompts
 
