@@ -46,9 +46,10 @@ possible with a short description and an optional local diagnostic ZIP.
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
-the successful uninterrupted cycle. Resume [client investigations](#compatibility-investigations)
-with the [Excel shutdown comparison](tests/README.md#desktop-excel-shutdown).
-The paired checks are ready for a native run on the installed Alpha.8 driver.
+the successful uninterrupted cycle. [Excel x64 on Alpha.8](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-shutdown-on-alpha8)
+imported 201/201 rows. Shutdown timed out with both a blank workbook
+and QueryTables. Keep [client investigations](#compatibility-investigations)
+separate from the verified import.
 Recheck Wine and native ARM64 when the relevant hosts are available. Keep the
 [RC matrix](#platform-and-release-decisions) separate from these checks.
 
@@ -159,7 +160,7 @@ A reproducible driver regression takes priority over new features.
 | --- | --- | --- |
 | High | Can a Windows client safely release a [shared ARD](COMPATIBILITY.md#windows-shared-ard-lifetime)? | Keep explicit detachment as the documented workaround. In an isolated process compare direct calls with an updated manager or an independent driver. Require both original array sizes, statement reuse and cleanup before closing the issue. |
 | High | Do the [Windows ARM64 catalog errors](tests/WINDOWS-ACCEPTANCE.md#combined-windows-rc3) occur on native Windows? | Compare `SQLTables` and `SQLColumns` through direct and manager A/W calls in both StepAPI modes. Record native and Wine results separately. |
-| Medium | Why did [Excel automation](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-alpha6) time out after successful imports? | Compare opening and closing an empty workbook with the same run using QueryTables. Record data, COM cleanup, Excel exit and PowerShell exit separately. Never terminate an existing user session. |
+| Medium | Why did [Excel automation](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-alpha6) time out after successful imports? | The [blank control and QueryTables](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-shutdown-on-alpha8) both timed out. Compare a PowerShell-only control and an independent COM client. Keep measuring both process exits and never terminate an existing user session. |
 | Medium | Which [Windows UI](README.md#windows-interface-language) and [Capture](tests/CAPTURE-TESTS.md) gaps remain? | Test fallback on an unsupported display language, additional DPI settings and the DSN and DBC interfaces with fluent reviewers. For CP936 keep placement by P followed by linking. Retest Z with a new Capture build or a controlled configuration change. |
 
 ### Platform and release decisions

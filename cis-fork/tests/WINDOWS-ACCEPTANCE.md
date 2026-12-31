@@ -39,6 +39,49 @@ came from Wine. A non-elevated account, automatic fallback on a real
 unsupported display language and operation over a network share remain
 outside this result.
 
+### Desktop Excel shutdown on Alpha.8
+
+**Import passed 201/201. Process shutdown failed in both cases.**
+The [paired controller](README.md#desktop-excel-shutdown) from `fc9b190`
+checked the nine kit entries and the registered x64 DLL from `e9902ed`.
+Excel 16.0 build 17932 x64 ran the blank workbook and the import in
+separate sessions.
+
+- `20261231T023203.262384Z` stopped after Blank timed out. This case
+  opened no database or ODBC connection and created no DSN.
+- The next two standalone attempts (`20261231T023812.531419Z` and
+  `20261231T023925.026254Z`) detected an existing Excel process and
+  stopped before COM activation. PowerShell exited with code 1 within
+  0.6 seconds both times. No cells were exported. The operator verified
+  the remaining Excel instance against the Blank PID and creation time
+  and closed it before the retry.
+- `20261231T024654.050141Z` ran `--case QueryTables`. Plain, Fold and Nfc
+  each returned an exact header and 67 rows. Independent replay matched
+  all keys, descriptions, row order and [both search flags](#desktop-excel-import-on-alpha6).
+  All three JSON files were byte-identical to the corresponding Alpha.6
+  exports. Each standalone attempt removed its three temporary DSNs
+  and preserved the catalog hash. All three databases passed an independent
+  integrity check and contained the 67 expected source rows.
+
+| Measurement | Blank | QueryTables |
+| --- | ---: | ---: |
+| `Workbook.Close` duration | 145 ms | 22 ms |
+| `Excel.Quit` duration | 12 ms | 12 ms |
+| Final explicit COM release duration | 124 ms | 28 ms |
+| Last entry since helper start | 2,141 ms | 2,136 ms |
+| Process exits observed within 90 seconds | Neither | Neither |
+
+In both sessions the script reached its final log entry. The controller
+waited 12 more seconds after the observation window and stopped only its
+own PowerShell helper. The resulting exit code 1 followed that intervention.
+The controller did not observe Excel after the timeout. The final retry's
+Excel exit time is unknown. The overall QueryTables result remains `FAIL`.
+
+The timeout also occurs without an ODBC query. These logs do not show
+which component is waiting or establish a driver fault. Investigate
+automation shutdown separately from the verified x64 import. x86 Excel
+remains untested.
+
 ## Alpha.7 native catalog matrix
 
 Run `20261231T004022.069090Z` used the [catalog comparison](README.md#windows-catalog-comparison)
