@@ -40,6 +40,14 @@ with the [archive query and verified copy](../examples/industrial/archive/README
 Open the saved [Grafana dashboard](../examples/industrial/grafana/README.md)
 or relay readings through [MQTT](../examples/industrial/mqtt/README.md)
 and serve the history with [Node-RED](../examples/industrial/node-red/README.md).
+For a simulated outage try the [autonomous collector](../examples/industrial/collector/README.md)
+and verify the receipts before opening the archive.
+[WinCC](../examples/industrial/scada/wincc/README.md) and
+[InTouch](../examples/industrial/scada/intouch/README.md) use Windows ODBC.
+[Ignition](../examples/industrial/scada/ignition/README.md) consumes
+an HTTP snapshot. [CODESYS](../examples/industrial/scada/codesys/README.md)
+and [OpenSCADA](../examples/industrial/scada/openscada/README.md)
+read the same values as Modbus input registers.
 For a Windows 98, 2000 or XP guest transfer a closed fixture to a local disk
 and use the [C89 reader](../examples/industrial/legacy/README.md).
 The [LabVIEW recipe](../examples/applications/labview/README.md) uses the

@@ -22,7 +22,8 @@ without running the collector.
 | Plot both channels | [Grafana](grafana/README.md) | Offline and refreshing dashboards on Debian |
 | Exercise all four together | [Connect the stages](#connect-the-stages) | Debian with both managers |
 | Use an existing OPC DA gateway | [Kepware and a local DA client](opc/README.md#classic-opc-da) | Verification pending |
-| Inspect quality or try an HMI | [Offline panel, WinCC and InTouch](scada/README.md) | Firefox on Debian. Vendor runtimes pending |
+| Collect during an archive outage | [Autonomous collector](collector/README.md) | Two Linux managers and Windows Python x64 in Wine |
+| Inspect quality or try an HMI | [WinCC, InTouch, Ignition, CODESYS and OpenSCADA](scada/README.md#choose-an-application) | Local HTTP, Modbus, Jython, ST and VBScript checks. Vendor runtimes pending |
 | Page through history, export or verify a snapshot | [Archive recipes](archive/README.md) | Debian, snapshot and readback also in Wine |
 | Use a native or legacy compiler | [C89 reader](legacy/README.md) | GCC, Clang and MinGW-w64 with Wine |
 | Use LabVIEW or the original exercise | [Four-row fixture](#four-row-fixture) | SQL and Python on Debian. LabVIEW pending |

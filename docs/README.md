@@ -17,6 +17,9 @@ OPC UA, SCADA displays, old Windows readers and archive verification.
 Follow the [Modbus TCP and MQTT exercise](../examples/industrial/README.md#connect-the-stages)
 through [Node-RED](../examples/industrial/node-red/README.md) to
 [Grafana history](../examples/industrial/grafana/README.md).
+For unattended input try the [disk queue](../examples/industrial/collector/README.md).
+Choose a [SCADA example](../examples/industrial/scada/README.md#choose-an-application)
+by runtime and connection method.
 [One mechanical catalog](../examples/PLATES.md) feeds a FreeCAD model, a
 LibreOffice spreadsheet and Windows CAD lookups.
 

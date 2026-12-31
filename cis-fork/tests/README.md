@@ -150,6 +150,91 @@ and static recordsets did not yield a row. The [VBScript](../../examples/industr
 reports the failure with exit 1. Native ODBC and Python read the same
 dataset. Do not count the ADO route as passing.
 
+### Collector and SCADA
+
+Start with the [collector setup](../../examples/industrial/collector/README.md).
+From the repository root use a fresh local test environment. The default
+suite creates temporary sample databases, starts its own workers, forces
+a **test child** to exit between commits and terminates only the background
+workers it created. It never opens a user DSN or existing archive.
+Omit `--loopback` for file-only tests. For loopback install
+[PyModbus](../../examples/industrial/modbus/README.md#run-one-batch)
+and reserve `127.0.0.1` ports 15020 and 18881. Stop any previous demo
+server or Node-RED flow before starting.
+
+~~~sh
+"$py" -B cis-fork/tests/test_collector.py --driver "$driver" --loopback
+"$(dirname "$driver")/cis-odbc" "$py" -B cis-fork/tests/test_collector.py --driver "$driver" --loopback
+~~~
+
+On Windows use the registered driver and matching Python architecture.
+
+~~~bat
+examples\.venv\Scripts\python.exe -B cis-fork\tests\test_collector.py --loopback
+~~~
+
+Expect `PASS collector`. Verify that the crash leaves eight archive rows
+and eight pending receipts, then zero new inserts and eight reconciled
+receipts. Other cases include duplicate input, conflicting rows, lost
+acknowledged data, swapped database roles, an unrelated archive, an absent
+destination, a writer lock during two file arrivals, and atomic rejection
+of an input crossing the 128-row limit. Loopback adds the Modbus input
+simulator, a complete HTTP response, the Ignition conversion and a check
+of all 20 OpenSCADA register offsets against the two-channel snapshot.
+
+**Recorded runs.** Debian 13 amd64, system unixODBC 2.3.12 and packaged
+2.3.12-cis5, and Windows Python x64 in a temporary Wine 11 prefix passed
+with the Alpha.8 driver (`e9902ed`), pyodbc 5.5.0 and PyModbus 3.17.0.
+Windows Python used an isolated portable setup. The Windows installer
+and the sample executables ran only inside the test prefix.
+
+**Application checks.** These isolate conversion and protocol behavior.
+All five application runtimes, native Windows and macOS still need tests.
+Record the edition, runtime bitness, connection path, source sequences,
+quality and output. Keep the known Wine ADO failure separate.
+
+| Application | Checked here | Still needed |
+| --- | --- | --- |
+| [WinCC](../../examples/industrial/scada/wincc/README.md) | Both Wine script hosts ran `CheckMeter` with a stub returning the expected trace, an error and an unexpected row | Real ADO fetch and button in RT Professional |
+| [InTouch](../../examples/industrial/scada/intouch/README.md) | The archive and reference SQL distinguish rows 6 and 8 | QuickScript, bind list, cleanup and display |
+| [Ignition](../../examples/industrial/scada/ignition/README.md) | CPython and standalone Jython 2.7.4 converted the HTTP response | Designer HTTP wrapper and script console |
+| [CODESYS](../../examples/industrial/scada/codesys/README.md) | matiec compiled the block and example program. GCC with UBSan passed the decoder vectors | Editor, runtime, mapping and communication status |
+| [OpenSCADA](../../examples/industrial/scada/openscada/README.md) | A PyModbus client read the register bank. The map matched both quality words | Import into DAQ.ModBus and display |
+
+To repeat the Jython conversion, [serve the HTTP snapshot](../../examples/industrial/scada/README.md#serve-a-local-snapshot)
+on the same host. Use Java 17, a trusted standalone Jython jar and a
+new temp file. Compare with the two expected Designer lines.
+
+~~~sh
+jar=/absolute/path/to/jython-standalone.jar
+work=$(mktemp -d)
+curl -fsS http://127.0.0.1:18881/meter/history -o "$work/history.json"
+java -Dpython.cachedir="$work/cache" -jar "$jar" -c "execfile('examples/industrial/scada/ignition/meter_history.py'); import sys; print(latest(open(sys.argv[1]).read()))" "$work/history.json"
+~~~
+
+For the optional Structured Text check, use a separate trusted checkout
+of [Beremiz matiec](https://github.com/beremiz/matiec) with the generated
+C API used by [the test harness](check_meter_st.c). The tested revision
+was `dd35fae5004b`. Install CMake, GCC, G++, Bison and Flex. The generated
+files belong in a scratch directory. No PLC runtime is needed.
+
+~~~sh
+root="$PWD"
+compiler=/absolute/path/to/matiec
+work=$(mktemp -d)
+cmake -S "$compiler" -B "$work/build" -DBUILD_TESTING=OFF
+cmake --build "$work/build" --target iec2c
+cd "$work"
+"$work/build/bin/iec2c" -I "$compiler/lib" "$root/examples/industrial/scada/codesys/FB_DemoMeter.st"
+gcc -I . -I "$compiler/lib/C" -fsanitize=undefined -fno-sanitize-recover=all "$root/cis-fork/tests/check_meter_st.c" -lm -o check
+./check
+cd "$root"
+~~~
+
+Expect `PASS DemoMeter ST vectors`. Cases cover zero, signed extrema,
+−1 microvolt, missing data after a good value, an unknown quality,
+a mismatched channel and a failed read.
+
 ### Recorded runs
 
 Debian 13 amd64, SQLite 3.55.0 from the Alpha.8 package built at `e9902ed`.

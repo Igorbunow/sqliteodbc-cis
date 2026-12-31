@@ -73,7 +73,11 @@ source time, channel, microvolts and quality. No hardware is required.
 | Exchange samples or publish a batch | [MQTT](industrial/mqtt/README.md) | Mosquitto and Paho |
 | Serve a validated history | [Node-RED](industrial/node-red/README.md) | Importable flow, local profile and HTTP check |
 | Plot voltage over time | [Grafana](industrial/grafana/README.md) | Saved dashboard or [refresh from the full chain](industrial/README.md#connect-the-stages) |
-| Display the latest readings | [SCADA and HMI](industrial/scada/README.md) | HTML, SQL, VBScript, WinCC and InTouch |
+| Keep samples during an outage | [Autonomous collector](industrial/collector/README.md) | Local queue, retries and restart checks |
+| Display the latest readings | [SCADA and HMI](industrial/scada/README.md) | Offline reference panel and loopback services |
+| Use Windows ODBC in an HMI | [WinCC](industrial/scada/wincc/README.md) · [InTouch](industrial/scada/intouch/README.md) | VBScript checker and SQL Access action |
+| Read JSON in a Designer console | [Ignition](industrial/scada/ignition/README.md) | Jython and a local HTTP snapshot |
+| Decode the latest input registers | [CODESYS](industrial/scada/codesys/README.md) · [OpenSCADA](industrial/scada/openscada/README.md) | Structured Text and DAQ.ModBus configuration |
 | Reopen a consistent archive | [History and snapshots](industrial/archive/README.md) | UTC windows, paging, CSV and `cis-snapshot` |
 | Inspect an archive with an old toolchain | [C89 on legacy Windows and Wine](industrial/legacy/README.md) | ODBC 3 console reader for `DemoMeter` |
 

@@ -49,24 +49,33 @@ def load_csv(source):
     return rows
 
 
-def connect(driver, path, *, writable=False):
+def connect(driver, path, *, writable=False, timeout_ms=None):
     path = path.resolve(strict=True)
     if not path.is_file() or any(c in driver + str(path) for c in ";{}\r\n"):
         raise ValueError("Use a plain local filename and driver without connection delimiters")
     text = (f"Driver={{{driver}}};Database={path};NoCreat=1;NoTXN=0;"
             f"ReadOnly={0 if writable else 1};")
+    if timeout_ms is not None:
+        if type(timeout_ms) is not int or not 0 <= timeout_ms <= 2147483647:
+            raise ValueError("Expected an integer lock timeout in milliseconds")
+        text += f"Timeout={timeout_ms};"
     return pyodbc.connect(text, autocommit=not writable)
 
 
-def write_batch(db, rows):
-    """One commit per batch. Only the caller's new file may be opened for writing."""
+def reading_schema():
+    """Use the same Reading table for batch and queued acquisition."""
     schema, marker, _ = (HERE / "measurements.sql").read_text(encoding="utf-8").partition(
         "-- Fixture rows")
     if not marker:
         raise ValueError("Missing schema boundary")
+    return schema
+
+
+def write_batch(db, rows):
+    """One commit per batch. Only the caller's new file may be opened for writing."""
     with closing(db.cursor()) as cur:
         try:
-            cur.execute(schema)
+            cur.execute(reading_schema())
             for row in rows:
                 cur.execute(f"INSERT INTO Reading ({FIELDS}) VALUES (?, ?, ?, ?, ?)", row)
             db.commit()

@@ -34,11 +34,16 @@ def decode(registers):
     return seq, stamp, f"CH{channel}", value if valid else None, "OK" if valid else "MISSING"
 
 
-async def replay(rows):
-    """Serve one immutable batch locally and read each row with function 04."""
+def register_server(rows):
+    """Build a read-only simulator for validated rows inside an asyncio loop."""
     words = [word for row in rows for word in encode(row)]
     data = SimData(0, values=words, datatype=DataType.REGISTERS, readonly=True)
-    server = ModbusTcpServer(SimDevice(UNIT, data), address=(HOST, PORT))
+    return ModbusTcpServer(SimDevice(UNIT, data), address=(HOST, PORT))
+
+
+async def replay(rows):
+    """Serve one immutable batch locally and read each row with function 04."""
+    server = register_server(rows)
     client = AsyncModbusTcpClient(HOST, port=PORT, timeout=3, retries=0)
     received = []
     try:
