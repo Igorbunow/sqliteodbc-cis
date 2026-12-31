@@ -43,6 +43,26 @@ def check(lib, st, expected, wide):
     print('PASS',expected[:20], 'W characters',chars,'UTF-8 bytes',n,'ANSI reads',tests)
 
 
+def integers(lib, st, wide):
+    """Exercise both ANSI exports and the W control on one driver record."""
+    for name in ('SQLGetDiagField', 'SQLGetDiagFieldA', 'SQLGetDiagFieldW'):
+        fn = getattr(lib, name)
+        fn.argtypes, fn.restype = wide.diagfield.argtypes, wide.diagfield.restype
+        # SQL_DIAG_NATIVE, SQL_DIAG_ROW_NUMBER, SQL_DIAG_COLUMN_NUMBER
+        for field_id, value in ((5, C.c_int32(19)), (-1248, C.c_ssize_t(0x1234567)), (-1247, C.c_int32(8))):
+            width = C.sizeof(value)
+            for capacity in (0, width, 16):
+                for record in (1, 2):
+                    buf = (C.c_uint64 * 2)()
+                    C.memset(buf, 0xa5, C.sizeof(buf))
+                    rc = fn(3, st, record, field_id, buf, capacity, None)
+                    prefix = bytes(value) if record == 1 else b''
+                    require(rc == (0 if record == 1 else 100) and
+                            bytes(buf) == prefix + b'\xa5' * (C.sizeof(buf) - len(prefix)),
+                            (name, field_id, capacity, record, rc, bytes(buf)))
+    print('PASS 54 integer diagnostic reads and missing records')
+
+
 def main():
     driver=Path(sys.argv[1]).resolve(strict=True)
     lib=C.CDLL('libodbc.so.2')
@@ -58,6 +78,8 @@ def main():
                     for name in names:
                         require(w.exec(st,w.text('SELECT * FROM "' +name+'"'),-3)==-1,'missing table')
                         check(lib,st,name,w)
+                        if driver.name == 'both.so':
+                            integers(lib, st, w)
             finally:
                 w.ok(w.disconnect(dbc),'disconnect')
     for line in Path('/proc/self/maps').read_text().splitlines():

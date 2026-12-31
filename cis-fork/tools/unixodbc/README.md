@@ -1,7 +1,8 @@
 # Private unixODBC manager
 
-The cis6 build uses the verified Debian 2.3.12 source with the diagnostic,
-UTF-8, connections, runtime and identifier patches applied in order. The third patch folds
+The cis7 build uses the verified Debian 2.3.12 source with the diagnostic,
+UTF-8, connections, runtime, identifier and integer diagnostic patches
+applied in order. The third patch folds
 SQLDriverConnectA and W into a single implementation. The large deleted
 blocks are the separate upstream W path and earlier string handling.
 The connections and runtime patches normalize upstream whitespace.
@@ -42,6 +43,24 @@ with a disposable profile.
 See the [connection tests](../../tests/test_unixodbc_connections.py) and
 [international probe](../../unicode/INTERNATIONAL.md#linux-ansi-findings).
 The original 0.9 experiment used only the diagnostic patch.
+
+## Integer diagnostic fields
+
+The [cis7 patch](unixODBC-2.3.12-diag-integers.patch) keeps three standard
+record fields out of the ANSI text converter for Unicode drivers.
+SQL_DIAG_ROW_NUMBER is SQLLEN. SQL_DIAG_COLUMN_NUMBER and SQL_DIAG_NATIVE
+are SQLINTEGER. The manager passes the caller's storage directly to
+SQLGetDiagFieldW, including when the caller supplies its byte size.
+String fields, driver-defined fields, header records and direct driver
+calls retain their previous behavior.
+
+Run the [numeric write comparison](../../tests/README.md#numeric-writes)
+with both managers. A strict failure on the system route is recorded
+separately from private acceptance. In the standalone comparison below,
+[check_fields.py](check_fields.py) also verifies both ANSI exports and W
+against [both.c](both.c) with zero, native and larger capacities, missing
+records and nonzero guard bytes. Expect 54 integer checks. See the
+[observed results](../../tests/DIAGNOSTIC-ACCEPTANCE.md#alpha3-numeric-writes).
 
 ## Original diagnostic experiment
 

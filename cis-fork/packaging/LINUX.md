@@ -367,6 +367,16 @@ retrying. The link switch is atomic. Removal consists of separate file
 operations and can be interrupted. An external DSN stays on disk and
 will fail to connect until the driver is installed again.
 
+### Private deployment with cis7
+
+Use the cis7 deployment helper for packages with manager revisions
+cis1 through cis7, including rollback to an older installation. The new
+manager returns complete numeric diagnostic row, column and native error
+values through ANSI. This matters even when SQLSTATE and the message
+are correct. Run the [numeric checks](../tests/README.md#numeric-writes)
+through `cis-odbc`. The wrapper affects only the launched process and
+its children. Installing this package leaves system unixODBC unchanged.
+
 ### Private deployment with cis6
 
 For cis6 use the deployment helper from the new package, including

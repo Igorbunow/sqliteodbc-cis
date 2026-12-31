@@ -7,9 +7,34 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.2 diagnostics](#native-alpha2-capabilities) · [Alpha.1 Windows](#native-alpha1-identifiers) · [Wine](#windows-0140-alpha1-staging) · [0.13.0 draft](#windows-0130-draft-acceptance) · [Capture and Altium](#live-cad-on-the-0130-draft) ·
+[Alpha.3 numeric writes](#native-alpha3-numeric-writes) · [Alpha.2 diagnostics](#native-alpha2-capabilities) · [Alpha.1 Windows](#native-alpha1-identifiers) · [Wine](#windows-0140-alpha1-staging) · [0.13.0 draft](#windows-0130-draft-acceptance) · [Capture and Altium](#live-cad-on-the-0130-draft) ·
 [GitHub RC1](#rc1-github-binaries-on-windows) · [Native RC1](#native-windows-0130-rc1) · [RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Native Alpha.3 numeric writes
+
+**31 December 2026.** Both [installed commands](WINDOWS-TRANSITIONS.md#check-numeric-writes)
+passed in an elevated session on Windows build 22622 with x64 Python
+3.14.11. Both logs, all 171 kit files, the x64 and x86 installed hashes
+and both registry views matched the handoff. No installation or CAD run
+was needed. The numeric test itself used x64 only.
+
+- Driver `c2f6e4f1176a0a36295441d3d9e7485bc77392ec`, tests `bf21a6bda6a94c4d76ab489e3604943bc42fa8b9`.
+- Transition SHA-256 `5095cc038addb9d30c6d7b60b970d7cb4a2e58864a3270aba1d43e776ecdd3c1`.
+
+Direct W, manager W and unsuffixed ANSI passed with StepAPI off and on.
+Across six separate files, all 36 grouped attempts returned 22018 at row
+1, parameter 8. All 42 rollbacks left only the original part. Each corrected
+commit added exactly one part with integer `2147483648` and one link.
+The 156 additional attempts included signed limits, NULL, exact integers
+above 2^53, out-of-range and fractional conversions. The read-only SQLite
+checks, DECIMAL(9,2) metadata and short-buffer continuations all passed.
+
+Across the 90 deliberate rejections, the native error was -1 with 48
+instances of 22018, 24 of 22001 and 18 of 22003. The numeric diagnostic
+positions were complete for both capacities, including the ANSI path.
+This distinguishes the [Alpha.2 text lengths](#native-alpha2-capabilities)
+from the [numeric field failures on other managers](DIAGNOSTIC-ACCEPTANCE.md#alpha3-numeric-writes).
 
 ## Native Alpha.2 capabilities
 

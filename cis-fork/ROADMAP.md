@@ -4,7 +4,7 @@
 
 ## Current scope
 
-**0.14.0 Alpha.2 diagnostics qualified. Alpha.3 numeric checks are in progress.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
+**0.14.0 Alpha.2 diagnostics qualified. Alpha.3 numeric checks passed on Windows and private Linux amd64.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
 the [driver comparison](AUDIT-0.13.0.md#comparison-with-current-odbc-drivers)
 and the [first reproducible discrepancy](AUDIT-0.13.0.md#identifier-length-reproduction).
 The reference is the [published 0.13.0 release](#public-verification-of-0130).
@@ -115,9 +115,11 @@ attachment excludes paths, DSNs, SQL, connection strings and secrets.
 
 **Status.** The [portable test](tests/README.md#numeric-writes) passed
 the storage and rollback checks on [Debian and Wine](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha3-numeric-writes).
-ANSI diagnostic positions failed on both unixODBC managers and Wine.
-The [native run](tests/WINDOWS-TRANSITIONS.md#check-numeric-writes)
-is pending. Defer live CAD until after Alpha.5.
+[Native Windows x64](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-numeric-writes)
+passed all six combinations. Private unixODBC cis7 corrected the numeric
+diagnostic positions on Debian amd64. System unixODBC and Wine retain
+the documented failures. Repeat the bundled checks on the remaining
+Linux targets before release. Defer live CAD until after Alpha.5.
 
 - Turn the [Capture grouped integer](../docs/CAD.md#capture-rejects-a-grouped-integer)
   into a portable regression. Compare `2147483648` with versions grouped

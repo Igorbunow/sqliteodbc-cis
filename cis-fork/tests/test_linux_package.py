@@ -90,9 +90,9 @@ def manifest(folder, commit):
     expected = sorted(digest(folder / name) + '  ' + name for name in FILES)
     require(sorted((folder / 'SHA256SUMS').read_text().splitlines()) == expected, 'Checksum mismatch')
     lines = (folder / 'build-info.txt').read_text().splitlines()
-    require([s for s in lines if s.startswith('manager=')] == ['manager=unixODBC-2.3.12-cis6'],
+    require([s for s in lines if s.startswith('manager=')] == ['manager=unixODBC-2.3.12-cis7'],
             'Missing UTF-8 manager')
-    for name in ('ansi-message', 'utf8', 'connections', 'runtime', 'identifiers'):
+    for name in ('ansi-message', 'utf8', 'connections', 'runtime', 'identifiers', 'diag-integers'):
         patch_file = ROOT / f'cis-fork/tools/unixodbc/unixODBC-2.3.12-{name}.patch'
         require(digest(patch_file) + '  ' + patch_file.name in lines, f'{name} patch mismatch')
     elf(folder / 'libodbc.so.2', False)
@@ -290,6 +290,8 @@ def main():
                 ansi_probe(folder, library, 'libodbc.so.2')
                 print('PASS bundled manager UTF-8 SQL, path lengths and truncation')
                 if args.regression:
+                    numeric = Path(__file__).with_name('test_numeric_writes.py')
+                    subprocess.run([sys.executable, '-B', numeric, '--library', library], check=True)
                     suite = Path(__file__).with_name('test_international.py')
                     subprocess.run([sys.executable, '-B', suite, '--linux', package], check=True)
                     replay = suite.with_name('test_capture_search.py')

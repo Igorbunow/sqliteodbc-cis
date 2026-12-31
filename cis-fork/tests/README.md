@@ -470,7 +470,8 @@ entry point prepared the SQL. Each combination gets a new private file.
 Expect `PASS numeric writes 6 routes and modes`. A `PASS storage` line
 covers that combination's data only. `LOCATION mismatch` records missing
 or incomplete diagnostic fields and keeps the overall exit nonzero even
-when every data check passes. Compare [recorded results](DIAGNOSTIC-ACCEPTANCE.md#alpha3-numeric-writes)
+when every data check passes. For the bundled Linux manager use cis7 or
+later to include the integer field fix. Compare [recorded results](DIAGNOSTIC-ACCEPTANCE.md#alpha3-numeric-writes)
 before attributing an error to SQLite.
 
 ## Identifier length checks
@@ -511,7 +512,7 @@ keep the strict result. On Debian unixODBC 2.3.12, a length-only or
 short ANSI attribute read can return twice the byte count for ASCII.
 For that case alone, rerun the same `managerA` command with
 `--allow-unixodbc-ansi-length` appended. Inspect the reported exception
-count. Keep cis6 strict. Do not apply this option to Windows or to
+count. Keep cis6 and later strict. Do not apply this option to Windows or to
 another kind of error.
 
 For Windows use the [installed pair check](WINDOWS-TRANSITIONS.md#compare-identifier-lengths).

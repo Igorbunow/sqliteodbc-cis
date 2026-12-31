@@ -7,7 +7,7 @@ mkdir manager
 cd manager
 mkdir sources
 cp "$kit"/{sources.sha256,build-private.sh,check-file-dsn.py,both.c,client.c} sources/
-cp "$kit"/unixODBC-2.3.12-{ansi-message,utf8,connections,runtime,identifiers}.patch sources/
+cp "$kit"/unixODBC-2.3.12-{ansi-message,utf8,connections,runtime,identifiers,diag-integers}.patch sources/
 while read -r hash name; do
     if [[ -n ${CIS_UNIXODBC_SOURCES:-} ]]; then
         cp "$CIS_UNIXODBC_SOURCES/$name" sources/
@@ -30,6 +30,7 @@ patch --batch --fuzz=0 -p1 <../sources/unixODBC-2.3.12-utf8.patch
 patch --batch -l --fuzz=0 -p1 <../sources/unixODBC-2.3.12-connections.patch
 patch --batch -l --fuzz=0 -p1 <../sources/unixODBC-2.3.12-runtime.patch
 patch --batch -l --fuzz=0 -p1 <../sources/unixODBC-2.3.12-identifiers.patch
+patch --batch -l --fuzz=0 -p1 <../sources/unixODBC-2.3.12-diag-integers.patch
 args=()
 if [[ -n ${2:-} ]]; then
     args=(--host="$2" --build="$(gcc -dumpmachine)")

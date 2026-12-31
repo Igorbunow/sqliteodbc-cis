@@ -55,6 +55,12 @@ SQLRETURN SQL_API SQLGetDiagFieldW(SQLSMALLINT type,SQLHANDLE h,SQLSMALLINT idx,
     if(type!=3)return SQL_NO_DATA;
     if(field==SQL_DIAG_NUMBER){*(SQLINTEGER*)p=1;return SQL_SUCCESS;}
     if(idx!=1)return SQL_NO_DATA;
+    if (field == SQL_DIAG_NATIVE || field == SQL_DIAG_ROW_NUMBER || field == SQL_DIAG_COLUMN_NUMBER) {
+        if (!p) return SQL_ERROR;
+        if (field == SQL_DIAG_ROW_NUMBER) *(SQLLEN *)p = 0x1234567;
+        else *(SQLINTEGER *)p = field == SQL_DIAG_NATIVE ? 19 : 8;
+        return SQL_SUCCESS;
+    }
     if(field!=SQL_DIAG_MESSAGE_TEXT)return SQL_ERROR;
     SQLRETURN rc=copy_text(p,n/2,&k,"UNIT TEST");
     if(len)*len=k*2;

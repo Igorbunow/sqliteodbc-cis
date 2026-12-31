@@ -36,6 +36,8 @@ ignores BufferLength. The paired W read checks the same statement.
 | --- | --- | --- | --- |
 | Debian unixODBC 2.3.12 | Correct | Two bytes only | FAIL, 60 mismatches |
 | Private cis6 | Correct | Two bytes only | FAIL, 60 mismatches |
+| Private cis7 | Correct | Correct | PASS |
+| [Windows 22622 x64](WINDOWS-ACCEPTANCE.md#native-alpha3-numeric-writes) | Correct | Correct | PASS |
 | Wine 11.0 | Unchanged buffer | Two bytes only | FAIL, 120 mismatches |
 
 All W reads returned row 1 and parameter 8 for grouped input or 1 for
@@ -43,8 +45,24 @@ the other failures. An ANSI result of `08 00 A5 A5` instead of
 `08 00 00 00` for parameter 8 shows why a zero-initialized buffer hides
 the problem. An earlier Wine run stopped at the unimplemented explicit
 `SQLExecDirectA` entry point. The matrix uses `SQLExecDirect` for ANSI
-on every platform. These observations do not establish native Windows
-behavior. Use the [installed test](WINDOWS-TRANSITIONS.md#check-numeric-writes).
+on every platform.
+
+**Private manager correction.** With test revision `bf21a6b`, only the
+Debian amd64 manager changed between the cis6 failure and cis7 pass.
+The [integer field patch](../tools/unixodbc/README.md#integer-diagnostic-fields)
+also fixed SQL_DIAG_NATIVE on the control driver. All six combinations
+passed in both the packaging and standalone private manager builds.
+The latter comparison reproduced the unmodified manager's message
+failure and passed all 54 integer controls on the patched manager.
+
+A disposable integration fixture used unchanged Alpha.1 binaries with
+the new manager, source archive and deployment helper. The full
+relocated amd64 regression passed, including 126 diagnostic cases with
+zero exceptions, pyodbc, pooling and file DSNs. Private install, upgrade
+and rollback passed. The strict identifier controls passed 48 direct W,
+48 manager W and 30 ANSI cases. Both Alpha.2 capability reports were
+byte-identical to cis6. This was a local integration check. A clean
+release build and the other Linux targets still require qualification.
 
 ## Alpha.2 ODBC capabilities
 

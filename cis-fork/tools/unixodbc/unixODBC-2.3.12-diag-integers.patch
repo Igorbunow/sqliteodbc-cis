@@ -1,0 +1,16 @@
+--- a/DriverManager/SQLGetDiagField.c
++++ b/DriverManager/SQLGetDiagField.c
+@@ -622,7 +622,12 @@
+                 return ansi_driver_message( head, rec_number, diag_info_ptr,
+                         buffer_length, string_length_ptr );
+
+-            if ( diag_info_ptr && buffer_length > 0 )
++            /* Integer record fields use the same representation in A and W.
++             * Pass the application's storage through even with a byte count. */
++            if ( diag_info_ptr && buffer_length > 0 &&
++                 diag_identifier != SQL_DIAG_NATIVE &&
++                 diag_identifier != SQL_DIAG_ROW_NUMBER &&
++                 diag_identifier != SQL_DIAG_COLUMN_NUMBER )
+             {
+                 s1 = malloc( ( buffer_length + 1 ) * sizeof( SQLWCHAR ));
+             }

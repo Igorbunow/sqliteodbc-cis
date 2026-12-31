@@ -18,6 +18,10 @@ test builds have different scopes. For exact test conditions use the
 - The [portable regression](cis-fork/tests/README.md#numeric-writes)
   checks grouped input, rollback and correction, independent SQLite
   storage, numeric boundaries and diagnostic positions without CAD.
+- [Private unixODBC cis7](cis-fork/tools/unixodbc/README.md#integer-diagnostic-fields)
+  preserves the full integer values of diagnostic row, column and native
+  error fields on the ANSI path to a Unicode driver. Linux deployment
+  accepts earlier private manager revisions.
 
 ### 0.14.0 Alpha.2 diagnostics
 
