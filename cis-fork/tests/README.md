@@ -61,7 +61,8 @@ and [Windows package checks](WINDOWS-ACCEPTANCE.md#windows-0130-alpha2-local-che
 
 ## Metadata options
 
-See the [Linux and Wine results](ODBC-ACCEPTANCE.md#alpha8-metadata-options)
+See the [Linux and Wine results](ODBC-ACCEPTANCE.md#alpha8-metadata-options),
+[native Windows results](WINDOWS-ACCEPTANCE.md#alpha8-upgrade-and-metadata)
 and the [installed Windows repeat command](WINDOWS-TRANSITIONS.md#repeat-the-metadata-test).
 
 

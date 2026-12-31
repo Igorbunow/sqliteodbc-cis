@@ -7,8 +7,37 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Alpha.8 upgrade and metadata
+
+**Pass.** On 2026-12-31 UTC the [verified controller](WINDOWS-TRANSITIONS.md)
+completed a single upgrade from the combined Alpha.3 package (`1cdb48d`)
+to Alpha.8 (`e9902edc62a8632cd69a8bd357a562cdcec1f367`). The station ran
+`upgrade`, with no rollback or reinstall. The [Alpha.3 cycle](#native-alpha3-cycle-and-interrupted-regression)
+and [offline Alpha.8 trials](ODBC-ACCEPTANCE.md#alpha8-metadata-options)
+cover different transitions.
+
+| Check | Recorded result |
+| --- | --- |
+| Station | Run `20261231T015050.593052Z`, Windows build 22622, 64-bit Python 3.14.11, pyodbc 5.5.0, ACP 1251, Russian regional format. The elevated session continued after a warning. |
+| Package pair | Transition SHA-256 `3a3b5f9827796fa7f3b3e7e4949b7367f288402c49e743745f1e224b193ba7ca`. Both registered DLLs and the uninstaller matched each package. The final inventory contained one product, component mask 31 and 17 files. All 168 files in the transfer inventory still matched after testing. |
+| Continuity | The same temporary User DSN passed SQLConnectW before and after setup. The profile was unchanged and was removed after the check. The retained `upgrade.db` matched SHA-256 `b3ccdaf35ee2fb30623e3313f5e95ed3c910501412219947658088dc3f3c0f19`. Independent read-only verification returned `ok` for integrity and exactly one marker, integer `9007199254740993`. |
+| [Metadata](README.md#metadata-options) | Run `20261231T015108.073869Z` passed x64 direct W and manager W/A. All three exercised FTS5 visibility, statistics, shadow cursor protection, peer DDL, transaction rollback and attachments. Direct W also checked silent DSN editing, SQLConnect, explicit overrides and replay after profile edits. |
+| International | Setup and prompt checks covered all four metadata choices, reset, preview filtering and inherited keys. The x64 run passed 70 samples and 33 comparison pairs in each of six routes (direct W and manager W/A, StepAPI 0/1). Installed x86 and x64 international and strict conversion probes passed both modes. |
+| Runtime | All 38 x64 stages, including 42/42 recovery cases, completed. The 93 runtime inputs were unchanged. Driver identity and legacy overrides passed on both architectures. Installed command-line tools passed pipes, multiline SQL and escaping. |
+| Diagnostics | All three reports matched the source revision, driver `00.13.0000` and SQLite 3.55.0. Both file modes passed commit, rollback, catalog, Unicode, exact BIGINT and cleanup. |
+| UI | English Windows UI at 120 DPI, system ICU 68.2.0.10. All seven languages and Automatic passed in x64 Setup and both DBC tools. The original language was restored. Six Settings captures showed readable English (Automatic) and German text. The DBC bitmaps include unused black margins. The DSN tab strip scrolls horizontally. |
+
+Review of 143 logs found no unexpected failure. The Windows manager's
+[known ANSI diagnostic field length exceptions](#native-alpha3-acceptance-completed)
+remained at 6, 9 and 42. The 120 blocked operations were expected database
+lock tests. Native screenshots cover Settings. The [Metadata and Connection
+string images](../../docs/WINDOWS-GUI.md#metadata) and clipboard checks
+came from Wine. A non-elevated account, automatic fallback on a real
+unsupported display language and operation over a network share remain
+outside this result.
 
 ## Alpha.7 native catalog matrix
 

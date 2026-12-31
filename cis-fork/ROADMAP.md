@@ -42,13 +42,13 @@ possible with a short description and an optional local diagnostic ZIP.
 | Alpha.5, independent ARD control | [Wine regression and independent driver](tests/WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks). The [local Wine experiment](tests/wine-ard/README.md) passed all 18 SQLiteODBC-CIS checks. [Native DuckDB](tests/WINDOWS-ACCEPTANCE.md#native-duckdb-comparison) confirmed both allocation calls work on Windows. | [WineHQ #61161](tests/WINDOWS-ACCEPTANCE.md#winehq-bug-61161) covers allocation. [Recheck stock Wine](tests/wine-ard/README.md#recheck-stock-wine) after an update. For Windows release, use another manager build or a driver that first shows 4 and 4. |
 | Alpha.6, issue reports | [Short templates and optional local ZIP](../docs/TROUBLESHOOTING.md#prepare-an-issue-attachment). [Archive checks](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha6-issue-attachments) on Debian and Wine. [Native Windows x64](tests/WINDOWS-ACCEPTANCE.md#alpha6-native-issue-attachments) passed 7/7. | Standard-user access remains untested. [WineHQ #61162](tests/DIAGNOSTIC-ACCEPTANCE.md#winehq-bug-61162) covers primary key lookup. Repeat all [four cases](tests/DIAGNOSTIC-ACCEPTANCE.md#wine-primary-key-lookup) after a Wine update. |
 | Alpha.7, catalog compatibility | [Repeatable metadata checks](tests/README.md#windows-catalog-comparison) on temporary data. [Wine results](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix) cover six functions in [#61162](https://bugs.winehq.org/show_bug.cgi?id=61162#c1). | [Native Windows x64](tests/WINDOWS-ACCEPTANCE.md#alpha7-native-catalog-matrix) passed 384/384 lookups and 7/7 probe checks. Non-elevated access remains untested. Retest both ANSI routes after Wine updates. |
-| Alpha.8, metadata policy | [Metadata options](../docs/SETTINGS.md#metadata), [connection preview and network preset](../docs/WINDOWS-GUI.md#connection-string) on shared driver sources. | [Reproduce the checks](tests/README.md#metadata-options). Confirm the installed Windows upgrade, dialogs and cached DSN replay on a test station. |
+| Alpha.8, metadata policy | [Metadata options](../docs/SETTINGS.md#metadata), [connection preview and network preset](../docs/WINDOWS-GUI.md#connection-string) on shared driver sources. | [Windows upgrade and metadata](tests/WINDOWS-ACCEPTANCE.md#alpha8-upgrade-and-metadata) passed 3/3 x64 routes and all 38 runtime stages. [Repeat the checks](tests/README.md#metadata-options). Measure a real share separately. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
-the successful uninterrupted cycle. Finish the Alpha.8 checks before
-resuming [client investigations](#compatibility-investigations), including
-Excel automation, new Wine builds and native ARM64. Keep the
+the successful uninterrupted cycle. Resume [client investigations](#compatibility-investigations)
+with the Excel shutdown comparison on the installed Alpha.8 driver.
+Recheck Wine and native ARM64 when the relevant hosts are available. Keep the
 [RC matrix](#platform-and-release-decisions) separate from these checks.
 
 ### Start with the reader
