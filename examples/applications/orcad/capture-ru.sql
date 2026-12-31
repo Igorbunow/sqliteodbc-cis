@@ -1,3 +1,4 @@
+-- Verification pending for the new generator on native Windows. Manual mapping tested.
 -- UTF-8. Run once in a new capture-ru.db, with a local demo.txt you own.
 -- Replace the example text file path before running the script if necessary.
 BEGIN;

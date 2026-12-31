@@ -22,9 +22,12 @@ def pages():
     yield HOME
     yield ROOT / 'CONTRIBUTING.md'
     yield ROOT / 'CHANGELOG.md'
-    for folder in ('docs', 'cis-fork'):
+    for folder in ('docs', 'cis-fork', 'examples'):
         for page in sorted((ROOT / folder).rglob('*.md')):
-            if 'logs' not in page.relative_to(ROOT).parts:
+            parts = page.relative_to(ROOT).parts
+            if folder == 'examples' and set(parts) & {'.venv', 'target', 'bin', 'obj', 'build'}:
+                continue
+            if 'logs' not in parts:
                 yield page
 
 
@@ -103,6 +106,10 @@ class DocumentationTests(unittest.TestCase):
         text = (ROOT / 'docs/CAD.md').read_text()
         scripts = re.findall(r'~~~sql\n(.*?)~~~', text, re.S)
         capture, extension, altium = scripts
+        for name, block in zip(('orcad/capture', 'orcad/add-model', 'altium/resistors'), scripts):
+            path = ROOT / 'examples/applications' / (name + '.sql')
+            sql = path.read_text(encoding='utf-8')
+            self.assertEqual(block, re.sub(r'^--.*\n', '', sql))
         expected = [('R-010', '10k', 'Precision 10k'), ('R-047', '47k', 'Standard 47k')]
         for table, sql in zip(('Component', 'Resistors'), (capture, altium)):
             with self.subTest(table=table), closing(sqlite3.connect(':memory:')) as db:
@@ -137,7 +144,7 @@ class DocumentationTests(unittest.TestCase):
                         ('R-047',)).fetchone(), ('DEMO_R', 'DEMO_0805'))
 
     def test_cyrillic_capture_example(self):
-        sql = (ROOT / 'docs/examples/capture-ru.sql').read_text(encoding='utf-8')
+        sql = (ROOT / 'examples/applications/orcad/capture-ru.sql').read_text(encoding='utf-8')
         guide = (ROOT / 'docs/capture/ru-RU.md').read_text(encoding='utf-8')
         columns = 'Номер Тип Символ Корпус Номинал Описание Примечание Модель Документ'.split()
 

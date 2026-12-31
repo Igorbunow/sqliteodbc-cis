@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "CISDemoParts") (type "Database") (uri "${KIPRJMOD}/demo.kicad_dbl") (options "") (descr "CIS. Windows and macOS verification pending."))
+)

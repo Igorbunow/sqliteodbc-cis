@@ -2,6 +2,11 @@
 
 [Documentation](README.md) · [Windows setup](../cis-fork/README.md#windows-configuration) · [Application guide](APPLICATIONS.md)
 
+For prewritten SQL choose [Capture](../examples/applications/orcad/README.md)
+or [Altium](../examples/applications/altium/README.md). After creating
+the file, continue at [Register a User DSN](#register-a-user-dsn).
+For another application see the [KiCad library](../examples/applications/kicad/README.md).
+
 Start with **one** client. Each recipe uses a new SQLite file, one
 component table, two rows and a read-only User DSN. First check browsing.
 Capture uses an additional empty service table. Placement also needs a

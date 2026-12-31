@@ -6,6 +6,73 @@ Choose the smallest test that exercises the affected path. A direct
 driver test bypasses the manager. An application test also includes its
 binding, UI and caching decisions. Record each route separately.
 
+## Example catalog
+
+[Sources, compiler commands and examples](../../examples/README.md) ·
+[Wine walkthrough](../../examples/wine/README.md) · [Managed clients](../../examples/MANAGED.md)
+
+Run `python3 -B cis-fork/tests/test_examples.py` offline for the seven
+synthetic databases, overwrite refusal, KiCad fields, LabVIEW query and
+aggregate values. The ODBC test skips without `--library`. For the full
+Linux check use a trusted package, Python with pyodbc, C and C++ compilers
+and unixODBC headers. Start without a custom library search path. Set
+`driver` to the absolute path to the actual driver file.
+
+~~~sh
+python3 -B cis-fork/tests/test_examples.py --library "$driver"
+"$(dirname "$driver")/cis-odbc" python3 -B cis-fork/tests/test_examples.py --library "$driver"
+CC=clang CXX=clang++ python3 -B cis-fork/tests/test_examples.py --library "$driver"
+~~~
+
+The test uses a private registry and temporary directories. Check the
+remaining languages individually with the commands on their catalog pages.
+Do not point tests at an existing catalog. Run
+`python3 -B cis-fork/tests/test_documentation.py` to check navigation and
+the manual CAD SQL against the files.
+
+### Recorded runs
+
+Debian 13 amd64, SQLite 3.55.0 from the Alpha.8 package built at `e9902ed`.
+Both system unixODBC 2.3.12 and packaged 2.3.12-cis5 were exercised.
+The seven fixtures passed offline checks. The two-manager runs read
+the expected data with GCC 14 and Clang 19 C/C++, Python 3.13 with
+pyodbc 5.2, Free Pascal 3.2.2, PowerShell 7.4, Rust 1.85, Go 1.27
+(both routes), OpenJDK 17 and 21 JNI, and C#, VB.NET and F# under
+.NET 10 and Mono 6.12. The Mono VB and F# programs used SDK compilers
+and Mono 4.8 reference assemblies. Python also verified a transaction
+in memory and a missing measurement. The classic Java source compiled
+with `javac --release 7` only.
+
+WineHQ 11.0 in fresh win64 prefixes on Debian used the combined installer
+with `/S /CISARCH=both /CISCOMPONENTS=7`. Installed x86 and x64 driver
+hashes matched the package. The shared test User DSN refused duplicate
+registration. MinGW-w64 C and C++ and Go with cgo read the expected data
+on both architectures. Windows Python 3.14 x64 with pyodbc 5.5 also passed
+the reader and transaction. The file matched its original bytes.
+
+The [KiCad example](../../examples/applications/kicad/README.md) ran in the
+native 10.0.9 schematic editor under Xvfb with temporary user settings.
+KiCad used both managers in separate runs with the project-local
+`sym-lib-table` configuration. The ODBC trace showed DemoKiCad
+and a five-column SELECT on Parts. Both lookups displayed Device:R and
+the expected footprints. We placed both resistors, saved the schematic
+and independently exported the BOM with `kicad-cli`. The two CSV files
+matched the [reference](../../examples/applications/kicad/expected.csv)
+byte for byte. The database hash was unchanged. The global table route
+was checked with the system manager too.
+
+**Separate failure.** Windows Go `database/sql` with the adapter in
+[go.mod](../../examples/languages/go/go.mod) stopped before connect on
+both architectures. Wine ignored `SQL_ATTR_CONNECTION_POOLING` and
+reported unhandled attribute 202 for `SQL_ATTR_CP_MATCH`. The call returned
+SQL_ERROR and `SQLGetDiagRecW` returned SQL_NO_DATA. The [interop example](../../examples/languages/go/README.md)
+does not request these attributes. No changes to Wine or the driver.
+
+**Verification pending** on actual Windows and macOS, old guests, Microsoft
+and Borland compilers, the legacy Java bridge and remaining vendor applications.
+The 98, 2000 and XP native client branches were cross-compiled for x86.
+Do not infer runtime compatibility from those builds.
+
 ## Start without an installed driver
 
 Run from the repository root with Python 3. The Capture unit tests use

@@ -56,6 +56,12 @@ Recheck Wine and native ARM64 when the relevant hosts are available. Keep the
 
 ### Start with the reader
 
+The [example catalog](../examples/README.md) extends the first connection
+to client languages, CAD, office software and offline measurements.
+[Debian and Wine checks](tests/README.md#example-catalog) distinguish
+tested paths from native Windows, macOS and vendor-tool verification still
+needed. Keep the Wine Go adapter failure separate from a driver connection.
+
 From the project home, a new user should be able to [build a CAD catalog](../docs/CAD.md)
 without templates, find a [setting](../docs/SETTINGS.md) by task or tab and
 verify the result. Execute the published SQL, compare the settings matrix

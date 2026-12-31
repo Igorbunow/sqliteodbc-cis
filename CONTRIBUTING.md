@@ -74,6 +74,22 @@ Run the [documentation checks](cis-fork/tests/README.md#start-without-an-install
 and exercise the commands against disposable data. Preserve standalone
 Windows and Linux instructions when moving source-tree documentation.
 
+## Add an example
+
+- Place a small client under `examples/languages/<name>`, an integration
+  under `examples/applications/<name>` or a measurement workflow under
+  `examples/industrial`. Link its README directly from the [catalog](examples/README.md).
+- Use the shared read-only sample when possible. Add any new synthetic
+  SQL to the generator and [fixture tests](cis-fork/tests/test_examples.py).
+  Keep writes in a private database. Exclude credentials, real projects,
+  binary builds, customer records and local configuration.
+- Document prerequisites, process architecture, build and run commands,
+  expected output, cleanup and failure interpretation. Mark untested
+  targets **Verification pending** in both the guide and the source or
+  artifact's description. Record real runs separately from compilation.
+- Run `python3 -B cis-fork/tests/test_documentation.py` and the
+  [example checks](cis-fork/tests/README.md#example-catalog).
+
 ### Add a Capture language example
 
 Use the [Russian example](docs/capture/ru-RU.md) as a guide. Add one row
@@ -81,7 +97,7 @@ to [Capture language examples](docs/CAD.md#capture-language-examples) and
 link the page from [the index](docs/README.md). Keep the starter short.
 
 - Put the walkthrough in `docs/capture/<locale>.md`, its UTF-8 SQL under
-  `docs/examples/` and original screenshots in `docs/images/cad/<locale>/`.
+  `examples/applications/orcad/` and original screenshots in `docs/images/cad/<locale>/`.
   Name the Windows locale in its own script and record the active ANSI
   code page. Give the example a unique file, DSN and DBC.
 - Include the schema, two rows, file import and manual entry instructions.

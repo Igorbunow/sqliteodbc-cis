@@ -1,0 +1,3 @@
+CIS demo datasheet
+Synthetic link target for R-010 and R-047. No electrical specifications.
+Verification pending for links generated in a new Capture installation.

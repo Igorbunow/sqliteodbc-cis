@@ -1,0 +1,13 @@
+Type=Exe
+Module=DemoMain; DemoMain.bas
+Startup="Sub Main"
+Name="CISReadDemo"
+Title="CIS demo - VB6 verification pending"
+ExeName32="ReadDemo.exe"
+Description="Read only. Verification pending on Windows including legacy systems."
+MajorVer=1
+MinorVer=0
+RevisionVer=0
+AutoIncrementVer=0
+CompilationType=0
+Unattended=0

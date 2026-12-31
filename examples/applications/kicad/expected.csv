@@ -1,0 +1,3 @@
+"Ref","Value","Footprint","Description"
+"R1","10k","Resistor_SMD:R_0603_1608Metric","Demo 10k resistor"
+"R2","47k","Resistor_SMD:R_0805_2012Metric","Demo 47k resistor"

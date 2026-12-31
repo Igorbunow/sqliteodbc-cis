@@ -2,6 +2,12 @@
 
 [Documentation](README.md) · [Client matrix](PLATFORMS.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
+[Application examples](../examples/README.md#applications) include
+[KiCad](../examples/applications/kicad/README.md), [Excel](../examples/applications/excel/README.md)
+and [LabVIEW](../examples/applications/labview/README.md). See
+[Wine](../examples/wine/README.md) for existing Windows executables or
+[the language catalog](../examples/README.md#languages) to build a client.
+
 **First CAD connection?** [Create a small catalog by hand](CAD.md) and
 verify two known rows before connecting a design library.
 
@@ -23,6 +29,13 @@ the application as well as through an independent SQLite connection.
   Record the actual provider, locale and process architecture. Use the
   [application checks](../cis-fork/unicode/INTERNATIONAL.md#application-checks)
   to compare the same sample through multiple clients.
+
+## KiCad database libraries
+
+[Use the project library](../examples/applications/kicad/README.md)
+to place two resistors and compare the saved bill of materials. The
+[Debian run](../cis-fork/tests/README.md#recorded-runs) covered native KiCad
+with system and packaged unixODBC. Windows and macOS verification is pending.
 
 ## Altium Designer DbLib
 

@@ -31,7 +31,7 @@ component columns in the order shown. All text in the SQL file is UTF-8.
 
 ### Load the SQL file
 
-1. Open [capture-ru.sql](../examples/capture-ru.sql) and save the raw
+1. Open [capture-ru.sql](../../examples/applications/orcad/capture-ru.sql) and save the raw
    file in your new folder. If you chose another folder, replace both
    occurrences of `C:\CISDemo\demo.txt` in the SQL. Keep the path within
    64 characters. Double any single quote in a SQL string.

@@ -859,7 +859,7 @@ Offline replay on the returned full DBC passed. At 09:11 UTC the revised
 
 ### Russian column names in Capture CIS
 
-[Walkthrough and screenshots](../../docs/capture/ru-RU.md) · [UTF-8 source](../../docs/examples/capture-ru.sql)
+[Walkthrough and screenshots](../../docs/capture/ru-RU.md) · [UTF-8 source](../../examples/applications/orcad/capture-ru.sql)
 
 The separate **DemoCaptureRU** run used Windows build 22622, ANSI CP1251,
 Capture CIS and the same installed x64 Alpha.1 driver on 2026-12-30.

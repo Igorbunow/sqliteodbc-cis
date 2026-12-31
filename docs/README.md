@@ -5,6 +5,14 @@
 Choose a task below. For a first installation, complete the sample query
 before changing compatibility settings or selecting a production file.
 
+## Run an example
+
+[Browse all examples](../examples/README.md) or [set up one shared database](../examples/SETUP.md).
+Choose [native and managed languages](../examples/README.md#languages),
+[Visual Studio and Mono](../examples/MANAGED.md), [legacy Windows](../examples/LEGACY.md)
+or [run an existing EXE in Wine](../examples/wine/README.md).
+For design tools and measurements see the [application files](../examples/README.md#applications).
+
 ## Install and operate
 
 | Guide | What you will find |

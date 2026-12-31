@@ -1,0 +1,5 @@
+*.bas text eol=crlf
+*.vbp text eol=crlf
+*.vbs text eol=crlf
+*.dpr text eol=crlf
+*.sh text eol=lf

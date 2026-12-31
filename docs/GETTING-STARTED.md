@@ -2,6 +2,10 @@
 
 [Documentation](README.md) · [Choose a package](PLATFORMS.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
+Prefer ready-made files? [Create the same sample](../examples/SETUP.md)
+and [run a reader](../examples/README.md#languages) in your language.
+For an existing Windows application on Linux follow the [Wine walkthrough](../examples/wine/README.md).
+
 Use a package with the [required features](PLATFORMS.md#feature-requirements).
 This exercise reads one row from a disposable file. You need a matching
 driver and ODBC client. The example uses Python 3 with `sqlite3` to create
@@ -35,7 +39,9 @@ when adapting this example to another application.
 
 ## 1. Create the sample
 
-Save this as `create_demo.py` in a new working directory. Run it once
+You can skip typing this block by running
+`python3 examples/create.py demo` or `py -3 examples/create.py demo` from
+the source root. Otherwise save this as `create_demo.py` in a new working directory. Run it once
 with `python3 create_demo.py` on Linux or `py -3 create_demo.py` on Windows.
 It creates a new temporary directory and prints the absolute file path.
 Keep that path for step 2.
@@ -111,7 +117,8 @@ prefix, other managers and rollback.
 
 ## 3. Verify from the client
 
-Save `read_demo.py` beside `create_demo.py`. This uses a bound parameter
+Use the [ready-made reader](../examples/languages/python/read_demo.py)
+or save `read_demo.py` beside `create_demo.py`. This uses a bound parameter
 and closes the connection even if the test fails.
 
 ~~~python

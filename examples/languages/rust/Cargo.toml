@@ -1,0 +1,9 @@
+# Native verification pending on Windows and macOS.
+[package]
+name = "cis-read"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+odbc-api = { version = "15", default-features = false, features = ["odbc_version_3_80", "wide"] }

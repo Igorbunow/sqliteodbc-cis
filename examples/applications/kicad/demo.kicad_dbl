@@ -1,0 +1,26 @@
+{
+  "meta": { "version": 0 },
+  "name": "CIS demo",
+  "description": "Two synthetic resistors. KiCad verification pending on Windows and macOS.",
+  "source": {
+    "type": "odbc",
+    "dsn": "DemoKiCad",
+    "username": "",
+    "password": "",
+    "timeout_seconds": 5,
+    "connection_string": ""
+  },
+  "libraries": [
+    {
+      "name": "Demo resistors",
+      "table": "Parts",
+      "key": "PartNumber",
+      "symbols": "SymbolRef",
+      "footprints": "PackageRef",
+      "fields": [
+        { "column": "Label", "name": "Value", "visible_on_add": true, "visible_in_chooser": true, "show_name": false }
+      ],
+      "properties": { "description": "Description" }
+    }
+  ]
+}
