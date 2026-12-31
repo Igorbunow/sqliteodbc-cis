@@ -1,10 +1,50 @@
 # Linux packages and ODBC diagnostic evidence
 
-[Current test procedure](README.md#test-selection) · [Alpha.2 capabilities](#alpha2-odbc-capabilities) · [Alpha.1 identifiers](#linux-0140-alpha1-identifiers) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0130-rc1-qualification) ·
+[Current test procedure](README.md#test-selection) · [Alpha.3 writes](#alpha3-numeric-writes) · [Alpha.2 capabilities](#alpha2-odbc-capabilities) · [Alpha.1 identifiers](#linux-0140-alpha1-identifiers) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0130-rc1-qualification) ·
 [Bundled manager](#0120-bundled-unixodbc-cis4) · [Windows boundaries](#windows-manager-diagnostic-boundaries-on-030)
 
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
+
+## Alpha.3 numeric writes
+
+**31 December 2026.** The [numeric test](README.md#numeric-writes) used
+the [Alpha.1 binaries](#linux-0140-alpha1-identifiers) without reinstalling
+or changing the driver. On Debian 13 amd64 and Wine 11.0 x64 the storage
+checks passed on direct W, manager W and manager ANSI with StepAPI off
+and on. Each combination rejected six grouped inputs with 22018,
+rolled back seven times and committed one corrected pair. All 26
+independent attempts and the short-buffer and fractional reads passed.
+
+| Binding or operation | Observation on these builds |
+| --- | --- |
+| Empty CHAR or WCHAR to BIGINT | 22018. A NULL indicator stored SQL NULL. |
+| Text outside the target integer range or `12.75` to BIGINT | 22001. No row persisted. |
+| Out-of-range numeric binding | 22003. No row persisted. |
+| DOUBLE `-3.75` to BIGINT | Stored integer `-3`. Text `12.00` stored integer `12`. |
+| `DECIMAL(9,2)` containing `-123.25` | SQLite real, declared scale 2, integer read `-123` with 01S07. |
+| Short CHAR and WCHAR reads | 01004, correct byte counts and complete continuation. |
+
+**Diagnostic positions.** Each mode produced 15 rejected inputs, all
+with native error -1. The test requests SQL_DIAG_ROW_NUMBER (SQLLEN) and
+SQL_DIAG_COLUMN_NUMBER (SQLINTEGER) with BufferLength zero and the actual
+width. Both have complete storage and guards. For integer fields
+[SQLGetDiagField](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function)
+ignores BufferLength. The paired W read checks the same statement.
+
+| Manager | ANSI with zero | ANSI with actual width | Overall |
+| --- | --- | --- | --- |
+| Debian unixODBC 2.3.12 | Correct | Two bytes only | FAIL, 60 mismatches |
+| Private cis6 | Correct | Two bytes only | FAIL, 60 mismatches |
+| Wine 11.0 | Unchanged buffer | Two bytes only | FAIL, 120 mismatches |
+
+All W reads returned row 1 and parameter 8 for grouped input or 1 for
+the other failures. An ANSI result of `08 00 A5 A5` instead of
+`08 00 00 00` for parameter 8 shows why a zero-initialized buffer hides
+the problem. An earlier Wine run stopped at the unimplemented explicit
+`SQLExecDirectA` entry point. The matrix uses `SQLExecDirect` for ANSI
+on every platform. These observations do not establish native Windows
+behavior. Use the [installed test](WINDOWS-TRANSITIONS.md#check-numeric-writes).
 
 ## Alpha.2 ODBC capabilities
 

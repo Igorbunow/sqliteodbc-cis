@@ -24,7 +24,7 @@ test_dbc_bigint.py test_decimal_types.py test_default_reuse.py test_deferred_len
 test_diagnostics_ard.py test_engine_features.py test_engine_options.py test_engine_statistics.py
 test_fts5_lifecycle.py test_fts5_search.py test_guid_convert.py test_international.py
 test_join_metadata.py test_legacy_fts.py test_legacy_handles.py test_managed_odbc.py
-test_normalization.py test_numeric_metadata.py test_odbc_inventory.py test_process_recovery.py
+test_normalization.py test_numeric_metadata.py test_numeric_writes.py test_odbc_inventory.py test_process_recovery.py
 test_pyodbc.py test_query_metrics.py test_rtree.py test_snapshot.py test_sqlite_errors.py
 test_temporal_metadata.py test_temporal_text.py test_timestamp_conversions.py
 test_virtual_catalog.py test_win32_abi.py test_win32_engine.py test_windows_arrays.py
@@ -213,7 +213,8 @@ def resume(source, pin, output):
     Transfer the new tree as a unit and check both printed digests independently.
     In tests/cis-<driver> run windows_pair.py check, resume-international and
     identifier-control separately. For a diagnostic-only run use check and
-    capabilities. Use -I -B and the new plan digest every time.
+    capabilities. For numeric tests use check and numeric-writes.
+    Use -I -B and the new plan digest every time.
     """
     plan, _ = pair.verify(source, pin)
     pair.require(plan['schema'] == 1, 'Start with the original transition plan')

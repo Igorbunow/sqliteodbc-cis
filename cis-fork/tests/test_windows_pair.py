@@ -209,7 +209,7 @@ class ReleaseTests(unittest.TestCase):
                 continue
             plan, _ = pair.verify(self.here, pair.digest(path))
             for action in ('verify', 'check', 'resume-international', 'identifier-control',
-                           'capabilities', '_caps', '_caps_step',
+                           'capabilities', '_caps', '_caps_step', 'numeric-writes',
                            'metadata', '_intl', '_ui', '_memory', '_file', '_step'):
                 pair.check_action(plan, action)
             for action in ('cycle', 'upgrade', 'rollback', 'capture', 'derive', 'altium', 'unknown'):

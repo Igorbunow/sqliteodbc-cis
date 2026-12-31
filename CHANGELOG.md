@@ -13,6 +13,12 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+### 0.14.0 Alpha.3 numeric writes
+
+- The [portable regression](cis-fork/tests/README.md#numeric-writes)
+  checks grouped input, rollback and correction, independent SQLite
+  storage, numeric boundaries and diagnostic positions without CAD.
+
 ### 0.14.0 Alpha.2 diagnostics
 
 - The [optional ODBC capability comparison](docs/TROUBLESHOOTING.md#compare-the-manager-and-driver)

@@ -411,6 +411,13 @@ def execute(action, pin, log, plan, files):
         ui.CANDIDATES['--candidate'] = VERSION, binaries
         sys.argv = ['test_windows_ui_state.py', UI_PIN, '--candidate', '--screens', '--icu']
         ui.main()
+    elif action == 'numeric-writes':
+        import test_numeric_writes
+
+        try:
+            test_numeric_writes.run(root / 'x64' / t.abi.DLL, temp_dir=log)
+        finally:
+            t.state(root, NEW)
     elif action == 'diagnostic':
         diagnostic(t, root, log, pin)
     elif action == 'capabilities':
@@ -419,7 +426,7 @@ def execute(action, pin, log, plan, files):
         child_report(action, root)
     else:
         raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity, '
-                         'identifiers, identifier-control, diagnostic, capabilities, capture, derive or altium.')
+                         'identifiers, identifier-control, diagnostic, capabilities, numeric-writes, capture, derive or altium.')
 
 
 def main(action, pin, plan, files):

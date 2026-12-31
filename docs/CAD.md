@@ -315,7 +315,10 @@ trying again, verify that the failed transaction rolled back and that
 neither the part nor its temporary number remains. During a scripted
 test, report the error and follow the cleanup prompts. Use a fresh
 fixture for a repeat. The [observed case](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-cad-on-the-0130-draft)
-includes the transaction checks. For `25006`, see the next section.
+includes the transaction checks. To repeat the binding and rollback
+without Capture, use the [numeric write test](../cis-fork/tests/README.md#numeric-writes).
+It tests three separators independently. The original trace did not
+record the rejected bytes. For `25006`, see the next section.
 
 ### Capture reports a read-only database
 

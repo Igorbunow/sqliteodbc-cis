@@ -286,7 +286,7 @@ def verify(here, pin):
 def check_action(plan, action):
     if plan['schema'] == 2:
         require(action in ('verify', 'check', 'resume-international', 'identifier-control',
-                           'capabilities', '_caps', '_caps_step',
+                           'capabilities', '_caps', '_caps_step', 'numeric-writes',
                            'metadata', '_intl', '_ui', '_memory', '_file', '_step'),
                 'Resume kit only. No install, removal or live CAD actions are allowed.')
 

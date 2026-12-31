@@ -424,6 +424,55 @@ Check [observed results](DIAGNOSTIC-ACCEPTANCE.md#alpha2-odbc-capabilities)
 and use the [native Windows procedure](WINDOWS-TRANSITIONS.md#check-capabilities-on-an-installed-candidate)
 for the installed combined candidate.
 
+## Numeric writes
+
+The [Python test](test_numeric_writes.py) replays a [Capture input
+failure](../../docs/CAD.md#capture-rejects-a-grouped-integer) using
+synthetic tables. It requires Python 3 with sqlite3 and ctypes, a trusted
+driver and an ODBC manager. No CAD, production DSN or existing database is
+used. Testing both managers requires a Linux package with `cis-odbc`.
+Use ASCII paths without semicolons or braces. From the repository root,
+set `driver` to the absolute path of the unpacked driver and run each
+command separately with a clean library search path.
+
+~~~sh
+python3 -B cis-fork/tests/test_numeric_writes.py --library "$driver"
+"$(dirname "$driver")/cis-odbc" python3 -B cis-fork/tests/test_numeric_writes.py --library "$driver"
+~~~
+
+On Windows use the [verified x64 kit](WINDOWS-TRANSITIONS.md#check-numeric-writes)
+or the registered x64 DLL in a trusted checkout.
+
+~~~powershell
+py -3-64 -B cis-fork\tests\test_numeric_writes.py --library "$env:ProgramFiles\SQLiteODBC-CIS\x64\sqlite3odbc-cis.dll"
+~~~
+
+Each run uses direct W, manager W and unsuffixed manager ANSI, each
+with StepAPI off and on. CHAR parameters carry UTF-8 with `OEMCP=0`.
+WCHAR parameters carry UTF-16. These bindings are independent of which
+entry point prepared the SQL. Each combination gets a new private file.
+
+1. Insert a pending link and submit the number as parameter 8 with
+   SQL_BIGINT precision 19. Test U+0020, U+00A0 and U+202F separately
+   through each text binding. Expect 22018 with row 1 and parameter 8.
+2. Roll back each failure and one successful control. Retry `2147483648`
+   and commit. A separate read-only SQLite connection checks the original
+   row, exactly one new part and one link, storage classes, foreign keys
+   and database integrity. It also checks invisibility before commit.
+3. Check 26 independent attempts including signed boundaries, empty text,
+   NULL, numeric overflow, fractional input, DECIMAL(9,2) and exact storage
+   of `9007199254740993`. Commit each isolated attempt in the disposable
+   file to expose partial writes. Never use this pattern on live data.
+4. Verify short CHAR and WCHAR reads, continuation, terminators and guard
+   bytes. Check the declared decimal scale separately from the stored
+   value and fractional warning on integer retrieval.
+
+Expect `PASS numeric writes 6 routes and modes`. A `PASS storage` line
+covers that combination's data only. `LOCATION mismatch` records missing
+or incomplete diagnostic fields and keeps the overall exit nonzero even
+when every data check passes. Compare [recorded results](DIAGNOSTIC-ACCEPTANCE.md#alpha3-numeric-writes)
+before attributing an error to SQLite.
+
 ## Identifier length checks
 
 From 0.14.0-alpha.1 use the [native probe](identifier_lengths.c) on a
@@ -1042,6 +1091,9 @@ For an isolated check of the release layout and branch selection run
 `python3 -B cis-fork/tests/test_publication_source.py` on Debian.
 
 ## Test selection
+
+For parameter conversion, rollback and independent file checks, start
+with [numeric writes](#numeric-writes).
 
 Use scripts from the same source tree as the build. For the driver and
 manager requirements see the [feature table](../../docs/PLATFORMS.md#feature-requirements). Check the manifest

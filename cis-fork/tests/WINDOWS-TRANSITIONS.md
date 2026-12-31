@@ -357,6 +357,24 @@ with both StepAPI modes. A recognized ANSI difference stays in the
 report. These native calls cover x64 only. The architecture of the
 interpreter determines the route. No installer or CAD session is needed.
 
+## Check numeric writes
+
+Use a [resume-only kit](#resume-with-a-corrected-test-suite) containing
+`test_numeric_writes.py`. Set `$pin` to the new trusted transition digest.
+Run the two commands separately from the verified launcher directory.
+
+~~~powershell
+py -3-64 -I -B -X utf8 .\windows_pair.py check $pin
+py -3-64 -I -B -X utf8 .\windows_pair.py numeric-writes $pin
+~~~
+
+The second command runs the [numeric matrix](README.md#numeric-writes)
+using the registered x64 DLL and temporary files under its log directory.
+The launcher checks both installed architectures before and after the run.
+Keep both `station.log` files. Expect six storage checks with zero location
+mismatches and the final `PASS numeric writes 6 routes and modes`.
+No installer, manual DSN, registry edit or CAD session is needed.
+
 ## Live CAD checks
 
 After the candidate passes `check` and its automated tests, leave it
