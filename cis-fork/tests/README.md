@@ -24,6 +24,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | --- | --- |
 | Build identification | [Linux results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows procedure](WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity) |
 | Independent ODBC driver and Wine regression | [Reproduce allocation, compare modules and check DuckDB](wine-ard/README.md) and [review the results](WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks) |
+| [Metadata settings](#metadata-options) | Check catalog visibility, cache reuse, schema refresh and DSN replay on temporary data. |
 | Windows catalog metadata | [Compare six functions](#windows-catalog-comparison) and [review Wine results](DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix) |
 | Windows manager vs direct DLL | [Run isolated comparisons](#windows-manager-comparison) and [review the results](WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison) |
 | Windows upgrade and rollback | [Prepare and run a verified pair](WINDOWS-TRANSITIONS.md), [offline replay](WINDOWS-TRANSITIONS.md#offline-tests) and [acceptance record](WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) |
@@ -59,6 +60,10 @@ See the [Linux probe results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-pr
 and [Windows package checks](WINDOWS-ACCEPTANCE.md#windows-0130-alpha2-local-checks).
 
 ## Metadata options
+
+See the [Linux and Wine results](ODBC-ACCEPTANCE.md#alpha8-metadata-options)
+and the [installed Windows repeat command](WINDOWS-TRANSITIONS.md#repeat-the-metadata-test).
+
 
 Use a build with the [metadata settings](../../docs/SETTINGS.md#metadata)
 (0.13.0-alpha.8 or later). Run from the checkout root. On Linux set

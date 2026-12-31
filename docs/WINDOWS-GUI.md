@@ -11,12 +11,12 @@ or **Cancel** to discard DSN changes. Reconnect the client after saving.
 For the native application screenshots, see the [Capture CIS wizard](CAD.md#capture-cis)
 and [Altium DbLib panels](CAD.md#altium-designer).
 
-These are actual English dialogs from the x64 build under Wine at 96 DPI,
+These are actual dialogs from the x64 build under Wine at 96 DPI,
 using a disposable profile. The version, paths and code pages in the
 images describe that example. Use your own values. Tab layout and fonts
-may differ on Windows. The earlier screenshots predate the Metadata and
-Connection string tabs. In current builds NFC is next to Unicode search,
-and the two older metadata checkboxes have moved to Metadata. The connection prompt omits persistent settings.
+may differ on Windows. Some earlier screenshots predate the Metadata
+and Connection string tabs. Use the arrows at the right of the tab strip
+to reach tabs outside the visible area. The connection prompt omits persistent settings.
 
 [General](#general) · [Compatibility](#compatibility) · [Metadata](#metadata) · [Connection string](#connection-string) · [Advanced](#advanced) ·
 [SQLite Engine](#sqlite-engine) · [Metrics](#metrics) · [Diagnostics](#diagnostics) ·
@@ -33,11 +33,13 @@ The query timeout uses seconds and the lock timeout uses milliseconds.
 
 ## Compatibility
 
-The picture shows a new profile **before** applying a preset. Choose the
-client, read the preview and confirm with **Yes**. Verify the switches and
-return to General before saving. Reopening shows **Custom**.
+Choose a preset, read its preview and confirm with **Yes**. Verify the
+switches and return to General before saving. The picture shows the
+example network profile after reopening it. The editor displays **Custom**
+because a preset changes individual settings. **NFC for LIKE** becomes
+available when you select Unicode search.
 
-![Compatibility showing the preset list, text settings and read-only policies](images/windows/compatibility.png)
+![Compatibility showing Custom, NFC next to Unicode search and the read-only policies](images/windows/compatibility.png)
 
 | Preset | Windows CHAR conversion | Force conversion | ANSI metadata | Capture overrides | Additional changes |
 | --- | --- | --- | --- | --- | --- |
@@ -53,8 +55,7 @@ It is never selected automatically by path or application. Verify that
 the server and clients support reliable file locking before using a share.
 Compare timings for your actual catalog before keeping the cache enabled.
 
-Custom lets you set each
-option individually. **Legacy ANSI** controls text and metadata.
+Custom lets you set each option individually. **Legacy ANSI** controls text and metadata.
 The version switch on Advanced is independent. See the
 [policy matrix](SETTINGS.md#compatibility) before using the three Capture
 overrides. A client asking for read-only access can still write when
@@ -68,6 +69,13 @@ unchecked for normal use. **Restore metadata defaults** resets only these
 five controls. The values match the [connection keywords](SETTINGS.md#metadata)
 in every interface language. To inspect internal table names for one
 connection, change **Catalog objects** to **All** in the prompt.
+
+The example below shows **Auto** for the cache because the network preset
+was applied. The default for a new profile is **Off**.
+
+![Metadata controls after applying the network preset](images/windows/metadata.png)
+
+[See the same dialog in Russian](images/windows/metadata-ru.png)
 
 ## Connection string
 
@@ -86,6 +94,10 @@ path. The preview never copies the original input string, password,
 extension list, diagnostics, access rules or SQL. URI paths and ambiguous
 input disable copying. Review the name or path before sharing.
 
+![Connection preview for the read-only Components test profile](images/windows/connection-string.png)
+
+[See the preview in Russian](images/windows/connection-string-ru.png)
+
 ## Advanced
 
 Start with the defaults. For an older application that checks the
@@ -103,7 +115,7 @@ to use the numeric package version for this connection. Opening the same
 DSN later still uses its saved value. If your client caches a completed
 connection string, clear the cached override first.
 
-![Connection prompt showing Report version 0.99991 enabled and the seven available tabs](images/windows/prompt.png)
+![Connection prompt showing Report version 0.99991 enabled in an earlier build](images/windows/prompt.png)
 
 ## SQLite Engine
 

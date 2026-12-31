@@ -204,6 +204,23 @@ py -3-64 -I -B -X utf8 $Launcher cycle $Pin
    and CLI tests. [Physical keyboard input](README.md#windows-keyboard-input)
    remains a separate test.
 
+### Repeat the metadata test
+
+For a kit containing [the metadata test](README.md#metadata-options),
+run the following command with the installed candidate. This checks the
+installation first. It does not open an installer or change any working
+profile. Keep the new timestamped log. Look for all three routes
+`directW`, `managerW` and `managerA`.
+
+~~~powershell
+py -3-64 -I -B -X utf8 $Launcher metadata $Pin
+~~~
+
+The full candidate regression also runs this test and visits both dialogs
+during the international checks. Use the standalone procedure in the
+[test guide](README.md#metadata-options) for a dialog investigation
+alongside the database tests.
+
 ## Recovery
 
 If the log proves that the cycle, identity, snapshots and the x86 and

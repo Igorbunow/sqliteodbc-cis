@@ -15,6 +15,7 @@ and [platform differences](PLATFORMS.md#compare-packages) for experimental packa
 | Connect a component library | Follow the [two-row CAD examples](CAD.md). Give Capture and Altium separate DSNs. |
 | Read an identifier larger than 2⁵³ | Prefer a signed 64-bit binding. For a client limited to floating point use a text projection or review `BigIntAsText`. |
 | Join several databases or limit visible columns | Use [named profiles](PROFILES.md) and verify denied queries. Protect the files with OS permissions. |
+| Inspect internal tables or troubleshoot stale metadata | Start with [Metadata](#metadata). Use the [connection preview](WINDOWS-GUI.md#connection-string) to review explicit settings before reconnecting. |
 | Diagnose an operation | Start with [ODBC diagnostic records](TROUBLESHOOTING.md#collect-a-diagnostic). Collect metrics before considering a trace. |
 
 ## Where to set a value

@@ -8,6 +8,30 @@
 [Client checks](#alpha356-manager-and-client-checks) · [Known limits](#remaining-work) ·
 [Earlier priorities](#historical-priorities) · [Async](#asynchronous-connections--alpha348)
 
+## Alpha.8 metadata options
+
+The signed source `e9902ed` used bundled SQLite 3.55.0. These are local
+checks of the [metadata controls](../../docs/SETTINGS.md#metadata).
+[Repeat the tests](README.md#metadata-options) with the build under review.
+
+| Environment | Observation |
+| --- | --- |
+| Debian 13 amd64, glibc | System unixODBC 2.3.12 and bundled 2.3.12-cis5 each passed `test_metadata_options.py`, `test_virtual_catalog.py`, `test_catalog_state.py`, `test_engine_options.py` and `test_engine_statistics.py` on the packaged driver. Both catalog runs covered 11 functions, 330 cursors, 132 batches and 22 each of arrays, deferred operations and asynchronous requests. |
+| Cache limits | The driver repeated classification for 265 internal names and separately for more than 8 KiB of names. A further check alternated an FTS5 index and an ordinary table with the same shadow name on a second connection for 12 cycles. Every listing showed the expected objects. |
+| Wine 11.0, combined installer | Both installed Windows DLLs passed direct SQLTablesW scans on FTS5 and reconnect on the same handle with the defaults restored. The x64 direct test passed the disposable DSN and catalog checks. Setup and connection prompt tests checked preview filtering and reset. A separate isolated English and Russian dialog run confirmed network preset persistence, retained ReadOnly and an exact Unicode clipboard copy. |
+| Windows preparation | Offline inventory replay passed all six tests using real Alpha.3 and Alpha.8 installation trees, both simulated privilege levels and altered inventories. Native Windows, the application's ODBC manager paths and a real network share still need separate validation. |
+
+The full `test_legacy_handles.py` regression also passed with both Linux
+managers in two configurations. A normal test library used the package's
+driver and bundled SQLite build flags, linked without the production export
+map to measure `sqlite3_memory_used`. A second direct library added
+`-DCIS_ASYNC_RESULTS` for Windows-style polling, with the packaged driver
+on the manager route. The first attempt against the public library alone
+could not access the private counter. Passing two normal libraries also
+requested the wrong polling contract. Use one argument for the normal
+test library or pass the package first and the polling library second.
+Keep SQLite symbols private in distributed builds.
+
 ## 0.3.0 baseline audit
 
 The driver sources at `6d4fced` match `v0.2.0`. The Windows release DLL
@@ -2405,8 +2429,10 @@ declared NOT NULL flag. Casts have unknown nullability.
 Unresolved markers, joins, nested SELECTs, batches and complex expressions
 retain text fallback. Inference is bounded to 256 markers, 512 tokens and
 127 bytes per identifier. ParameterMetadata=Legacy disables inference.
-Set Compatibility > Legacy parameter metadata for older clients. A string
-option overrides the saved DSN and the completed string reports the mode.
+On current builds select **Metadata → Parameter metadata → Legacy**.
+An explicit string option overrides the saved DSN. For a named DSN the
+completed string now omits an inherited mode. See the
+[current policy](../../docs/SETTINGS.md#metadata).
 
 Windows x64 alpha.257 passed 80 metadata cases across both routes,
 including DSN override and reset. The operator confirmed the new checkbox

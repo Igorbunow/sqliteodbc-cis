@@ -68,7 +68,7 @@ The driver does not run `ANALYZE` on connect. A full `ANALYZE` writes
 statistics, can store samples of indexed values and takes additional
 time and space. Review the cost and plans on a copy before changing a
 production database. Existing statistics may already influence plans.
-The ODBC catalog hides both `sqlite_stat1` and `sqlite_stat4` from lists.
+By default the ODBC catalog hides both `sqlite_stat1` and `sqlite_stat4` from lists.
 For exact metadata requests use the same `ExactShadowTables=1` setting
 as for FTS and R-Tree internals. Direct SQL access is unchanged.
 
@@ -139,11 +139,14 @@ UnicodeSearch preview. Bind a search expression as text in
 The expression follows the FTS5 query syntax. The index tokenizer
 determines matching even when the preview changes LIKE.
 
-ODBC lists user virtual tables as TABLE and hides tables that SQLite
-classifies as shadow. For administrative inspection, enable **Advanced →
+With the default [CatalogObjects=Filtered](SETTINGS.md#metadata), ODBC
+lists user virtual tables as TABLE and hides tables that SQLite
+classifies as shadow. For administrative inspection, enable **Metadata →
 Allow shadow metadata by exact name** in the DSN editor or connection
 prompt, or pass `ExactShadowTables=1`. The default is off. Use
 `ExactShadowTables=0` to override a saved setting for one connection.
 In a table pattern use `Search\_data` for the literal name `Search_data`.
-Wildcards never list shadow tables. Direct SQL access is unchanged.
+In Filtered mode wildcards never list shadow tables. CatalogObjects=All
+includes internal objects even in pattern searches, subject to existing
+access policies. Direct SQL access is unchanged.
 The option does not enable cursor writes to shadow tables.
