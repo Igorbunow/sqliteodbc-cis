@@ -34,7 +34,8 @@ def register(plan):
         'Unexpected controller profile',
     )
     for directory, item in ((PREV, previous), (NEW, candidate)):
-        t.PACKAGES[directory] = item['manifest'], item['commit'], item['version'], 'local'
+        mode = 'release' if 'receipt' in item else 'local'
+        t.PACKAGES[directory] = item['manifest'], item['commit'], item['version'], mode
         t.INSTALLER[directory] = directory / item['installer']
         t.REMOVERS[directory] = item['uninstaller']
         t.LABEL[directory] = item['version']
@@ -47,6 +48,8 @@ def register(plan):
 
 def driver_version(version):
     major, minor, patch = map(int, version.split('-', 1)[0].split('.'))
+    if (major, minor, patch) < (0, 13, 0):
+        return '0.99991'
     return f'{major:02}.{minor:02}.{patch:04}'
 
 
@@ -157,7 +160,7 @@ def transition(action, root, log, pin, plan, files):
 
     if action == 'rollback':
         result = t.upgrade_pair(root, log, plan['tests'], files, NEW, rollback=True, revalidate=revalidate)
-        t.state(root, PREV)
+        check(not compare(t, root, log, PREV), 'Previous installation restored. Check its version calls.')
         print(
             'PASS',
             t.LABEL[PREV],
@@ -200,9 +203,7 @@ def transition(action, root, log, pin, plan, files):
     )
     start = installed(t, root)
     if start == PREV:
-        baseline = compare(t, root, log, PREV)
-        if baseline:
-            print('OPEN baseline version calls. Kept the results for comparison.')
+        check(not compare(t, root, log, PREV), 'Previous version calls failed. Stopped before removal.')
     result = t.upgrade_pair(
         root, log, plan['tests'], files, NEW, cycle=action == 'cycle', revalidate=revalidate
     )
@@ -318,6 +319,13 @@ def execute(action, pin, log, plan, files):
         check(package is not None, 'Neither build installed')
         check(not compare(t, root, log, package), 'See identity details above')
         return
+    if action in t.LIVE_CLIENTS:
+        try:
+            t.live_client(root, files, action, NEW)
+        finally:
+            pair.verify(HERE, pin)
+        print('PASS verified live client', action, VERSION)
+        return
     t.state(root, NEW)
     if action == 'metadata':
         import test_metadata_options
@@ -345,7 +353,8 @@ def execute(action, pin, log, plan, files):
     elif action in ('_memory', '_file', '_step'):
         child_report(action)
     else:
-        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity or diagnostic.')
+        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity, '
+                         'diagnostic, capture, derive or altium.')
 
 
 def main(action, pin, plan, files):

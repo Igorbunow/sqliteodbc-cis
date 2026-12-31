@@ -3,7 +3,7 @@
 [Test index](README.md) · [Recorded runs](WINDOWS-ACCEPTANCE.md) · [Build the installer](../../docs/BUILDING.md#build-the-combined-installer)
 
 Use this procedure on a **disposable Windows x64 station** to qualify a
-local installer. The controller checks the actual installed files and
+local or release installer. The controller checks the actual installed files and
 both ODBC registry views. It opens one read-only User DSN four times
 across three changes. A full run ends on the candidate.
 
@@ -12,16 +12,20 @@ across three changes. A full run ends on the candidate.
 | Try the logic without Windows or CAD files | [Offline tests](#offline-tests) |
 | Check the installer in Wine | [Wine checks](#repeat-the-wine-checks) |
 | Run a pair someone prepared for you | [On the Windows station](#on-the-windows-station) |
+| Check a release before trial setup | [Signed release inputs](#signed-release-inputs) |
+| Run Capture or Altium after setup | [Live CAD checks](#live-cad-checks) |
 | Prepare another pair on Debian | [Prepare the inputs](#prepare-the-inputs) |
 | Recover from an interrupted run | [Recovery](#recovery) |
 
 The generator is available from 0.13.0-alpha.3. The previous package can
 be older. Both packages must follow the same combined installer layout.
 The supported test profile is x64 and x86 with all tools in the default
-directory. It uses local, unsigned installers from clean commits with
-bundled SQLite and a matching suite. ARM64 payloads are inspected but
-never selected on this PC. Do not apply this procedure to production
-hosts, portable ZIPs, custom installation directories or release assets.
+directory. Both packages need a clean build, bundled SQLite and a matching
+suite. ARM64 payloads are inspected but never selected on this PC.
+Exclude production hosts, portable installations, experimental packages
+and custom installation directories. For release inputs and live CAD
+use a candidate checkout with the Alpha.11 tools or later. Check that
+`prepare_windows_pair.py --help` lists the receipt options.
 
 ## Offline tests
 
@@ -29,6 +33,7 @@ Run from the repository root with Python 3 on Debian. No Windows
 installation, Wine or private fixtures are required for these commands.
 
 ~~~sh
+python3 -B cis-fork/tests/test_release_assets.py
 python3 -B cis-fork/tests/test_transition_windows.py
 python3 -B cis-fork/tests/test_windows_pair.py
 ~~~
@@ -37,9 +42,43 @@ The default tests use tiny synthetic package trees. The optional replay
 below checks **real file inventories**. Both simulate the registry, UAC
 wizards and connection calls. Neither establishes Windows behavior.
 
+## Signed release inputs
+
+For two unsigned local builds, go directly to [Prepare the inputs](#prepare-the-inputs).
+For each **release** side use a complete download verified by the
+[publication procedure](../../docs/BUILDING.md#preview-publication).
+Keep the original directory and sibling `DIR.publ` together. The accepted
+draft receipt remains useful if the same files were published unchanged.
+You need the signed Git tag locally, a trusted signer configured for Git
+verification and the SHA-256 of the receipt recorded independently at
+acceptance. A receipt supplied by an untrusted sender proves no origin.
+
+On Debian set `RELEASE_DIR` to the directory containing the assets
+and `RECEIPT_PIN` to that trusted digest. From the project root run
+
+~~~sh
+python3 -B cis-fork/tests/prepare_windows_pair.py verify-release "$RELEASE_DIR" "$RECEIPT_PIN"
+~~~
+
+The offline check verifies the receipt, repository, tag signature and
+target commit. It takes a temporary copy, checks the exact file list
+and every digest, then runs the [release verifier](../packaging/release-assets.py).
+This includes the archive manifests and byte equality of the standalone
+Windows installer and its copy in the ZIP. For station use, the build
+record must report test signing and a verified RFC 3161 timestamp.
+This reads recorded signing evidence. It does not revalidate Authenticode
+online, fetch GitHub attestations or check current publication status.
+
+Expect `PASS release`, the version, commit, installer name and digest.
+Compare that digest again before running the standalone installer in
+step 2 below. Stop on a difference. Keep the download intact for pair
+generation, which repeats the check. Use the combined Windows EXE, never
+the experimental XP installer.
+
 ## Prepare the inputs
 
-1. Follow the [combined build guide](../../docs/BUILDING.md#build-the-combined-installer).
+1. For any release side complete [Signed release inputs](#signed-release-inputs)
+   first. For a local build follow the [combined build guide](../../docs/BUILDING.md#build-the-combined-installer).
    Use distinct commits and package versions. Keep each complete output
    directory. Save its `SHA256SUMS` digest through a trusted channel at
    build time. Verify the build record and source signature. An index
@@ -67,7 +106,8 @@ wizards and connection calls. Neither establishes Windows behavior.
    `OLD_TREE` and `NEW_TREE` are the two trial copies, `DATA` holds the
    fixtures, and `OUT` is a new directory outside the checkout. The three
    `*_PIN` values are the trusted lowercase SHA-256 digests of the
-   respective indexes.
+   respective indexes. For a release side the path points to the entire
+   download and the pin covers the sibling receipt.
 
 ~~~sh
 python3 -B cis-fork/tests/prepare_windows_pair.py \
@@ -76,7 +116,25 @@ python3 -B cis-fork/tests/prepare_windows_pair.py \
   --fixtures "$DATA" --fixtures-sha256 "$DATA_PIN" --output "$OUT"
 ~~~
 
-It stages both `packs/cis-<revision>` directories, the candidate test
+For example, to qualify a local candidate against the last accepted
+release, replace the previous package arguments as follows. Set
+`OLD_TREE` to that release's full trial installation.
+
+~~~sh
+python3 -B cis-fork/tests/prepare_windows_pair.py \
+  --previous "$RELEASE_DIR" --previous-receipt-sha256 "$RECEIPT_PIN" --previous-installed "$OLD_TREE" \
+  --candidate "$NEW" --candidate-sha256 "$NEW_PIN" --candidate-installed "$NEW_TREE" \
+  --fixtures "$DATA" --fixtures-sha256 "$DATA_PIN" --output "$OUT"
+~~~
+
+For a release candidate downloaded from a draft, use `--candidate`
+with its own directory and `--candidate-receipt-sha256` with its own
+receipt digest. Choose exactly one pin per side. The local pin expects
+an unsigned local package. A release's inner `SHA256SUMS` alone cannot
+qualify it. Only the combined package and the pinned `release.publ`
+go into the Windows handoff for that side. Keep the other assets on Debian.
+
+The generator stages both `packs/cis-<revision>` directories, the candidate test
 and UI clients under `tests/` and synthetic inputs under `acceptance/`.
 Each revision in a directory name is the first seven commit digits.
 The generator verifies the SQLite patch record and builds the ABI,
@@ -106,7 +164,7 @@ source. Do not edit the scripts to set versions, paths or digests.
 
 Follow [Wine on amd64](../../docs/LOCAL-BUILDS.md#wine-on-amd64) for
 the two loaders and server. Set `NEW_REV` to the full candidate commit.
-Run the installer test in its default combined mode for the component,
+For a local candidate run the installer test in its default combined mode for the component,
 lock and removal cases.
 
 ~~~sh
@@ -221,7 +279,63 @@ during the international checks. Use the standalone procedure in the
 [test guide](README.md#metadata-options) for a dialog investigation
 alongside the database tests.
 
+## Live CAD checks
+
+After the candidate passes `check` and its automated tests, leave it
+installed. Use the same launcher and digest. Close both applications,
+use disposable projects and run one command at a time. Each action checks
+the installed candidate, both packages and the synthetic fixtures. It
+opens no installer. Capture needs the existing Windows ANSI code page
+1251. For a public example without the lab templates see the
+[selective Capture runner](CAPTURE-TESTS.md) or [manual CAD examples](../../docs/CAD.md).
+
+~~~powershell
+py -3-64 -I -B -X utf8 $Launcher capture $Pin
+py -3-64 -I -B -X utf8 $Launcher derive $Pin
+py -3-64 -I -B -X utf8 $Launcher altium $Pin
+~~~
+
+1. **Capture CIS, switch and search.** Wait for each `READY` before
+   opening the printed DBC. Record the original DBC before changing it.
+   In **EdgeTypes → Resistor**, enter the PartNumber of the **Zero**
+   row in A. Keep Switch.DBC selected, then exit Capture before
+   switching the temporary DSN to B through **General → Browse**.
+   Reopen Switch.DBC and check the **Zero** marker in B. Only in B use
+   **New Database Part** to create one temporary resistor. Keep the TMP
+   number. Use symbol `R`, footprint `RES_0603`, Value `33k`, Description
+   `TEST-375`, Integer32 `123`, Integer64 `2147483648`, RealValue `1`,
+   DecimalValue `1` and Текст64 `Ёж`. Click **Place Part** once.
+   Restore the original DBC and exit Capture. For the separate read-only
+   catalog select
+   **Query → Description → Contains**. Clear the filter between all six
+   searches and enter the observed part numbers separated by commas,
+   or `0` for none. Report errors as prompted. Restore the original DBC
+   and exit Capture before continuing.
+2. **Capture CIS, precision.** Select the 47k marker and report the
+   complete Integer64 values for 47k and Maximum. Choose **Edit → Derive
+   New Database Part**. Record the prefilled digits and take a screenshot.
+   Keep the new TMP number and Integer64 intact. Change only Description
+   as prompted. Place once on the test sheet. The test checks an exact
+   integer stored in a new row with `BigIntAsText=1`. An existing-row
+   edit needs separate evidence.
+3. **Altium Designer, viewing only.** Follow the
+   [two screenshot procedure](README.md#altium-dblib-viewing). Close
+   Altium before pressing `Y` and Enter. No edits are requested.
+
+Keep the controller's `station.log` and the separately printed
+`session.log` and `screenshots` directory. Require the relevant client
+success line, DSN cleanup and `PASS verified live client`. Review the
+screenshots separately. An interrupted client cannot establish a pass.
+
 ## Recovery
+
+Both packages must remain available. The controller rechecks them
+before every removal and setup. A failing previous-driver identity
+probe stops an upgrade before removal. A separate `rollback` also
+checks the restored driver's x86 and x64 W, A and WA calls. Versions
+before 0.13.0 use `0.99991` for the default SQL_DRIVER_VER. Use the
+package version in the installation record to distinguish such builds.
+
 
 If the log proves that the cycle, identity, snapshots and the x86 and
 x64 CHAR checks all passed, but the international suite stopped, keep

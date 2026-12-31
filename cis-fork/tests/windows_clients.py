@@ -61,7 +61,7 @@ def installation(plan):
     record = plan['driver']
     root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
     package = HERE.parents[1] / 'packs' / pair.tag(record)
-    check(pair.observed(package, record['manifest'], root) == record,
+    check(pair.observed(package, record['manifest'], root, record.get('receipt')) == record,
           'Package or installation changed. Leave the installation intact and report the mismatch.')
     for arch, view in [('x64', winreg.KEY_WOW64_64KEY), ('x86', winreg.KEY_WOW64_32KEY)]:
         key = 'SOFTWARE\\ODBC\\ODBCINST.INI\\' + DRIVER

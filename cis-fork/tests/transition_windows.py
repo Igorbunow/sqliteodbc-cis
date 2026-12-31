@@ -257,8 +257,8 @@ def packages(candidate=NEW):
         info = (folder / 'build-info.txt').read_text(encoding='utf-8').splitlines()
         require({f'commit={commit}', f'package={version}', f'mode={mode}', 'sqlite_source=bundled'}
                 <= set(info), f'Unexpected build {folder}')
-        if folder in (DRAFT, DRAFT09, DRAFT10, DRAFT11, DRAFT12):
-            target = 'windows-x86-x64-arm64' if folder in (DRAFT10, DRAFT11, DRAFT12) else 'windows-x86-x64'
+        if folder in (DRAFT, DRAFT09, DRAFT10, DRAFT11, DRAFT12) or (mode == 'release' and folder in PROFILE_KITS):
+            target = 'windows-x86-x64' if folder in (DRAFT, DRAFT09) else 'windows-x86-x64-arm64'
             require({'tree=clean', f'target={target}', 'authenticode=test-signed',
                      'authenticode_timestamp=rfc3161-verified'} <= set(info), 'Unexpected draft provenance')
         elif folder in (ALPHA4, RC10, *PROFILE_KITS):
@@ -1049,19 +1049,26 @@ def run(root, log, pin, files, apply, *, candidate=NEW):
     require(not failures, f'Failed checks {failures}')
 
 
-LIVE12 = {
+LIVE_CLIENTS = {
     'capture': ('test_capture_live.py',),
     'derive': ('test_capture_precision.py', '--derive-text'),
     'altium': ('test_altium_plain.py',),
 }
 
 
+LIVE12 = LIVE_CLIENTS
+
+
 def live12(root, files, client):
+    live_client(root, files, client, DRAFT12)
+
+
+def live_client(root, files, client, candidate):
     """Run one interactive client with the verified installation and synthetic inputs."""
     import runpy
 
-    script, *options = LIVE12[client]
-    require(HERE.name == DRAFT12.name and script in files, 'Use the 0.12.0 draft acceptance kit')
+    script, *options = LIVE_CLIENTS[client]
+    require(HERE.name == candidate.name and script in files, 'Use the matching verified CAD acceptance kit')
     data = HERE.parents[1] / 'acceptance' / HERE.name
     pin = files['FIXTURE-SHA256SUMS']
     inputs = verify(data, 'FIXTURE-SHA256SUMS', pin)
@@ -1069,16 +1076,18 @@ def live12(root, files, client):
     if client == 'capture':
         required.add('template.DBC')
     require(required <= inputs.keys(), 'Missing live CAD fixture')
-    packages(DRAFT12)
-    state(root, DRAFT12)
+    packages(candidate)
+    state(root, candidate)
     previous = sys.argv
     try:
-        sys.argv = [str(HERE / script), DRAFT12.name, *options]
+        sys.argv = [str(HERE / script), candidate.name, *options]
         runpy.run_path(sys.argv[0], run_name='__main__')
+    except SystemExit as exc:
+        raise RuntimeError(f'{client} ended early ({exc.code}). Check the client log.') from exc
     finally:
         sys.argv = previous
-    verify(data, 'FIXTURE-SHA256SUMS', pin)
-    state(root, DRAFT12)
+        verify(data, 'FIXTURE-SHA256SUMS', pin)
+        state(root, candidate)
 
 
 def explain_failure(exc, path):

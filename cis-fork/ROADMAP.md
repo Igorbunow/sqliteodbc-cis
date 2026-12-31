@@ -6,7 +6,8 @@
 
 **0.13.0 is in release preparation.** The last driver build is Alpha.8.
 Alpha.9 measured that build. Alpha.10 verified its installed x86 and x64
-clients. These milestones do not require a version bump. See the
+clients. Alpha.11 rehearsed release recovery in Wine. These test
+milestones do not require a version bump. See the
 [remaining work](#remaining-work-for-0130) and the
 [release checks](#release-checks). The table below summarizes the
 [0.12.0 release](#verified-draft) and the limits of the available evidence.
@@ -52,6 +53,7 @@ applications and industrial data collection, reporting and recovery.
 | Alpha.8, metadata policy | [Metadata options](../docs/SETTINGS.md#metadata), [connection preview and network preset](../docs/WINDOWS-GUI.md#connection-string) on shared driver sources. | [Windows upgrade and metadata](tests/WINDOWS-ACCEPTANCE.md#alpha8-upgrade-and-metadata) passed 3/3 x64 routes and all 38 runtime stages. [Repeat the checks](tests/README.md#metadata-options). See the Alpha.9 Linux SMB measurements below. |
 | Alpha.9, metadata measurements | [Repeatable local and SMB comparison](tests/README.md#metadata-cache-on-linux-and-smb) using the unchanged Alpha.8 driver. | [Debian SMB results](tests/ODBC-ACCEPTANCE.md#alpha9-local-and-smb-metadata) matched the local reference. Keep Off as the default. Windows clients and concurrent writers need separate evidence. |
 | Alpha.10, installed Windows clients | [Native Windows results](tests/WINDOWS-ACCEPTANCE.md#alpha10-installed-windows-clients) on the unchanged Alpha.8 package. | Each client passed 384/384 catalog calls, 7/7 probes and 3/3 metadata routes. Both clients retained ReadOnly after the preset change. The known ANSI deviations matched case by case. |
+| Alpha.11, release preparation | [Signed inputs and real installer rehearsal](tests/WINDOWS-ACCEPTANCE.md#alpha11-release-rehearsal) with 18 assets and two package pairs. The [layout test](tests/test_release_assets.py) exercises the 0.13.0 baseline. | Four exact marker reads in Wine. [CAD launches](tests/WINDOWS-TRANSITIONS.md#live-cad-checks) tested in simulation. Repeat on a native station with the actual candidate. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
@@ -68,15 +70,11 @@ Keep driver changes focused on confirmed regressions. Record the client
 test revision separately from the installed driver version, revision and
 hashes. Retain the following order.
 
-1. **Alpha.11, release preparation.** Extend verified Windows transitions
-   and CAD launchers to release assets. The [local pair](tests/WINDOWS-TRANSITIONS.md)
-   expects unsigned local builds and the historical live launcher is
-   pinned to the 0.12.0 draft. Preserve those checks and validate release
-   provenance separately, including recovery from the prior stable version.
-   Retain negative inventory tests. Avoid duplicate fixture creation when
-   [testing release layouts](tests/test_release_assets.py) with 0.13.0 as
-   the baseline. Review compatibility decisions, instructions, examples,
-   minimum versions, experimental labels and [release notes](../CHANGELOG.md).
+1. **RC1, candidate review.** Review compatibility decisions, instructions,
+   examples, [minimum versions](../docs/PLATFORMS.md), experimental labels
+   and [release notes](../CHANGELOG.md) against the final source tree.
+   Keep the last approved release download and its trusted receipt for
+   the [recovery package](tests/WINDOWS-TRANSITIONS.md#signed-release-inputs).
 2. **RC1, complete qualification.** Use the [release matrix](tests/README.md#test-selection).
    Exercise the Windows upgrade, rollback and return with one temporary
    DSN and four reads of the unchanged marker. Repeat x86/x64 installation,

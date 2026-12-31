@@ -58,11 +58,13 @@ def fixture(base):
     ui = here.parent / ('ui-icu-' + packages[1]['commit'][:7])
     data.mkdir(parents=True)
     here.mkdir(parents=True)
-    (data / 'fixture').write_bytes(b'evidence')
+    for name in ('CIS_TYPES.DBC', 'template.DBC', 'orcad_cis_types.db', 'Template.DbLib'):
+        (data / name).write_bytes(b'evidence')
     fix = prepare.manifest(data)
     (data / pair.SUMS).rename(data / pair.FIXTURES)
     shutil.copy(data / pair.FIXTURES, here / pair.FIXTURES)
-    for name in ('windows_pair.py', 'windows_station.py', 'transition_windows.py'):
+    for name in ('windows_pair.py', 'windows_station.py', 'transition_windows.py',
+                 'test_capture_live.py', 'test_capture_precision.py', 'test_altium_plain.py'):
         (here / name).touch()
     for arch in t.ARCHES:
         for tool in ('win32-abi.exe', 'version.exe'):
@@ -81,6 +83,94 @@ def fixture(base):
     return here, pair.digest(here / pair.PLAN), *trials
 
 
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.here, pin, *self.trials = fixture(self.base)
+        self.plan, _ = pair.verify(self.here, pin)
+
+    def release(self, role, stamp='rfc3161-verified'):
+        record = self.plan[role]
+        root = self.base / 'packs' / pair.tag(record)
+        info = root / 'build-info.txt'
+        info.write_text(info.read_text().replace('mode=local', 'mode=release').replace(
+            'authenticode=unsigned', f'authenticode=test-signed\nauthenticode_timestamp={stamp}'))
+        sums = root / 'SHA256SUMS'
+        names = [line.split('  ')[1] for line in sums.read_text().splitlines()]
+        sums.write_text(''.join(f'{pair.digest(root / name)}  {name}\n' for name in names))
+        record['manifest'] = pair.digest(sums)
+        receipt = root / pair.RECEIPT
+        names = ['SHA256SUMS', 'build-info.txt', record['installer'], Path(record['installer']).with_suffix('.zip').name]
+        header = f"Igorbunow/sqliteodbc-cis\nv{record['version']}\n{record['commit']}\ndraft\t123\t1,2,3,4\n"
+        receipt.write_text(header + ''.join(f"{record['installer_sha256']}  {name}\n" for name in names))
+        record['receipt'] = pair.digest(receipt)
+        return root, receipt, record
+
+    def test_release_either_side_and_changed_receipt(self):
+        for role, trial in zip(('previous', 'candidate'), self.trials):
+            root, receipt, record = self.release(role)
+            path = self.here / pair.PLAN
+            path.write_bytes(pair.encode(self.plan))
+            pin = pair.digest(path)
+            self.assertEqual(pair.verify(self.here, pin)[0], self.plan)
+            self.assertEqual(pair.observed(root, record['manifest'], trial, record['receipt']), record)
+            with self.assertRaisesRegex(ValueError, 'mode=local'):
+                pair.package(root, record['manifest'])
+            original = receipt.read_bytes()
+            receipt.write_bytes(original + b'x')
+            with self.assertRaisesRegex(ValueError, 'receipt digest'):
+                pair.verify(self.here, pin)
+            receipt.write_bytes(original)
+
+    def test_release_rejects_bad_metadata_even_with_new_pin(self):
+        root, receipt, record = self.release('previous')
+        original = receipt.read_text()
+        for before, after, error in [
+            ('Igorbunow/', 'other/', 'identity'), ('1,2,3,4', '1,1,3,4', 'asset IDs'),
+            ('1,2,3,4', '1,2,3', 'asset IDs'), ('SHA256SUMS', '../bad', 'asset row'),
+            ('build-info.txt', 'SHA256SUMS', 'asset row'), ('.zip', '.zzz', 'incomplete'),
+            (record['commit'], 'a' * 40, 'Wrong release'),
+            (record['installer_sha256'], '0' * 64, 'installer differs'),
+        ]:
+            with self.subTest(error=error):
+                receipt.write_text(original.replace(before, after))
+                with self.assertRaisesRegex(ValueError, error):
+                    pair.package(root, record['manifest'], pair.digest(receipt))
+        root, receipt, record = self.release('candidate', stamp='none')
+        with self.assertRaisesRegex(ValueError, 'timestamp'):
+            pair.package(root, record['manifest'], record['receipt'])
+
+    def test_download_checks_source_and_all_assets_before_unpacking(self):
+        _, receipt, record = self.release('previous')
+        folder = self.base / 'download'
+        folder.mkdir()
+        receipt.rename(self.base / 'download.publ')
+        with patch.object(prepare.subprocess, 'run') as run, patch.object(
+            prepare.subprocess, 'check_output', return_value='0' * 40
+        ) as target:
+            def reject(work, error):
+                with self.assertRaisesRegex(ValueError, error):
+                    prepare.release_input(folder, record['receipt'], self.base / work)
+                self.assertEqual(run.call_args.args[0], ['git', 'verify-tag', 'refs/tags/v' + record['version']])
+
+            reject('tag', 'Signed tag')
+            target.return_value = record['commit']
+            reject('missing', 'inventory')
+            for name in pair.release_receipt(self.base / 'download.publ', record['receipt'])[2]:
+                (folder / name).touch()
+            reject('bytes', 'asset changed')
+            (folder / 'additional').touch()
+            reject('extra', 'inventory')
+            self.assertEqual(run.call_count, 4)
+
+    def test_driver_version_boundary(self):
+        self.assertEqual(station.driver_version('0.12.0'), '0.99991')
+        self.assertEqual(station.driver_version('0.13.0-alpha.1'), '00.13.0000')
+        self.assertEqual(station.driver_version('1.2.3'), '01.02.0003')
+
+
 class PairTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -93,7 +183,7 @@ class PairTests(unittest.TestCase):
             here = base / 'tests' / source.name
             for record, trial in ((plan['previous'], old), (plan['candidate'], new)):
                 folder = source.parents[1] / 'packs' / pair.tag(record)
-                if pair.observed(folder, record['manifest'], trial) != record:
+                if pair.observed(folder, record['manifest'], trial, record.get('receipt')) != record:
                     raise ValueError('Wrong trial installation')
                 shutil.copytree(folder, base / 'packs' / folder.name)
             for d in (
@@ -239,7 +329,17 @@ class PairTests(unittest.TestCase):
             @contextmanager
             def profile(marker, dll):
                 profiles.append(marker)
-                yield 'temporary'
+                if fault != 'recovery':
+                    yield 'temporary'
+                    return
+                # The first checkpoint passed. Lose the return installer before removal.
+                installer = t.INSTALLER[self.old]
+                saved = installer.with_suffix('.missing')
+                installer.rename(saved)
+                try:
+                    yield 'temporary'
+                finally:
+                    saved.rename(installer)
 
             def connect(arch, name, work):
                 self.assertEqual((arch, name), ('x64', 'temporary'))
@@ -276,7 +376,7 @@ class PairTests(unittest.TestCase):
                 HERE=self.here,
                 NEW=self.new,
                 DATA=self.here.parents[1] / 'acceptance' / self.here.name,
-                compare=Mock(return_value=[]),
+                compare=Mock(return_value=['x86 W'] if fault == 'identity' else []),
                 regression=Mock(),
                 remaining_checks=Mock(),
                 diagnostic=Mock(),
@@ -297,15 +397,23 @@ class PairTests(unittest.TestCase):
                     'dsn': 'marker changed before setup',
                     'marker': 'marker changed before setup',
                     'restart': 'Cycle must start',
+                    'identity': 'Stopped before removal',
+                    'recovery': self.plan['previous']['installer'],
                     'resume': 'Resume requires the verified installed candidate',
                 }
                 if fault:
-                    with self.assertRaisesRegex(ValueError if fault == 'resume' else RuntimeError, errors[fault]):
+                    error = dict(identity=ValueError, resume=ValueError, recovery=FileNotFoundError).get(
+                        fault, RuntimeError
+                    )
+                    with self.assertRaisesRegex(error, errors[fault]):
                         station.execute(action, self.pin, parent, self.plan, self.files)
                     self.assertEqual(len(calls), int(fault in ('marker', 'dsn')))
                 else:
                     station.execute(action, self.pin, parent, self.plan, self.files)
-                    if action == 'resume-international':
+                    if action in t.LIVE_CLIENTS:
+                        self.assertEqual((calls, profiles, connections), ([], [], []))
+                        self.assertIn('PASS verified live client ' + action, output.getvalue())
+                    elif action == 'resume-international':
                         self.assertEqual((calls, profiles, connections), ([], [], []))
                         station.compare.assert_not_called()
                         station.regression.assert_not_called()
@@ -320,8 +428,27 @@ class PairTests(unittest.TestCase):
                     else:
                         expected = self.old if action == 'rollback' else self.new
                         self.assertEqual(package, expected)
+                        if action == 'rollback':
+                            self.assertEqual(station.compare.call_args.args[-1], self.old)
                         self.assertEqual(len(calls), 0 if start == expected else 2 if start else 1)
                 self.assertEqual('WARNING Administrator' in output.getvalue(), admin)
+
+    def test_live_clients_without_wizards(self):
+        original = sys.argv
+        for action, (script, *args) in t.LIVE_CLIENTS.items():
+            with self.subTest(action=action), patch('runpy.run_path') as run:
+                argv = []
+                run.side_effect = lambda *a, **kw: argv.extend(sys.argv)
+                self.replay(True, self.new, action)
+                self.assertEqual(argv, [str(self.here / script), self.new.name, *args])
+                self.assertIs(sys.argv, original)
+                run.reset_mock()
+                self.replay(False, self.new, action, 'dll')
+                run.assert_not_called()
+                run.side_effect = SystemExit(1)
+                with self.assertRaisesRegex(RuntimeError, 'ended early'):
+                    self.replay(False, self.new, action)
+                self.assertIs(sys.argv, original)
 
     def test_resume_without_wizards(self):
         for admin in (False, True):
@@ -345,6 +472,9 @@ class PairTests(unittest.TestCase):
                     for fault in ('missing', 'extra', 'mask', 'dll', 'uninstall'):
                         with self.subTest(admin=admin, start=start, fault=fault):
                             self.replay(admin, start, 'upgrade', fault)
+            self.replay(admin, self.old, 'upgrade', 'identity')
+            self.replay(admin, self.new, 'rollback', 'recovery')
+            self.replay(admin, self.old, 'cycle', 'recovery')
             for fault in ('marker', 'dsn'):
                 self.replay(admin, self.old, 'cycle', fault)
 

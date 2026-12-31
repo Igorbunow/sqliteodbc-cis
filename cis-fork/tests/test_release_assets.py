@@ -14,7 +14,7 @@ from unittest.mock import patch
 import zipfile
 
 assets = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'packaging/release-assets.py'))
-VERSION = '0.12.0'
+VERSION = '0.13.0'
 COMMIT = 'a' * 40
 SETUP = f'sqliteodbc-cis-windows-{VERSION}.exe'
 LIBRARY = f'sqlite3odbc-cis-{VERSION}.so'
@@ -150,11 +150,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('mode=local', (self.win / 'build-info.txt').read_text())
 
     def test_list_for_download_and_attestation(self):
+        self.invoke('create')
         for version, count in [('0.8.0', 5), ('0.9.0', 6), ('0.10.0-alpha.1', 10),
                                ('0.10.0-alpha.4.test.1234.1', 14), ('0.10.0', 14),
                                ('0.11.0-test.1234.1', 14), ('0.11.0', 14), ('0.12.0-alpha.6', 14),
                                ('0.12.0-rc.1.test.1234.1', 15), ('0.12.0-rc.2', 15),
-                               ('0.12.0-rc.3.test.1234.1', 18), (VERSION, 18), ('0.13.0', 18)]:
+                               ('0.12.0-rc.3.test.1234.1', 18), ('0.12.0', 18), (VERSION, 18)]:
             argv = ['release-assets.py', 'list', '--version', version]
             with patch.object(sys, 'argv', argv), redirect_stdout(io.StringIO()) as out:
                 assets['main']()
@@ -167,7 +168,6 @@ class ReleaseTests(unittest.TestCase):
             arches = json.loads(out.getvalue())
             self.assertEqual(arches, [a for a in assets['linux_targets'](version) if not a.endswith('-musl')])
             if version == VERSION:
-                self.invoke('create')
                 self.assertEqual(files, sorted(p.name for p in self.output.iterdir()))
 
     def test_trial_receipt(self):

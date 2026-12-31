@@ -7,8 +7,54 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Alpha.11 release rehearsal
+
+**Debian and isolated WineHQ 11.0, no new driver build.** The
+[release check](WINDOWS-TRANSITIONS.md#signed-release-inputs) matched
+all 18 saved assets, both copies of the installer and the signed tag
+`v0.12.0` at `a27aafd5543b5695db7fc4ac17b9e5f8d1552469`. It used the
+[accepted download](#windows-0120-draft-acceptance) offline. No new
+attestation or publication check ran.
+
+| Input | SHA-256 |
+| --- | --- |
+| Accepted release receipt | `22be02ddda538de6c64b91a238a05089b118ad877018e0c1535547464e2ff42f` |
+| Release Windows package index | `af44fb772e1aaa7815b20cb06fcd9e881a6b14c48dbc077682a769118b09d693` |
+| Release uninstaller from a fresh trial | `d7259fec548220f6c200ca26a4976482d80874dd3dd93a257ae5aa864ffc2d50` |
+| Local Alpha.8 package index at `e9902ed` | `51cef0ae3ca75b58727ff5b7aece3ec518d5a9e2240bd8fe624d911431d4e8ed` |
+
+**Offline replay.** Both the original local Alpha.3 to Alpha.8 pair
+and the mixed 0.12.0 to Alpha.8 rehearsal passed 11 tests each. The
+mixed replay used the current controller and retained Alpha.8 probes
+in temporary storage. It was not a generated candidate handoff.
+Both replays compared real installed trees while simulating access
+levels, registry, wizards and DSN operations. Losing the recovery
+installer after preflight stopped both cycle and rollback before
+removal. The three CAD commands dispatched only the expected scripts
+and arguments in simulation. An interrupted client failed the run.
+On a copy of the Capture fixture the documented B row and TMPPRTS
+link passed the data check. Changing Integer32 from 123 to 0 failed it.
+The generator also rejected a candidate whose commit differed from
+the checkout before it could issue a transition manifest.
+
+**Real silent setup in a private win64 prefix.** Starting from a fresh
+0.12.0 installation, the pair controller drove the
+[three transitions](WINDOWS-TRANSITIONS.md#repeat-the-wine-checks)
+to Alpha.8, back to 0.12.0 and again to Alpha.8. A test adapter invoked
+the real NSIS programs silently in place of interactive wizards. Both
+registry views and all 17 installed files, including the uninstaller,
+matched each time. Four x64 SQLConnectW reads through the same read-only User DSN
+returned `9007199254740993`. The settings and database digest stayed
+unchanged. Cleanup removed the DSN. The initial and final x86/x64
+version probes passed W, A and WA. The previous build reported
+`0.99991` and Alpha.8 reported `00.13.0000`.
+
+The [native cycle](WINDOWS-TRANSITIONS.md#on-the-windows-station),
+UAC, full candidate regression and [interactive CAD checks](WINDOWS-TRANSITIONS.md#live-cad-checks)
+remain separate qualification steps for the next build.
 
 ## Alpha.10 installed Windows clients
 

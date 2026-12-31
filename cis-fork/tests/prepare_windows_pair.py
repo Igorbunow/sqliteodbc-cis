@@ -1,9 +1,11 @@
-"""Stage verified local Windows acceptance inputs in a new directory on Debian."""
+"""Stage verified local or release Windows acceptance inputs in a new directory on Debian."""
 
 import argparse
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import tempfile
 
 from test_sqlite_sources import check_windows_series
 import windows_pair as pair
@@ -96,13 +98,58 @@ def compile_suite(tests, ui, fixtures):
     return manifest(tests), manifest(ui)
 
 
+def release_input(folder, receipt, work):
+    """Freeze a complete published download and verify its signed source and payloads offline."""
+    pair.ordinary(folder, True)
+    work.mkdir()
+    snapshot = work / pair.RECEIPT
+    snapshot.write_bytes(pair.read(folder.with_name(folder.name + '.publ')))
+    version, commit, assets = pair.release_receipt(snapshot, receipt)
+    ref = 'refs/tags/v' + version
+    subprocess.run(['git', 'verify-tag', ref], cwd=ROOT, check=True)
+    target = subprocess.check_output(['git', 'rev-parse', ref + '^{commit}'], cwd=ROOT, text=True).strip()
+    pair.require(target == commit, 'Signed tag differs from release receipt')
+    pair.require({p.name for p in folder.iterdir()} == assets.keys(), 'Release inventory differs from receipt')
+    download = work / 'assets'
+    download.mkdir()
+    for name, expected in assets.items():
+        path = download / name
+        path.write_bytes(pair.read(folder / name))
+        pair.require(pair.digest(path) == expected, f'Release asset changed: {name}')
+    dest = work / 'extracted'
+    subprocess.run(
+        [sys.executable, '-B', ROOT / 'cis-fork/packaging/release-assets.py', 'verify', download,
+         '--version', version, '--commit', commit, '--extract', dest],
+        cwd=ROOT, check=True,
+    )
+    package = dest / f'sqliteodbc-cis-windows-{version}'
+    snapshot.rename(package / pair.RECEIPT)
+    pin = pair.digest(package / 'SHA256SUMS')
+    pair.package(package, pin, receipt)
+    return package, pin
+
+
+def prepare_input(args, role, work):
+    source = getattr(args, role)
+    receipt = getattr(args, role + '_receipt_sha256')
+    pin = getattr(args, role + '_sha256')
+    if receipt is not None:
+        source, pin = release_input(source, receipt, work / role)
+    return source, pair.observed(source, pin, getattr(args, role + '_installed'), receipt)
+
+
 def generate(args):
-    old = pair.observed(args.previous, args.previous_sha256, args.previous_installed)
-    new = pair.observed(args.candidate, args.candidate_sha256, args.candidate_installed)
+    with tempfile.TemporaryDirectory() as temp:
+        previous, old = prepare_input(args, 'previous', Path(temp))
+        candidate, new = prepare_input(args, 'candidate', Path(temp))
+        stage_pair(args, previous, old, candidate, new)
+
+
+def stage_pair(args, previous, old, candidate, new):
     pair.require(
         pair.tag(old) != pair.tag(new) and old['version'] != new['version'], 'Expected two distinct builds'
     )
-    check_windows_series((args.candidate / 'build-info.txt').read_text(encoding='utf-8').splitlines())
+    check_windows_series((candidate / 'build-info.txt').read_text(encoding='utf-8').splitlines())
     fixtures = pair.index(args.fixtures, pair.FIXTURES, args.fixtures_sha256)
     required = {
         'legacy.db',
@@ -122,8 +169,11 @@ def generate(args):
     tests = base / 'tests' / pair.tag(new)
     ui = tests.parent / ('ui-icu-' + new['commit'][:7])
     data = base / 'acceptance' / tests.name
-    for source, record in [(args.previous, old), (args.candidate, new)]:
-        copy_inputs(source, base / 'packs' / pair.tag(record), 'SHA256SUMS', record['manifest'])
+    for source, record in [(previous, old), (candidate, new)]:
+        dest = base / 'packs' / pair.tag(record)
+        copy_inputs(source, dest, 'SHA256SUMS', record['manifest'])
+        if 'receipt' in record:
+            shutil.copyfile(source / pair.RECEIPT, dest / pair.RECEIPT)
     copy_inputs(args.fixtures, data, pair.FIXTURES, args.fixtures_sha256)
     suite_pin, ui_pin = stage_tests(tests, ui, data, new['commit'])
     plan = dict(
@@ -145,11 +195,22 @@ def generate(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['verify-release']:
+        parser.add_argument('directory', type=Path, help='Complete download with sibling DIR.publ')
+        parser.add_argument('receipt_sha256', help='Trusted digest of DIR.publ')
+        args = parser.parse_args(sys.argv[2:])
+        with tempfile.TemporaryDirectory() as temp:
+            source, pin = release_input(args.directory, args.receipt_sha256, Path(temp) / 'verify')
+            record = pair.package(source, pin, args.receipt_sha256)
+            print('PASS release', record['version'], record['commit'])
+            print(record['installer'], record['installer_sha256'])
+        sys.exit(0)
+    parser.epilog = 'To check a release before trial installation, use verify-release DIR RECEIPT_SHA256.'
     for role in ('previous', 'candidate'):
-        parser.add_argument('--' + role, required=True, type=Path, help='Verified combined package directory')
-        parser.add_argument(
-            '--' + role + '-sha256', required=True, help='Trusted digest of package SHA256SUMS'
-        )
+        parser.add_argument('--' + role, required=True, type=Path, help='Local package or complete release download')
+        pins = parser.add_mutually_exclusive_group(required=True)
+        pins.add_argument('--' + role + '-sha256', help='Trusted digest of local package SHA256SUMS')
+        pins.add_argument('--' + role + '-receipt-sha256', help='Trusted digest of sibling release DIR.publ')
         parser.add_argument(
             '--' + role + '-installed',
             required=True,

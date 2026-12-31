@@ -204,7 +204,9 @@ def switch(reg, folder, dll, template, note):
         note('PASS Browse A to B and stale connection replay, native BIGINT')
         with capture(reg, name, b, dbc, 'B', note):
             marker('B', note)
-            note('B-N-003 confirmed. Create one part following step 4 of the live guide.')
+            note('B-N-003 confirmed. Use New Database Part for one temporary Resistor.')
+            note('Keep the TMP number. Symbol = R, footprint = RES_0603.')
+            note('Integer32 = 123, RealValue = 1, DecimalValue = 1.')
             note('Value = 33k, Description = TEST-375, Integer64 = 2147483648, Текст64 = Ёж.')
             note('Click Place Part once. On error, enter the code instead of pressing Enter.')
         require(dbc.read_bytes() == original, 'Switch.DBC changed during B')

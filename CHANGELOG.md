@@ -13,6 +13,16 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+- Expand the [examples catalog](examples/README.md) with language,
+  desktop CAD, industrial collection and archive examples. Each guide
+  identifies the environments that still need testing.
+- Record [local and SMB metadata measurements](cis-fork/tests/ODBC-ACCEPTANCE.md#alpha9-local-and-smb-metadata)
+  and [installed x86/x64 checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#alpha10-installed-windows-clients).
+  Metadata caching remains opt-in.
+- Check [release inputs and recovery installers](cis-fork/tests/WINDOWS-TRANSITIONS.md#signed-release-inputs)
+  for Windows transitions. Use the same verified candidate to launch
+  [Capture CIS and read-only Altium checks](cis-fork/tests/WINDOWS-TRANSITIONS.md#live-cad-checks).
+
 ## 0.13.0-alpha.8
 
 - Add [per-connection metadata controls](docs/SETTINGS.md#metadata).

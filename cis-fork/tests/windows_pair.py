@@ -12,6 +12,7 @@ import traceback
 
 HERE = Path(__file__).resolve().parent
 PLAN = 'transition.json'
+RECEIPT = 'release.publ'
 SUMS = 'TEST-SHA256SUMS'
 FIXTURES = 'FIXTURE-SHA256SUMS'
 MACHINES = {'x86': 0x14C, 'x64': 0x8664, 'arm64': 0xAA64}
@@ -92,14 +93,51 @@ def check_pe(path, arch):
     )
 
 
-def package(folder, pin):
+def release_receipt(path, pin):
+    """Read a separately pinned publ.sh snapshot, including hashes of both Windows assets."""
+    data = read(path)
+    require(valid_hash(pin) and hashlib.sha256(data).hexdigest() == pin, 'Wrong release receipt digest')
+    repo, tag_name, commit, snapshot, *rows = data.decode('ascii').splitlines()
+    require(
+        repo == 'Igorbunow/sqliteodbc-cis'
+        and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?', tag_name)
+        and re.fullmatch('[0-9a-f]{40}', commit),
+        'Invalid release identity',
+    )
+    require(
+        re.fullmatch(r'(draft|pre-release|stable)\t[1-9][0-9]*\t[1-9][0-9]*(?:,[1-9][0-9]*)*', snapshot),
+        'Invalid release snapshot',
+    )
+    ids = [int(i) for i in snapshot.split('\t')[2].split(',')]
+    require(ids == sorted(set(ids)) and len(ids) == len(rows), 'Invalid release asset IDs')
+    assets = {}
+    for row in rows:
+        checksum, _, name = row.partition('  ')
+        require(
+            valid_hash(checksum) and re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_+.-]*', name)
+            and name not in assets,
+            'Invalid release asset row',
+        )
+        assets[name] = checksum
+    version = tag_name[1:]
+    stem = f'sqliteodbc-cis-windows-{version}'
+    require(
+        list(assets) == sorted(assets)
+        and {'SHA256SUMS', 'build-info.txt', stem + '.zip', stem + '.exe'} <= assets.keys(),
+        'Unsorted or incomplete release receipt',
+    )
+    return version, commit, assets
+
+
+def package(folder, pin, receipt=None):
     """Return the deterministic package record and expected installed file hashes."""
     items = index(folder, 'SHA256SUMS', pin)
     require('build-info.txt' in items, 'Missing build record')
     meta = {}
     for line in read(folder / 'build-info.txt').decode('utf-8').splitlines():
         key, _, value = line.partition('=')
-        if key in ('package', 'commit', 'target', 'mode', 'tree', 'sqlite_source', 'authenticode'):
+        if key in ('package', 'commit', 'target', 'mode', 'tree', 'sqlite_source',
+                   'authenticode', 'authenticode_timestamp'):
             require(key not in meta, f'Duplicate build field {key}')
             meta[key] = value
     version = meta.get('package', '')
@@ -108,16 +146,22 @@ def package(folder, pin):
         and re.fullmatch('[0-9a-f]{40}', meta.get('commit', '')),
         'Invalid package version or commit',
     )
+    release = receipt is not None
     for key, wanted in dict(
-        mode='local',
+        mode='release' if release else 'local',
         tree='clean',
         target='windows-x86-x64-arm64',
         sqlite_source='bundled',
-        authenticode='unsigned',
+        authenticode='test-signed' if release else 'unsigned',
     ).items():
         require(meta.get(key) == wanted, f'Expected {key}={wanted} for {version}')
     setup = f'sqliteodbc-cis-windows-{version}.exe'
     require(setup in items and DOCUMENTS <= items.keys(), f'Incomplete combined package {version}')
+    if release:
+        require(meta.get('authenticode_timestamp') == 'rfc3161-verified', 'Expected verified timestamp')
+        published, revision, assets = release_receipt(folder / RECEIPT, receipt)
+        require((version, meta['commit']) == (published, revision), 'Wrong release for this package')
+        require(assets[setup] == items[setup], 'Release installer differs from receipt')
     check_pe(folder / setup, 'x86')  # NSIS bootstrap
     installed = {name: items[name] for name in DOCUMENTS}
     for arch in MACHINES:
@@ -127,7 +171,7 @@ def package(folder, pin):
             check_pe(folder / name, arch)
             if arch in PROFILE['architectures']:
                 installed[name] = items[name]
-    return dict(
+    record = dict(
         version=version,
         commit=meta['commit'],
         manifest=pin,
@@ -135,11 +179,14 @@ def package(folder, pin):
         installer_sha256=items[setup],
         installed=installed,
     )
+    if release:
+        record['receipt'] = receipt
+    return record
 
 
-def observed(folder, pin, installed):
+def observed(folder, pin, installed, receipt=None):
     """Take the uninstaller digest only from a matching trial installation."""
-    record = package(folder, pin)
+    record = package(folder, pin, receipt)
     ordinary(installed, True)
     for arch in PROFILE['architectures']:
         ordinary(installed / arch, True)
@@ -199,7 +246,7 @@ def verify(here, pin):
     for parent in ('packs', 'tests', 'acceptance'):
         ordinary(base / parent, True)
     for item in (old, new):
-        actual = package(base / 'packs' / tag(item), item['manifest'])
+        actual = package(base / 'packs' / tag(item), item['manifest'], item.get('receipt'))
         require(
             valid_hash(item['uninstaller']) and item == dict(actual, uninstaller=item['uninstaller']),
             f'Package record mismatch for {item["version"]}',
