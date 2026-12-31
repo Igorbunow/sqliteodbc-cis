@@ -1,10 +1,63 @@
 # Linux packages and ODBC diagnostic evidence
 
-[Current test procedure](README.md#test-selection) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0130-rc1-qualification) ·
+[Current test procedure](README.md#test-selection) · [Alpha.1 identifiers](#linux-0140-alpha1-identifiers) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0130-rc1-qualification) ·
 [Bundled manager](#0120-bundled-unixodbc-cis4) · [Windows boundaries](#windows-manager-diagnostic-boundaries-on-030)
 
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
+
+## Linux 0.14.0 Alpha.1 identifiers
+
+**31 December 2026.** The [identifier probe](README.md#identifier-length-checks)
+compared the published 0.13.0 driver with clean local builds from
+`c2f6e4f1176a0a36295441d3d9e7485bc77392ec` and bundled SQLite 3.55.0.
+The old driver allowed distinct names with a common 255-character
+prefix, but returned 255 for all three bounds. The new expectation
+failed against that driver before the fix. With Alpha.1 each value
+was zero in a two-byte field. Through pyodbc and cis6, a table and its
+column with 65,536 ASCII characters each retained their full lengths
+in `sqlite_schema` and `pragma_table_info`. This exceeds SQLUSMALLINT.
+The [per-call buffer limits](../ODBC_API.md#identifier-lengths) still apply.
+
+| amd64 route | Direct W | Manager W | Manager ANSI |
+| --- | --- | --- | --- |
+| Debian 13, 0.13.0 with cis5 | 48/48 | 48/48 | 144 incorrect attribute lengths |
+| Debian 13, either driver with system unixODBC 2.3.12 | 48/48 | 48/48 | Same 144 incorrect lengths |
+| Debian 13, Alpha.1 with cis6 | 48/48 | 48/48 | 30/30 strict |
+| Alpine musl, Alpha.1 with cis6 | 48/48 | 48/48 | 30/30 strict |
+
+A case can contain several measurements. For example, a 12-byte ASCII
+name yielded 24 for a length-only or short SQLColAttribute call. Only
+the explicit exception run accepted these measurements in 30 cases.
+Keeping the released driver and switching just the private manager to
+cis6 passed those 30 cases strictly. The system installation was unchanged.
+
+- On Debian the full packaged regression ran with both managers. The
+  separate ANSI diagnostic-field suite passed all 126 checks with cis6.
+  The system run retained 42 known exceptions there. Private deployment
+  covered clean installation, failed and successful upgrades, rollback,
+  refusal, removal and reinstall.
+- The private runtime tests covered 13 encodings on glibc and four
+  concurrent SAVEFILE writers with 16 writes each on both C libraries.
+  On musl the available converters included ISO-2022-JP. EUC-KR, BIG5,
+  GB18030, ISO-2022-KR and ISO-2022-CN returned HYC00 with W still
+  available. The Alpine run covered checksums, identifiers, profiles
+  and writers only.
+- On Debian all eight example tests passed with each manager. Calc read
+  the header and all 14 values on both versions with both managers.
+  Source sheets and databases remained unchanged.
+- With pyodbc 5.5.0 and both StepAPI modes, descriptions, row values,
+  table enumeration and columns matched on both versions. Try tables named
+  `T🚀` and `T` followed by 140 copies of `𠜎` and one `🚀`. With system
+  unixODBC, `cursor.tables(table=name)` and `cursor.primaryKeys(name)`
+  returned no rows for these names on both versions. Private cis5 and
+  cis6 returned the expected table and key. The C Unicode controls passed.
+  This difference remains specific to the observed client and manager path.
+
+Debian amd64 SHA-256 for the driver was
+`1677aa1557800486c37d807b6a2804ab2c80c3c828a7781be77eef50cb3cfa5f`
+and for the private manager
+`86a0dcee6ffa40088340ccfab53a08f5dbdeb1e1e58b2e614724f6581dc8d5b2`.
 
 ## Linux 0.13.0 RC1 qualification
 

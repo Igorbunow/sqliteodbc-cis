@@ -4,11 +4,11 @@
 
 ## Current scope
 
-**0.14.0 is in planning.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
+**0.14.0 Alpha.1 is in testing.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
 the [driver comparison](AUDIT-0.13.0.md#comparison-with-current-odbc-drivers)
 and the [first reproducible discrepancy](AUDIT-0.13.0.md#identifier-length-reproduction).
 The reference is the [published 0.13.0 release](#public-verification-of-0130).
-The branch still uses its version and binaries for comparison.
+Compare the installed release with the local candidate before replacing it.
 
 [Proposed stages](#plan-for-0140) · [Client investigations](#compatibility-investigations) ·
 [Release gates](#0140-release-gates) · [0.13.0 history](#plan-for-0130) ·
@@ -46,6 +46,15 @@ Avoid adding options for behavior already covered by the specification.
 
 ### Alpha.1 Identifier lengths
 
+**Status.** The [probe](tests/README.md#identifier-length-checks), driver
+change and private unixODBC cis6 are implemented. See the
+[Linux results](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0140-alpha1-identifiers)
+and [native Windows results](tests/WINDOWS-ACCEPTANCE.md#native-alpha1-identifiers).
+Both Windows widths confirmed the new bounds and passed the Unicode
+checks. Upgrade, rollback and return preserved the temporary DSN and
+database. Keep the ANSI length discrepancy open on both versions.
+The full regression needs to resume at the international suite.
+
 1. Extend the [inventory](tests/test_odbc_inventory.py) or add a focused
    companion. First demonstrate the three 255 reports and successful
    300-character retrieval against the released driver. Include 127,
@@ -67,7 +76,7 @@ Avoid adding options for behavior already covered by the specification.
 and retries distinguish both long names, with the right lengths, warnings
 and terminators at each boundary. No client selects the wrong column.
 Keep ordinary short labels, SQLSTATEs and exact values unchanged.
-Add a retry example to the [ODBC reference](ODBC_API.md#remaining-work).
+Use the [column name retry example](ODBC_API.md#read-a-complete-column-name).
 
 ### Alpha.2 Driver and manager diagnostics
 
@@ -154,6 +163,14 @@ reproducible benefit on a named workload and measured memory cost.
 unexplained persistence. Each status agrees with the independent read.
 A canceled statement can be reused or produces its documented sequence
 error. Keep explicit ARD detachment until the alternate control passes.
+
+### Application checks after Alpha.5
+
+Schedule [live CAD checks](tests/WINDOWS-TRANSITIONS.md#live-cad-checks)
+after Alpha.5. Use the then-current verified candidate for Capture CIS
+switching, exact integer input, search and read-only Altium browsing.
+Keep the [release gates](#0140-release-gates) for the actual release
+artifacts. No live CAD acceptance is claimed for Alpha.1.
 
 ### Alpha.6 Public release verification
 

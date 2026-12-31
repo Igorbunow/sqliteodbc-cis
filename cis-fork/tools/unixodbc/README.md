@@ -1,11 +1,22 @@
 # Private unixODBC manager
 
-The cis5 build uses the verified Debian 2.3.12 source with the diagnostic,
-UTF-8, connections and runtime patches applied in order. The third patch folds
+The cis6 build uses the verified Debian 2.3.12 source with the diagnostic,
+UTF-8, connections, runtime and identifier patches applied in order. The third patch folds
 SQLDriverConnectA and W into a single implementation. The large deleted
 blocks are the separate upstream W path and earlier string handling.
 The connections and runtime patches normalize upstream whitespace.
 Apply each with `patch --batch -l --fuzz=0 -p1` after the first two patches.
+
+The [identifier patch](unixODBC-2.3.12-identifiers.patch) measures
+SQLDescribeCol and name attributes of SQLColAttribute and SQLColAttributes
+after conversion from the matching Unicode entry point. It requests the
+complete name once within the signed W buffer limit, even for an ANSI
+length-only request. It reuses the connection converter for exact
+prefixes and final shifts. A W length that cannot fit is rejected.
+An unrepresentable name returns 22018. The application receives the
+total encoded byte length on truncation. Numeric attributes and direct
+W calls keep their existing paths. Run the [identifier checks](../../tests/README.md#identifier-length-checks)
+with this private library and keep the system manager installed.
 
 - The entry wrapper owns temporary strings. Completed output is fetched
   once, before application truncation. The UTF-8 result belongs to the

@@ -279,6 +279,20 @@ during the international checks. Use the standalone procedure in the
 [test guide](README.md#metadata-options) for a dialog investigation
 alongside the database tests.
 
+## Compare identifier lengths
+
+With a pair prepared by 0.14.0-alpha.1 or later, run `identifiers`
+after `check` on the previous installation and again after a successful
+transition. Use the same launcher, account and verified plan digest as
+for `check`. This separate action never invokes an installer. It verifies
+the installed files and runs the [identifier tests](README.md#identifier-length-checks)
+from the candidate suite on each installed DLL. Keep both timestamped
+`station.log` files. An older installed version is expected to report
+255. Each current DLL should return zero for all three limits.
+Verify each direct W, manager W and manager ANSI result separately.
+Keep a strict failure even if the lengths agree with the
+[known Windows ANSI pattern](WINDOWS-ACCEPTANCE.md#native-alpha1-identifiers).
+
 ## Live CAD checks
 
 After the candidate passes `check` and its automated tests, leave it

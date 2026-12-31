@@ -93,12 +93,87 @@ native code, row and column attribution where available. See
 
 | Area | Practical boundary |
 | --- | --- |
-| Long names | A reported maximum of 255 can be smaller than a real identifier. Get the actual length with SQLDescribeCol, reserve space for the terminator and retry on 01004. [Reproduction and results](AUDIT-0.13.0.md#identifier-length-reproduction) |
+| Long names | The global maximum can be unknown. Use the [length and retry procedure](#identifier-lengths) even when an older driver reports 255. |
 | Descriptors | Explicitly detach shared ARDs from **every** associated statement before freeing them. [Windows manager observations](COMPATIBILITY.md#windows-shared-ard-lifetime) |
 | Diagnostic lengths | The Windows manager has known ANSI length differences. Compare direct and manager routes. [Diagnostic checks](tests/DIAGNOSTIC-ACCEPTANCE.md) |
 | Async | Polling and Windows notifications depend on the function and manager. Test cancellation, timeouts and completion on the actual client. [Statement notifications](tests/ODBC-ACCEPTANCE.md#statement-notifications--alpha346) |
 | Pooling | Leave pooling disabled unless the manager can reset and safely reuse the session. [Bundled Linux manager](packaging/LINUX.md#character-sets-pooling-and-file-dsns) |
 | Portability | Check [platform coverage](../docs/PLATFORMS.md) before assuming the same ABI or manager behavior. |
+
+## Identifier lengths
+
+From 0.14.0-alpha.1, SQLGetInfo returns the following values as
+`SQLUSMALLINT`. [Older drivers](AUDIT-0.13.0.md#identifier-length-reproduction)
+could return 255 even for a table with a 300-character name.
+
+| Information type | Value | Interpretation |
+| --- | --- | --- |
+| SQL_MAX_TABLE_NAME_LEN and SQL_MAX_COLUMN_NAME_LEN | 0 | The maximum is unknown, as specified for these fields by [SQLGetInfo](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function). |
+| SQL_MAX_IDENTIFIER_LEN | 0 | The specification describes the general maximum separately. This driver uses zero to signal that it cannot supply a finite character bound in this field. |
+
+SQLite limits the [SQL statement size](https://www.sqlite.org/limits.html)
+in bytes. This does not give a character limit specific to names.
+Zero is neither a buffer capacity nor a promise of unlimited length.
+Per-result catalog widths can still start at 255 and expand with the rows.
+This change does not enlarge DSN fields, permission rules or cursor names.
+`LegacyDriverVer` changes only the reported version string.
+
+### Read a complete column name
+
+Use the following pattern after successful execution on a statement
+with a result set. This example accepts a one-based column number and
+returns an owned buffer, released by the caller with `free`. It expects
+a stable statement while measuring and reading. Treat NULL as a failure.
+A client that logs diagnostics should retrieve them on the same handle
+before making another call.
+
+~~~c
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include <limits.h>
+#include <stdlib.h>
+#include <sql.h>
+#include <sqlext.h>
+
+SQLWCHAR *read_column_name(SQLHSTMT stmt, SQLUSMALLINT column)
+{
+    SQLSMALLINT length = -1, actual = -1;
+    SQLRETURN rc;
+    SQLWCHAR *name;
+    rc = SQLDescribeColW(stmt, column, NULL, 0, &length, NULL, NULL, NULL, NULL);
+    if (rc != SQL_SUCCESS || length < 0 || length >= SHRT_MAX)
+        return NULL;
+    name = calloc((size_t)length + 1, sizeof(*name));
+    if (!name)
+        return NULL;
+    rc = SQLDescribeColW(stmt, column, name, (SQLSMALLINT)(length + 1),
+                         &actual, NULL, NULL, NULL, NULL);
+    if (rc != SQL_SUCCESS || actual != length || name[length] != 0) {
+        free(name);
+        return NULL;
+    }
+    return name;
+}
+~~~
+
+If a fixed-buffer read returns `SQL_SUCCESS_WITH_INFO` and 01004,
+discard the partial name and run the above procedure. Do not use
+a prefix to identify a column. Two labels may share the first 255
+characters and still select different values.
+
+- [SQLDescribeColW](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqldescribecol-function)
+  measures SQLWCHAR units. Reserve an additional unit for the terminator.
+  A supplementary character takes two units in the packaged UTF-16 ABI.
+- [SQLColAttributeW](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcolattribute-function)
+  uses bytes for string attributes. Add `sizeof(SQLWCHAR)` for the
+  terminator and check that the resulting byte capacity fits SQLSMALLINT.
+  The narrow functions use bytes in the client's encoding.
+- Keep checks on signed lengths. If the result cannot be represented in
+  the API's length type, stop and choose a shorter, unique SQL alias.
+  A global maximum of zero does not remove per-call limits.
+
+See [identifier tests and manager differences](tests/README.md#identifier-length-checks).
 
 ## Feature reference
 

@@ -13,6 +13,20 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+### 0.14.0 Alpha.1
+
+- SQLGetInfo reports zero for the unknown table, column and general
+  identifier bounds. Clients that used 255 for allocation should follow
+  the [length and retry procedure](cis-fork/ODBC_API.md#identifier-lengths).
+  The SQLite file format and the version compatibility option are unchanged.
+- The private [unixODBC cis6](cis-fork/tools/unixodbc/README.md) manager
+  measures ANSI column names and labels in the application encoding,
+  including length-only and truncated reads. Use the deployment helper
+  from the new package when switching between manager revisions.
+- The [identifier test](cis-fork/tests/README.md#identifier-length-checks)
+  compares direct and managed calls. A verified Windows pair can run
+  it before and after an upgrade without changing a DSN.
+
 ## 0.13.0
 
 ### Upgrading

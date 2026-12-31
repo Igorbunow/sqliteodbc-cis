@@ -407,6 +407,50 @@ distinguish a failed probe from an archive failure.
 See the [Linux probe results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe)
 and [Windows package checks](WINDOWS-ACCEPTANCE.md#windows-0130-alpha2-local-checks).
 
+## Identifier length checks
+
+From 0.14.0-alpha.1 use the [native probe](identifier_lengths.c) on a
+temporary in-memory database. It tests ODBC 2, 3 and 3.8, StepAPI off
+and on, direct Unicode and manager Unicode and ANSI. The short and long
+controls cover SQLGetInfo, SQLDescribeCol, SQLColAttribute, SQLTables,
+SQLColumns, SQLPrimaryKeys, actual values and result widths. The names
+use quotes around identifiers containing spaces. The Unicode routes
+also include Cyrillic, CJK and a supplementary character. Empty primary
+key qualifiers with SQL_NTS keep the [Wine NULL-argument issue](DIAGNOSTIC-ACCEPTANCE.md#winehq-bug-61162)
+separate.
+
+Use GCC or Clang and unixODBC headers on Linux. Set `driver` to the
+absolute path of a trusted packaged driver beside `cis-odbc`. Start
+at the source root with a clean library search path. Run each route
+as a separate process.
+
+~~~bash
+work=$(mktemp -d)
+cc -std=c11 -O2 -Wall -Wextra -Werror cis-fork/tests/identifier_lengths.c -ldl -o "$work/names"
+for route in directW managerW managerA; do
+    "$(dirname "$driver")/cis-odbc" "$work/names" "$driver" "$route" current || break
+done
+python3 -B cis-fork/tests/test_unixodbc_runtime.py --linux "$(dirname "$driver")" --profiles
+~~~
+
+Expect 48, 48 and 30 successful cases respectively. The three limits
+must be zero and the returned length for each limit must be two bytes.
+For a previous driver known to report 255, use `baseline` in place of
+`current` with the same probe. The profile test needs the private cis6
+manager or later. It verifies exact encoded lengths and terminators,
+complete prefixes, shift sequences and an unrepresentable name.
+
+For a system manager run the native probe without `cis-odbc`. Always
+keep the strict result. On Debian unixODBC 2.3.12, a length-only or
+short ANSI attribute read can return twice the byte count for ASCII.
+For that case alone, rerun the same `managerA` command with
+`--allow-unixodbc-ansi-length` appended. Inspect the reported exception
+count. Keep cis6 strict. Do not apply this option to Windows or to
+another kind of error.
+
+For Windows use the [installed pair check](WINDOWS-TRANSITIONS.md#compare-identifier-lengths).
+See also the [read example](../ODBC_API.md#identifier-lengths).
+
 ## Metadata options
 
 See the [Linux and Wine results](ODBC-ACCEPTANCE.md#alpha8-metadata-options),

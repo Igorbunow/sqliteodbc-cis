@@ -367,10 +367,19 @@ retrying. The link switch is atomic. Removal consists of separate file
 operations and can be interrupted. An external DSN stays on disk and
 will fail to connect until the driver is installed again.
 
+### Private deployment with cis6
+
+For cis6 use the deployment helper from the new package, including
+when switching back to a previous installation. It recognizes cis1
+through cis6. Earlier helpers can reject newer package identities.
+The additional [identifier patch](../tools/unixodbc/README.md)
+corrects ANSI name lengths for the private manager. See the
+[reproduction and client checks](../tests/README.md#identifier-length-checks).
+
 ### Private deployment with cis5
 
-Use the helper from a package with cis5 support for all operations on
-a prefix that includes this manager. Older helpers can refuse the
+For a prefix that has never contained a later manager, a cis5 helper
+can still manage packages through cis5. Older helpers can refuse the
 manifest with `Unexpected manager`. Keep each package intact, including
 its checksums. Do not edit the manifest to make an older helper accept it.
 

@@ -7,9 +7,77 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[0.13.0 draft](#windows-0130-draft-acceptance) · [Capture and Altium](#live-cad-on-the-0130-draft) ·
+[Alpha.1 Windows](#native-alpha1-identifiers) · [Wine](#windows-0140-alpha1-staging) · [0.13.0 draft](#windows-0130-draft-acceptance) · [Capture and Altium](#live-cad-on-the-0130-draft) ·
 [GitHub RC1](#rc1-github-binaries-on-windows) · [Native RC1](#native-windows-0130-rc1) · [RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.14.0 Alpha.1 staging
+
+**31 December 2026.** The unsigned local Windows package came from
+signed commit `c2f6e4f1176a0a36295441d3d9e7485bc77392ec` with bundled
+SQLite 3.55.0. The published recovery package was checked against its
+0.13.0 release receipt. Twelve offline pair tests passed, including
+standard and elevated inventory checks on actual layouts and refusal
+of missing, altered or extra files before removal.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Combined x86/x64 installer | `c82205595ea0982fa19f2eace5d4819c033c5bc3ad26bfc34494b961da8df3bf` |
+| x64 driver | `78d09448756927a5401732d109ed299684c9bd8425fd68499ebaa5072e58da0e` |
+| x86 driver | `517183f687e574c0c34bf00c126dc94953fc8a12b9d4347a6a6314de6e8f9c81` |
+
+In isolated Wine 11.0 prefixes, [identifier checks](README.md#identifier-length-checks)
+passed 48/48 direct W and 48/48 manager W cases **per architecture and
+version** on x86 and x64. All three reported limits changed from 255
+to zero. Manager ANSI also returned the expected bounds but failed on
+both versions. The first short-name case produced incorrect lengths
+from SQLDescribeCol and SQLColAttribute, then SQLTables failed with
+NULL filters. Keep the [Wine metadata report](https://bugs.winehq.org/show_bug.cgi?id=61162#c1)
+separate from the native Windows result.
+
+The silent Wine cycle went from 0.13.0 to Alpha.1, back to 0.13.0 and
+then to Alpha.1. All four temporary DSN reads succeeded, the marker
+remained unchanged and the DSN was removed. Identity and installed
+CLI checks covered both client widths. ARM64 was inspected only.
+
+### Native Alpha.1 identifiers
+
+**31 December 2026.** Windows build 22622, Python 3.14.11, ACP 1251,
+LCID 0x0419, elevated session. Both installed driver hashes matched
+the table above. The [pair procedure](WINDOWS-TRANSITIONS.md#compare-identifier-lengths)
+used transition SHA-256
+`668c55e35985fbfc44989c8c3c5855843fe1614d87fcbb748f4d2eb7e04ab736`.
+The following results are **per version and architecture** on both
+0.13.0 and Alpha.1, x86 and x64.
+
+| Check | Result |
+| --- | --- |
+| SQLGetInfo types 35, 30 and 10005 | All 54 calls returned two bytes. All values were 255 on 0.13.0 and zero on Alpha.1. |
+| Direct W and manager W | 48/48 each, including long names with identical prefixes. |
+| Manager ANSI | Strict failure. 144 wrong SQLColAttribute lengths across 30 scenarios, identical across all four runs. |
+
+For ASCII names the manager returned twice the expected count on
+length-only and short reads, including 24 for 12. There were 48 reports
+for SQL_COLUMN_NAME and 96 for SQL_DESC_NAME. No mismatch was logged
+for SQLDescribeCol or a full-capacity read. The four DLLs export
+SQLColAttributeW only for this function. Their direct W controls
+returned the required byte counts. This points to the ANSI conversion
+path. The probe skipped prefix and warning checks after a length
+mismatch, so those calls still need a control. Wine failed earlier.
+Do not count either strict ANSI run as a pass.
+
+The three installation transitions completed. All four reads of the
+temporary DSN succeeded. Its settings and database hash were preserved
+and the DSN was removed. Alpha.1 remained installed. Identity, snapshot
+and six catalog paths, eight installed international and strict probe
+runs, and all three metadata routes passed.
+
+**Cycle status was FAIL.** The later Python international suite stopped
+at `Invalid kit entry` before exercising the driver. Its file list
+omitted the new `x64/identifiers.exe` and `x86/identifiers.exe` probes.
+The first rejection was reproduced offline with the verified kit.
+Resume the remaining regression without another installation. Standard
+user access was not assessed. [Live CAD is scheduled after Alpha.5](../ROADMAP.md#application-checks-after-alpha5).
 
 ## Windows 0.13.0 draft acceptance
 
