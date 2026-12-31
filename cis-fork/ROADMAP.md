@@ -4,11 +4,11 @@
 
 ## Current scope
 
-**0.13.0 passed draft acceptance on 31 December 2026.** All
+**0.13.0 was published as stable Latest on 31 December 2026.** All
 [18 release files](#verified-0130-draft) matched the accepted download
 after the [native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#windows-0130-draft-acceptance)
 and [three live CAD checks](tests/WINDOWS-ACCEPTANCE.md#live-cad-on-the-0130-draft).
-Branch integration and publication are [separate decisions](#remaining-work-for-0130).
+The [public download checks](#public-verification-of-0130) passed.
 
 RC1 completed the
 [GitHub test build](#rc1-github-test). The [local matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
@@ -17,7 +17,7 @@ covers ten Linux targets and the 18-file layout. The
 passed upgrade, rollback and return from Alpha.8, both client widths
 and all 38 x64 stages. [ARM64 ANSI catalog calls](tests/WINDOWS-ACCEPTANCE.md#windows-0130-rc1-local-qualification)
 with NULL filters still fail under Wine. See the
-[remaining work](#remaining-work-for-0130) and the
+[release record](#release-sequence-for-0130) and the
 [release checks](#release-checks). The table below summarizes the
 [0.12.0 release](#verified-draft) and the limits of the available evidence.
 
@@ -133,11 +133,29 @@ downloaded draft `505081395` again. The tag, source, release ID, asset
 IDs, names and hashes matched the saved receipt byte for byte.
 Receipt SHA-256 is `644f03572cd2f338dc913625ea522b3e869fa4037809d5ea4d574d96321c2dbc`.
 
-### Remaining work for 0.13.0
+### Public verification of 0.13.0
 
-Keep driver changes focused on confirmed regressions. Record the client
-test revision separately from the installed driver version, revision and
-hashes. Retain the following order.
+[Release 0.13.0](../CHANGELOG.md#0130)
+went public at 09:47:57 UTC on 31 December 2026. The original release ID
+`505081395` and all 18 asset IDs matched the [accepted draft](#verified-0130-draft).
+The public API and the Latest redirect both selected the stable release.
+Master advanced to [`48db6f6`](https://github.com/Igorbunow/sqliteodbc-cis/commit/48db6f6ffefa9f8394b4efce41f3cc60ff735fe1)
+with the acceptance record. Only six Markdown files changed after the
+signed source tag at `0338583`. The release used the accepted binaries.
+
+| Check | Result |
+| --- | --- |
+| Anonymous downloads | 18/18 HTTP 200, 86,081,569 bytes. Every name, size and SHA-256 matched GitHub metadata and the accepted files. |
+| SHA256SUMS | All 17 entries passed strict verification, including build-info.txt. The separate receipt covered all 18 files including SHA256SUMS itself. |
+| Package inspection | All archive manifests, build identity and both copies of the regular Windows installer matched. |
+| GitHub source downloads | The additional ZIP and tar.gz each matched 739 Git entries, including executable bits, the symbolic link and the line endings specified for Windows examples. |
+
+SHA-256 of the published SHA256SUMS file was
+`88b9e24c807601852f7288d45909989ceee0e6b4c6207a50b7da6991e911e43d`.
+Use the [download verification guide](../docs/BUILDING.md#verify-a-release-download)
+for other releases. Recheck Latest only when verifying the current release.
+
+### Release sequence for 0.13.0
 
 1. **RC1, full test build completed.** The [GitHub test](#rc1-github-test)
    passed all 18 artifact checks and the [native portable checks](tests/WINDOWS-ACCEPTANCE.md#rc1-github-binaries-on-windows).
@@ -153,10 +171,8 @@ hashes. Retain the following order.
    passed the [release checks](#release-checks). Keep the accepted
    download and receipt together. The acceptance record follows the
    signed tag as a documentation-only change.
-4. **Publication decision.** Review the branch for integration and
-   publish only the verified draft after authorization. Preserve the
-   signed tag and all 18 assets. Compare the public files, tag, release
-   ID, asset IDs, hashes and stable Latest status with the accepted set.
+4. **Released.** The signed tag stayed fixed through integration and
+   [public verification](#public-verification-of-0130).
 
 **Lowest priority, future opportunity only.** Record the actual Windows
 access level and run the same client checks in either session. An elevated
@@ -216,7 +232,7 @@ locale's column names independently of existing value tests.
    example to [Troubleshooting](../docs/TROUBLESHOOTING.md) and a reusable
    probe based on the existing inventory and client tests. Run the basic
    report on an in-memory database without a registered DSN. Keep it
-   usable without administrator privileges. The [non-elevated comparison](#remaining-work-for-0130)
+   usable without administrator privileges. The [non-elevated comparison](#release-sequence-for-0130)
    can wait until an appropriate session is available.
    The [standalone probe](../docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
    implements these checks. Retain the following acceptance criteria.
