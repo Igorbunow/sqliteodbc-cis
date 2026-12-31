@@ -14,6 +14,9 @@ or [run an existing EXE in Wine](../examples/wine/README.md).
 For design tools and measurements see the [application files](../examples/README.md#applications).
 [Industrial examples](../examples/industrial/README.md) cover synthetic acquisition,
 OPC UA, SCADA displays, old Windows readers and archive verification.
+Follow the [Modbus TCP and MQTT exercise](../examples/industrial/README.md#connect-the-stages)
+through [Node-RED](../examples/industrial/node-red/README.md) to
+[Grafana history](../examples/industrial/grafana/README.md).
 [One mechanical catalog](../examples/PLATES.md) feeds a FreeCAD model, a
 LibreOffice spreadsheet and Windows CAD lookups.
 

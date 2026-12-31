@@ -33,9 +33,13 @@ the application as well as through an independent SQLite connection.
 ## Instrument logs, OPC and SCADA
 
 Use the [eight-sample meter](../examples/industrial/README.md) to connect
-a simulated [OPC UA source](../examples/industrial/opc/README.md) to a
-new SQLite file via ODBC. Compare the [offline HMI panel](../examples/industrial/scada/README.md)
+a simulated [OPC UA source](../examples/industrial/opc/README.md) or
+[Modbus TCP register bank](../examples/industrial/modbus/README.md) to
+a new SQLite file via ODBC. Compare the [offline HMI panel](../examples/industrial/scada/README.md)
 with the [archive query and verified copy](../examples/industrial/archive/README.md).
+Open the saved [Grafana dashboard](../examples/industrial/grafana/README.md)
+or relay readings through [MQTT](../examples/industrial/mqtt/README.md)
+and serve the history with [Node-RED](../examples/industrial/node-red/README.md).
 For a Windows 98, 2000 or XP guest transfer a closed fixture to a local disk
 and use the [C89 reader](../examples/industrial/legacy/README.md).
 The [LabVIEW recipe](../examples/applications/labview/README.md) uses the

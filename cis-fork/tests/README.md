@@ -80,6 +80,24 @@ temporary files only. [Manual display check](../../examples/industrial/scada/REA
 and [Wine commands](../../examples/industrial/legacy/README.md#wine-on-linux)
 are separate.
 
+For the optional protocol checks, install [PyModbus](../../examples/industrial/modbus/README.md)
+and [Paho](../../examples/industrial/mqtt/README.md). Start the dedicated
+[broker and Node-RED flow](../../examples/industrial/README.md#connect-the-stages).
+Use an isolated test host. **The Node-RED test replaces the entire demo
+history**, publishes deliberately invalid data and then restores the
+eight-row fixture. With the same variables as above run
+
+~~~sh
+"$py" -B cis-fork/tests/test_industrial.py --library "$driver" --modbus --mqtt --node-red --opcua --snapshot "$pkg/cis-snapshot"
+CC=clang "$pkg/cis-odbc" "$py" -B cis-fork/tests/test_industrial.py --library "$driver" --modbus --mqtt --node-red --opcua --snapshot "$pkg/cis-snapshot"
+~~~
+
+Each protocol flag is optional. The suite runs OPC UA and Modbus as
+separate sources. `--mqtt` needs only the broker. `--node-red` needs both
+the broker and flow even without `--mqtt`. The suite checks the generated
+dashboard files against the shipped examples. Browser rendering is a
+[separate check](../../examples/industrial/grafana/README.md#refresh-from-node-red).
+
 **Recorded results.** On Debian 13 amd64 with the Alpha.8 driver
 (`e9902ed`), Python 3.13, pyodbc 5.5.0 and asyncua 3.0.1 the local
 client and server exchanged eight samples including two BadNoData
@@ -99,6 +117,30 @@ were loaded by name in temporary Wine registry views. All four
 DSN-free readers matched the regular output. This tested DLL and query
 behavior only. Native guests, their registration utilities, classic
 compilers, macOS and vendor applications remain unverified.
+
+**Meter history.** On the same Debian host both managers passed the
+Modbus TCP and MQTT replay with PyModbus 3.17.0, Paho 2.2.0 and Mosquitto
+2.0.21. A busy simulator port and a missing broker each stopped collection
+before database creation. Node-RED 4.1.20 on Node.js 22 returned eight rows,
+rejected a contradictory quality flag and a subsecond timestamp, and
+recovered after each valid republication. A separate run with system
+unixODBC sent the full 128 rows on CH2 alone. All had the same timestamp
+and −2147483648 microvolts, with sequence numbers 2147483520 through
+2147483647. HTTP returned all 128 in order and both dashboard files
+contained just the CH2 plot and table.
+
+Grafana 13.4.1 in Firefox ESR displayed the saved TestData frames and
+[HTTP history](../../docs/images/industrial/grafana-history.png) through
+Infinity 4.1.9. A second publication changed row 6 and the CH1 point
+from 0 to 1.25 V in the open dashboard. These tests used isolated
+loopback with no external network or devices.
+
+In Wine 11, Windows Python x64 also ran the Modbus simulator, relayed
+eight readings through the Debian broker, wrote and reopened the batch,
+exported both dashboard files and published the history. Windows x86
+and x64 C89 readers matched. The dashboard JSON matched Debian. Node-RED
+and Grafana were tested on Linux only. Native Windows, macOS, manual
+flow import in the editor and real equipment remain unverified.
 
 **Wine ADO failure.** The regular driver through MSDASQL opened with
 `Data Source=DemoMeter` in both script hosts. ADO reported five fields.

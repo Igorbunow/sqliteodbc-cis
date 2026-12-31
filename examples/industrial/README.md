@@ -5,8 +5,10 @@
 Start with two simulated voltage channels. Collect a short batch, inspect
 the latest value and its quality, then reopen a verified copy. All examples
 use synthetic data and local files. They perform no device discovery, control
-or continuous acquisition. The ODBC driver handles SQL. An optional Python
-adapter handles OPC UA.
+or continuous acquisition. The ODBC driver handles SQL. Optional Python
+adapters handle OPC UA, Modbus TCP and MQTT. For a quick look at the
+measurement history, [open the saved Grafana dashboard](grafana/README.md)
+without running the collector.
 
 ![Offline panel showing a valid zero on CH1, a missing reading on CH2 and the eight source samples](../../docs/images/industrial/meter.png)
 
@@ -14,6 +16,11 @@ adapter handles OPC UA.
 | --- | --- | --- |
 | Collect a batch through ODBC | [First run](#first-run), [meter.py](meter.py), [samples.csv](samples.csv) | Debian with both managers, Windows x64 Python in Wine |
 | Send the same readings over OPC UA | [Local server and client](opc/README.md) | Debian with both managers |
+| Decode input registers | [Modbus TCP](modbus/README.md) | Debian and Windows Python x64 in Wine |
+| Relay individual readings or publish history | [MQTT](mqtt/README.md) | Local Mosquitto with Debian and Wine clients |
+| Serve the last batch as JSON | [Node-RED](node-red/README.md) | Debian, including recovery after malformed data |
+| Plot both channels | [Grafana](grafana/README.md) | Offline and refreshing dashboards on Debian |
+| Exercise all four together | [Connect the stages](#connect-the-stages) | Debian with both managers |
 | Use an existing OPC DA gateway | [Kepware and a local DA client](opc/README.md#classic-opc-da) | Verification pending |
 | Inspect quality or try an HMI | [Offline panel, WinCC and InTouch](scada/README.md) | Firefox on Debian. Vendor runtimes pending |
 | Page through history, export or verify a snapshot | [Archive recipes](archive/README.md) | Debian, snapshot and readback also in Wine |
@@ -116,6 +123,94 @@ a separate schema for other units, status codes or subsecond requirements.
 For example, preserve a raw quality code alongside its displayed label.
 This bounded, ordered replay does not measure throughput, timing jitter,
 delivery guarantees or recovery from power loss.
+
+## Connect the stages
+
+Use this route to see exactly which values passed through the driver.
+The plain [first run](#first-run) still works with pyodbc alone.
+
+~~~text
+CSV → simulated Modbus TCP registers → MQTT sample relay → ODBC → meter.db
+meter.db → read-only ODBC → CSV, HTML and embedded Grafana snapshot
+                         → MQTT history → Node-RED → HTTP → Grafana
+~~~
+
+Use a private, single-user test host. The broker and HTTP endpoints
+allow local access without credentials. Use only synthetic data.
+Keep each service in its own terminal in the repository root. Install
+dependencies before working offline. All runtime endpoints use `127.0.0.1`.
+
+1. **Collector terminal**. Complete the [first run](#first-run). Keep
+   that environment, including `py` and `driver` on Unix. Install the
+   [Modbus](modbus/README.md#run-one-batch) and [MQTT](mqtt/README.md#test-the-relay)
+   Python dependencies in the same environment.
+2. **Broker terminal**. [Start Mosquitto](mqtt/README.md#start-the-broker)
+   on port 18884. Leave it running.
+3. **Node-RED terminal**. [Load the dedicated profile](node-red/README.md#run-a-separate-local-profile)
+   on port 18881. Wait for the MQTT subscription. The history endpoint
+   responds with 503 until the first valid batch.
+4. **Collector terminal**. Run one command below. The collector starts
+   and stops the Modbus server itself on port 15020. On Linux or macOS use
+
+~~~sh
+"$py" examples/industrial/meter.py --driver "$driver" collect meter-chain --modbus --mqtt --node-red --grafana
+~~~
+
+On current Windows use
+
+~~~bat
+examples\.venv\Scripts\python.exe examples\industrial\meter.py collect meter-chain --modbus --mqtt --node-red --grafana
+~~~
+
+5. Expect both protocol checks, a publication to `cis/demo/history` and
+   `PASS 8 samples, 2 missing`. [Check the HTTP response](node-red/README.md#publish-and-verify)
+   separately. In `meter-chain` compare `readings.csv` and `panel.html`
+   with the eight rows returned by Node-RED.
+6. **Grafana terminal**. [Open the refreshing dashboard](grafana/README.md#refresh-from-node-red)
+   on port 13000, then try the second publication. For offline use,
+   [open the embedded snapshot](grafana/README.md#open-the-saved-example)
+   with `meter-chain/dashboard.json`. Only one launcher can use that port.
+7. Stop Grafana, Node-RED and Mosquitto in that order with Ctrl+C.
+   Keep the outputs you want. Remove only your temporary profiles and
+   sample directories when done.
+
+**Choose the stages independently.** Omit `--mqtt` to bypass the sample
+relay. Omit `--node-red` to bypass the separate history publication.
+Omit both to run without a broker. With `--grafana` the exporter always
+creates `dashboard.json`. With both `--grafana` and `--node-red` it
+also creates `node-red.json`. If the final publication fails, check
+the existing database and [republish with report](node-red/README.md#publish-and-verify)
+to a fresh folder. A relay failure happens before the database is created.
+
+For **Windows 98, 2000 or XP** keep the protocol clients and dashboards
+on a modern computer. Use the [snapshot procedure](archive/README.md#2-create-a-consistent-copy)
+and transfer the closed local file for the [C89 reader](legacy/README.md).
+To graph a compatible archive from an older system, bring the closed
+copy back to the modern host and [export it](grafana/README.md#export-another-batch).
+The schema and 128-row limit still apply.
+
+### Use Windows Python in Wine
+
+Prepare a [fresh Wine prefix](../wine/README.md) with the regular
+Windows driver, then use a trusted Windows x64 Python 3.11+ interpreter
+in that prefix with Windows versions of pyodbc, PyModbus and Paho.
+Keep `WINEPREFIX` set. Start the broker and Node-RED on Linux in the
+same private network namespace. From the repository root run
+
+~~~sh
+winpy="/absolute/path/to/windows/python.exe"
+wine "$winpy" -X utf8 "$(winepath -w "$PWD/examples/industrial/meter.py")" collect 'C:\DemoMeter' --modbus --mqtt --node-red --grafana
+~~~
+
+Use a new prefix where `C:\DemoMeter` is absent. Check
+`$WINEPREFIX/drive_c/DemoMeter/readings.csv` against the input.
+For [the C89 comparison](legacy/README.md#wine-on-linux) skip the
+directory creation and database copy because the collector already
+created that file. Start at `sh examples/wine/demo-dsn.sh meter`.
+Use the emitted JSON files with Grafana on Linux. The recorded Wine
+run used a portable interpreter with modules staged in a temporary
+directory. Installation and automatic module discovery depend on the
+Windows Python distribution.
 
 ## Four-row fixture
 

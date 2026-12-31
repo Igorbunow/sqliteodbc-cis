@@ -1,0 +1,8 @@
+# Dedicated training instance only. Native Windows and macOS verification pending.
+apiVersion: 1
+datasources:
+  - name: DemoMeter
+    uid: cis-meter
+    type: grafana-testdata-datasource
+    access: proxy
+    editable: false

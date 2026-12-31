@@ -1,7 +1,8 @@
-"""Opt-in Linux tests of the synthetic meter, its C reader and optional OPC UA and snapshot."""
+"""Opt-in Linux tests of the synthetic meter, protocol adapters, dashboards and archive."""
 import argparse
 from contextlib import closing
 import csv
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -88,6 +89,53 @@ def check_report(folder, expected):
             "Panel confused a zero and a missing sample")
 
 
+def check_dashboard(folder, name):
+    with (folder / name).open(encoding="utf-8") as stream:
+        actual = json.load(stream)
+    with (SOURCE / "grafana" / name).open(encoding="utf-8") as stream:
+        require(actual == json.load(stream), f"Regenerate the sample {name}")
+    require(actual["time"]["from"].startswith("2024-12-31T23:59:59"), "Wrong UTC bounds")
+    if name == "dashboard.json":
+        first, second, table = actual["panels"]
+
+        def fields(panel):
+            return json.loads(panel["targets"][0]["rawFrameContent"])[0]["fields"]
+
+        require(fields(first)[1]["values"] == [2.4998, None, 2.5002, 0], "CH1 lost its gap")
+        require(fields(second)[1]["values"] == [3.3, 3.3005, 3.2995, None], "CH2 gap")
+        require(fields(table)[0]["values"] == list(range(1, 9)), "Incomplete history")
+
+
+def check_node_red(rows):
+    """Use only the dedicated training flow. A malformed update must invalidate its cache."""
+    from http.client import HTTPConnection
+    from time import sleep
+    from mqtt.bridge import FIELDS, HISTORY, publish_history, send, session
+
+    expected = [dict(zip(FIELDS, row)) for row in rows]
+
+    def wait_for(status):
+        for _ in range(40):
+            with closing(HTTPConnection("127.0.0.1", 18881, timeout=2)) as client:
+                client.request("GET", "/meter/history")
+                response = client.getresponse()
+                content = json.loads(response.read())
+                if response.status == status and (status == 503 or content == expected):
+                    return
+            sleep(0.1)
+        raise AssertionError(f"Node-RED did not return the expected history status {status}")
+
+    wait_for(200)
+    for invalid in (dict(expected[0], Quality="MISSING"),
+                    dict(expected[0], RecordedUTC="2025-01-01T00:00:00.125Z")):
+        with session() as (publisher, _):
+            send(publisher, HISTORY, [invalid])
+        wait_for(503)
+        publish_history(rows)
+        wait_for(200)
+    print("PASS Node-RED history, invalidation and recovery")
+
+
 def exercise(root, args):
     import meter
 
@@ -99,7 +147,8 @@ def exercise(root, args):
 
     with (SOURCE / "samples.csv").open(encoding="utf-8", newline="") as stream:
         expected = list(csv.reader(stream))
-    run("collect", "first")
+    run("collect", "first", "--grafana")
+    check_dashboard(root / "first", "dashboard.json")
     check_report(root / "first", expected)
     path = root / "first/meter.db"
     before = path.read_bytes()
@@ -145,6 +194,31 @@ def exercise(root, args):
     run("collect", "edges", "--input", "edges.csv", *flags)
     with (root / "edges/readings.csv").open(encoding="utf-8", newline="") as stream:
         require(list(csv.reader(stream)) == edges, "Missing first value or signed limits changed")
+    flags = []
+    if args.modbus:
+        from modbus.loopback import encode, decode
+        require(encode(rows[5])[-3:] == (1, 0, 0), "Expected valid zero")
+        require(encode(rows[7])[-3:] == (0, 0, 0), "Expected missing reading")
+        require(decode(encode(rows[0])) == rows[0], "Modbus register order")
+        flags.append("--modbus")
+    if args.mqtt:
+        flags.append("--mqtt")
+    if flags:
+        run("collect", "wire-edges", "--input", "edges.csv", *flags)
+        with (root / "wire-edges/readings.csv").open(encoding="utf-8", newline="") as stream:
+            require(list(csv.reader(stream)) == edges, "Protocol lost signed limits or timestamps")
+    if args.node_red:
+        flags.append("--node-red")
+    if flags:
+        run("collect", "wire", *flags, "--grafana")
+        check_report(root / "wire", expected)
+        check_dashboard(root / "wire", "dashboard.json")
+    if args.node_red:
+        check_dashboard(root / "wire", "node-red.json")
+        check_node_red(rows)
+        run("report", path, "republished", "--node-red", "--grafana")
+        for name in ("dashboard.json", "node-red.json"):
+            check_dashboard(root / "republished", name)
     if args.snapshot:
         tool = args.snapshot.resolve(strict=True)
         (root / "images").mkdir()
@@ -164,6 +238,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", type=Path, required=True, help="trusted Linux driver")
     parser.add_argument("--opcua", action="store_true", help="requires asyncua and loopback")
+    parser.add_argument("--modbus", action="store_true", help="start a local Modbus TCP simulator")
+    parser.add_argument("--mqtt", action="store_true", help="test the local broker on port 18884")
+    parser.add_argument("--node-red", action="store_true", help="replace the dedicated demo flow data")
     parser.add_argument("--snapshot", type=Path, help="trusted cis-snapshot executable")
     args = parser.parse_args()
     sys.path.insert(0, str(SOURCE))

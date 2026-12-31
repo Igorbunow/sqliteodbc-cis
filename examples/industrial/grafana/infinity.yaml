@@ -1,0 +1,12 @@
+# Optional local Node-RED exercise. Native Windows and macOS verification pending.
+apiVersion: 1
+datasources:
+  - name: DemoMeter history
+    uid: cis-meter-http
+    type: yesoreyeram-infinity-datasource
+    access: proxy
+    editable: false
+    jsonData:
+      auth_method: none
+      allowedHosts:
+        - http://127.0.0.1:18881

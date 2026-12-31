@@ -14,6 +14,8 @@ or production SCADA project is required.
 `meter-run/panel.html`. The file is a fixed view created from an ODBC
 readback. It contains no scripts or remote resources. Rerun `report`
 in a new directory to refresh it from an existing sample database.
+To plot the history, use the [Grafana dashboards](../grafana/README.md)
+for a saved view or [Node-RED](../node-red/README.md) for a refreshing view.
 
 ![CH1 has a valid zero. CH2 is missing despite an earlier valid voltage](../../../docs/images/industrial/meter.png)
 

@@ -1,0 +1,106 @@
+[
+  {
+    "id": "de01000000000001",
+    "type": "tab",
+    "label": "DemoMeter · ODBC history",
+    "info": "Training only. Native Windows and macOS verification pending. GET /meter/history returns the most recent validated ODBC snapshot."
+  },
+  {
+    "id": "de01000000000002",
+    "type": "mqtt-broker",
+    "name": "DemoMeter local",
+    "broker": "127.0.0.1",
+    "port": "18884",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "30",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "closeTopic": "",
+    "willTopic": ""
+  },
+  {
+    "id": "de01000000000003",
+    "type": "mqtt in",
+    "name": "Local history",
+    "topic": "cis/demo/history",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "de01000000000002",
+    "x": 130,
+    "y": 100,
+    "wires": [
+      [
+        "de01000000000004"
+      ]
+    ],
+    "z": "de01000000000001"
+  },
+  {
+    "id": "de01000000000004",
+    "type": "function",
+    "name": "Validate and keep the last batch",
+    "func": "// Keep a complete batch or clear it on error. No sorting or gap filling.\nfunction reject() {\n    flow.set(\"meter\", null);\n    node.status({fill:\"red\", shape:\"ring\", text:\"invalid history\"});\n    return null;\n}\nif (msg.retain) return null;\nlet rows;\ntry { rows = JSON.parse(msg.payload); } catch (e) { return reject(); }\nif (!Array.isArray(rows) || !rows.length || rows.length > 128) return reject();\nlet last = 0;\nconst history = [];\nfor (const r of rows) {\n    if (!r || typeof r !== \"object\") return reject();\n    const {Seq, RecordedUTC, Channel, Microvolts, Quality} = r;\n    if (!Number.isInteger(Seq) || Seq <= last || Seq > 2147483647) return reject();\n    if (Channel !== \"CH1\" && Channel !== \"CH2\") return reject();\n    if (typeof RecordedUTC !== \"string\" || RecordedUTC.length !== 20 ||\n        RecordedUTC.startsWith(\"0000\") || !Number.isFinite(Date.parse(RecordedUTC)) ||\n        new Date(RecordedUTC).toISOString().replace(\".000Z\",\"Z\") !== RecordedUTC) return reject();\n    if (Quality === \"OK\") {\n        if (!Number.isInteger(Microvolts) || Microvolts < -2147483648 || Microvolts > 2147483647) return reject();\n    } else if (Quality !== \"MISSING\" || Microvolts !== null) return reject();\n    last = Seq;\n    history.push({Seq, RecordedUTC, Channel, Microvolts, Quality});\n}\nflow.set(\"meter\", history);\nnode.status({fill:\"green\", shape:\"dot\", text: history.length + \" samples\"});\nreturn null;",
+    "outputs": 0,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "flow.set('meter', null);",
+    "finalize": "",
+    "libs": [],
+    "x": 425,
+    "y": 100,
+    "wires": [],
+    "z": "de01000000000001"
+  },
+  {
+    "id": "de01000000000005",
+    "type": "http in",
+    "name": "GET history",
+    "url": "/meter/history",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 130,
+    "y": 210,
+    "wires": [
+      [
+        "de01000000000006"
+      ]
+    ],
+    "z": "de01000000000001"
+  },
+  {
+    "id": "de01000000000006",
+    "type": "function",
+    "name": "Return JSON or 503",
+    "func": "const rows = flow.get(\"meter\");\nmsg.statusCode = rows ? 200 : 503;\nmsg.headers = {\"Content-Type\":\"application/json\", \"Cache-Control\":\"no-store\"};\nmsg.payload = rows || {error: \"Waiting for a valid DemoMeter history\"};\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 210,
+    "wires": [
+      [
+        "de01000000000007"
+      ]
+    ],
+    "z": "de01000000000001"
+  },
+  {
+    "id": "de01000000000007",
+    "type": "http response",
+    "name": "History",
+    "statusCode": "",
+    "headers": {},
+    "x": 610,
+    "y": 210,
+    "wires": [],
+    "z": "de01000000000001"
+  }
+]

@@ -1,0 +1,241 @@
+{
+  "title": "DemoMeter · Node-RED history",
+  "uid": "cis-demo-node-red",
+  "description": "Latest local batch. Verification pending on native Windows and macOS.",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "refresh": "10s",
+  "time": {
+    "from": "2024-12-31T23:59:59+00:00",
+    "to": "2025-01-01T00:00:08+00:00"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "CH1 · Voltage",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "cis-meter-http"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "cis-meter-http"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "timeseries",
+          "parser": "jq-backend",
+          "url": "http://127.0.0.1:18881/meter/history",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "[.[] | select(.Channel == \"CH1\") | .Volts = (if .Microvolts == null then null else .Microvolts / 1000000 end)] | sort_by(.RecordedUTC, .Seq)",
+          "columns": [
+            {
+              "selector": "RecordedUTC",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "Volts",
+              "text": "CH1",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "volt",
+          "decimals": 6,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "CH2 · Voltage",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "cis-meter-http"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "cis-meter-http"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "timeseries",
+          "parser": "jq-backend",
+          "url": "http://127.0.0.1:18881/meter/history",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "[.[] | select(.Channel == \"CH2\") | .Volts = (if .Microvolts == null then null else .Microvolts / 1000000 end)] | sort_by(.RecordedUTC, .Seq)",
+          "columns": [
+            {
+              "selector": "RecordedUTC",
+              "text": "Time",
+              "type": "timestamp"
+            },
+            {
+              "selector": "Volts",
+              "text": "CH2",
+              "type": "number"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "volt",
+          "decimals": 6,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Sample history · arrival order",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "cis-meter-http"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "cis-meter-http"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "jq-backend",
+          "url": "http://127.0.0.1:18881/meter/history",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "[.[] | .Volts = (if .Microvolts == null then null else .Microvolts / 1000000 end)]",
+          "columns": [
+            {
+              "selector": "Seq",
+              "text": "Seq",
+              "type": "number"
+            },
+            {
+              "selector": "RecordedUTC",
+              "text": "Source UTC",
+              "type": "string"
+            },
+            {
+              "selector": "Channel",
+              "text": "Channel",
+              "type": "string"
+            },
+            {
+              "selector": "Volts",
+              "text": "Volts",
+              "type": "number"
+            },
+            {
+              "selector": "Quality",
+              "text": "Quality",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volts"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 6
+              },
+              {
+                "id": "noValue",
+                "value": "No reading"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    }
+  ]
+}

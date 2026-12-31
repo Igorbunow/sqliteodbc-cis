@@ -1,0 +1,169 @@
+{
+  "title": "DemoMeter · ODBC history",
+  "uid": "cis-demo-history",
+  "description": "Offline snapshot. Verification pending on native Windows and macOS.",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "refresh": "",
+  "time": {
+    "from": "2024-12-31T23:59:59+00:00",
+    "to": "2025-01-01T00:00:08+00:00"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "CH1 · Voltage",
+      "datasource": {
+        "type": "grafana-testdata-datasource",
+        "uid": "cis-meter"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-testdata-datasource",
+            "uid": "cis-meter"
+          },
+          "scenarioId": "raw_frame",
+          "rawFrameContent": "[{\"name\":\"CH1 \\u00b7 Voltage\",\"fields\":[{\"name\":\"Time\",\"type\":\"time\",\"values\":[1735689600000,1735689601000,1735689603000,1735689605000]},{\"name\":\"CH1\",\"type\":\"number\",\"values\":[2.4998,null,2.5002,0.0]}]}]"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "volt",
+          "decimals": 6,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "CH2 · Voltage",
+      "datasource": {
+        "type": "grafana-testdata-datasource",
+        "uid": "cis-meter"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-testdata-datasource",
+            "uid": "cis-meter"
+          },
+          "scenarioId": "raw_frame",
+          "rawFrameContent": "[{\"name\":\"CH2 \\u00b7 Voltage\",\"fields\":[{\"name\":\"Time\",\"type\":\"time\",\"values\":[1735689602000,1735689604000,1735689606000,1735689607000]},{\"name\":\"CH2\",\"type\":\"number\",\"values\":[3.3,3.3005,3.2995,null]}]}]"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "volt",
+          "decimals": 6,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Sample history · arrival order",
+      "datasource": {
+        "type": "grafana-testdata-datasource",
+        "uid": "cis-meter"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-testdata-datasource",
+            "uid": "cis-meter"
+          },
+          "scenarioId": "raw_frame",
+          "rawFrameContent": "[{\"name\":\"Sample history \\u00b7 arrival order\",\"fields\":[{\"name\":\"Seq\",\"type\":\"number\",\"values\":[1,2,3,4,5,6,7,8]},{\"name\":\"Source UTC\",\"type\":\"string\",\"values\":[\"2025-01-01T00:00:00Z\",\"2025-01-01T00:00:01Z\",\"2025-01-01T00:00:02Z\",\"2025-01-01T00:00:03Z\",\"2025-01-01T00:00:04Z\",\"2025-01-01T00:00:05Z\",\"2025-01-01T00:00:06Z\",\"2025-01-01T00:00:07Z\"]},{\"name\":\"Channel\",\"type\":\"string\",\"values\":[\"CH1\",\"CH1\",\"CH2\",\"CH1\",\"CH2\",\"CH1\",\"CH2\",\"CH2\"]},{\"name\":\"Volts\",\"type\":\"number\",\"values\":[2.4998,null,3.3,2.5002,3.3005,0.0,3.2995,null]},{\"name\":\"Quality\",\"type\":\"string\",\"values\":[\"OK\",\"MISSING\",\"OK\",\"OK\",\"OK\",\"OK\",\"OK\",\"MISSING\"]}]}]"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Volts"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 6
+              },
+              {
+                "id": "noValue",
+                "value": "No reading"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    }
+  ]
+}

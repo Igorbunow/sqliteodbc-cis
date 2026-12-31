@@ -99,10 +99,16 @@ def main():
     collect = commands.add_parser("collect", help="create a new database and read it back")
     collect.add_argument("folder", type=Path, help="new local output folder")
     collect.add_argument("--input", type=Path, default=HERE / "samples.csv")
-    collect.add_argument("--opcua", action="store_true", help="send the batch through a loopback UA server")
+    source = collect.add_mutually_exclusive_group()
+    source.add_argument("--opcua", action="store_true", help="read via the loopback UA server")
+    source.add_argument("--modbus", action="store_true", help="read via local Modbus TCP registers")
+    collect.add_argument("--mqtt", action="store_true", help="relay samples through the local broker")
     report = commands.add_parser("report", help="read an existing sample database without writing to it")
     report.add_argument("database", type=Path)
     report.add_argument("folder", type=Path, help="new local output folder")
+    for command in (collect, report):
+        command.add_argument("--node-red", action="store_true", help="publish readback to local MQTT")
+        command.add_argument("--grafana", action="store_true", help="export a dashboard with the data")
     args = parser.parse_args()
     folder = args.folder.absolute()
     try:
@@ -114,6 +120,14 @@ def main():
                 from opc.loopback import replay
                 rows = asyncio.run(replay(rows))
                 print(f"OPC UA loopback verified {len(rows)} samples")
+            elif args.modbus:
+                from modbus.loopback import replay
+                rows = asyncio.run(replay(rows))
+                print(f"Modbus TCP verified {len(rows)} samples")
+            if args.mqtt:
+                from mqtt.bridge import replay
+                rows = replay(rows)
+                print(f"MQTT verified {len(rows)} samples")
             folder.mkdir()
             path = folder / "meter.db"
             path.touch(exist_ok=False)
@@ -126,7 +140,20 @@ def main():
             saved = read_batch(args.driver, args.database)
             folder.mkdir()
         export(saved, folder)
-    except (OSError, ValueError, TypeError, ImportError, csv.Error, pyodbc.Error) as exc:
+        if args.grafana:
+            from grafana.dashboard import write_dashboard
+            write_dashboard(saved, folder / "dashboard.json")
+            if args.node_red:
+                write_dashboard(saved, folder / "node-red.json", node_red=True)
+        if args.node_red:
+            from mqtt.bridge import publish_history
+            publish_history(saved)
+            print("Published ODBC history to cis/demo/history")
+    except ConnectionRefusedError as exc:
+        if args.node_red or getattr(args, "mqtt", False):
+            parser.error(f"Check the training broker on 127.0.0.1:18884. {exc}")
+        parser.error(str(exc))
+    except (OSError, ValueError, TypeError, ImportError, RuntimeError, csv.Error, pyodbc.Error) as exc:
         parser.error(str(exc))
     print(f"PASS {len(saved)} samples, {sum(row[3] is None for row in saved)} missing")
     print(folder)
