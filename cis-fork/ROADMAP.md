@@ -4,7 +4,8 @@
 
 ## Current scope
 
-**RC1 completed the [GitHub test build](#rc1-github-test).** The [local matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
+**0.13.0 is prepared for draft acceptance.** RC1 completed the
+[GitHub test build](#rc1-github-test). The [local matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
 covers ten Linux targets and the 18-file layout. The
 [native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#native-windows-0130-rc1)
 passed upgrade, rollback and return from Alpha.8, both client widths
@@ -113,18 +114,22 @@ hashes. Retain the following order.
 1. **RC1, full test build completed.** The [GitHub test](#rc1-github-test)
    passed all 18 artifact checks and the [native portable checks](tests/WINDOWS-ACCEPTANCE.md#rc1-github-binaries-on-windows).
    Retain the installers and the [previous release receipt](tests/WINDOWS-TRANSITIONS.md#signed-release-inputs).
-2. **RC1, pre-draft checks.** Review the [release matrix](tests/README.md#test-selection)
-   and any unresolved native or emulation results. Rebuild and requalify
-   all targets after any change to candidate code, including the Windows
-   cycle, all 15 strict Linux programs and deployment with rollback on
-   each glibc and musl target. Keep the [minimum versions](../docs/PLATFORMS.md),
-   experimental labels and [release notes](../CHANGELOG.md) aligned.
+2. **Pre-draft review completed.** The local and GitHub RC1 runs
+   cover the [release matrix](tests/README.md#test-selection) together.
+   The [x86 reference correction](tests/WINDOWS-ACCEPTANCE.md#windows-0130-rc1-local-qualification)
+   changed a test input. Driver, SQLite and installer sources match
+   the qualified RC1. The known Wine failures, untested native targets
+   and Excel shutdown issue remain documented. A change to candidate
+   code requires a new candidate and full qualification.
 3. **Stable draft.** Verify the [version-derived layout](packaging/release-assets.py)
    and provenance of all 18 expected assets. The current plan includes
    ten Linux archives, the Windows installer and ZIP, experimental XP
    installer and ZIP, experimental 98/2000 ZIP, experimental Universal 2
    ZIP and two manifests. Repeat [release checks](#release-checks) on
-   the downloaded draft. Keep the accepted files and receipt together.
+   the downloaded draft. Check the signed Windows setup from RC1,
+   rollback, DSN and database preservation, both client widths and all
+   38 stages. Run [live CAD checks](tests/WINDOWS-TRANSITIONS.md#live-cad-checks)
+   on the installed draft. Keep the accepted files and receipt together.
    Decide separately on branch integration and publication. Compare the
    published files, tag, release ID, hashes and Latest status with the receipt.
 

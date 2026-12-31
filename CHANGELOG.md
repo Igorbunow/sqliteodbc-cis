@@ -8,10 +8,48 @@ test builds have different scopes. For exact test conditions use the
 [acceptance index](cis-fork/tests/README.md). For planned work see the
 [roadmap](cis-fork/ROADMAP.md).
 
-[Development](#unreleased) · [0.13.0 RC1](#0130-rc1) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
+[Development](#unreleased) · [0.13.0](#0130) · [0.13.0 RC1](#0130-rc1) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
 
 ## Unreleased
+
+## 0.13.0
+
+### Upgrading
+
+- The packaged driver reports `00.13.0000` for `SQL_DRIVER_VER`.
+  If a client requires `0.99991`, set `LegacyDriverVer=1` for that
+  connection or DSN. Use [the two identification functions](cis-fork/ODBC_API.md#identify-a-loaded-driver)
+  to see the full package version and source revision in either mode.
+- Existing SQLite files and DSNs need no conversion. Review the
+  [platform table](docs/PLATFORMS.md) before selecting a package.
+  The regular packages use SQLite 3.55.0. Experimental XP and 98/2000
+  builds use SQLite 3.53.4. macOS Universal 2 remains experimental.
+
+### Driver and tools
+
+- [Metadata settings](docs/SETTINGS.md#metadata) control schema refresh,
+  discovery of internal objects and caching on each connection.
+  Defaults are `SchemaRefresh=Prepare`, `CatalogObjects=Filtered` and
+  `MetadataCache=Off`. Catalog visibility does not grant write access.
+- The [Windows dialogs](docs/WINDOWS-GUI.md#metadata) include a Metadata
+  page, a connection string preview and additional compatibility presets.
+  The [Windows SQLite shell](docs/WINDOWS-CONSOLE.md) handles console colors
+  and interactive prompts across CMD and PowerShell.
+- The [ODBC probe](docs/TROUBLESHOOTING.md#prepare-an-issue-attachment)
+  tests a disposable connection and prepares an optional local diagnostic
+  archive. Review the report before sharing it.
+
+### Examples and verification
+
+- Start with the [examples catalog](examples/README.md), [manual CAD
+  setup](docs/CAD.md) or the [driver settings matrix](docs/SETTINGS.md).
+  The guides distinguish tested platforms from examples awaiting validation.
+- The [Windows acceptance tools](cis-fork/tests/WINDOWS-TRANSITIONS.md)
+  verify the package pair, installation inventory and recovery inputs.
+  See [RC1 results](cis-fork/ROADMAP.md#rc1-github-test) for platform
+  coverage and the [Windows comparison](cis-fork/tests/WINDOWS-ACCEPTANCE.md#rc1-github-binaries-on-windows)
+  for the Wine ANSI catalog limitation.
 
 ## 0.13.0-rc.1
 
@@ -27,7 +65,6 @@ to select a package. Windows 98/2000, XP and macOS remain experimental.
 - The [Windows console](docs/WINDOWS-CONSOLE.md) handles color and
   interactive prompts. The [ODBC probe](docs/TROUBLESHOOTING.md#prepare-an-issue-attachment)
   can produce a local report for review before sharing.
-
 - Expand the [examples catalog](examples/README.md) with language,
   desktop CAD, industrial collection and archive examples. Each guide
   identifies the environments that still need testing.
