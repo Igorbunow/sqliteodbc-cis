@@ -1,10 +1,72 @@
 # Linux packages and ODBC diagnostic evidence
 
-[Current test procedure](README.md#test-selection) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0120-rc3-full-regression) ·
+[Current test procedure](README.md#test-selection) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0130-rc1-qualification) ·
 [Bundled manager](#0120-bundled-unixodbc-cis4) · [Windows boundaries](#windows-manager-diagnostic-boundaries-on-030)
 
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
+
+## Linux 0.13.0 RC1 qualification
+
+**31 December 2026.** All ten local packages came from the clean
+[signed source](https://github.com/Igorbunow/sqliteodbc-cis/commit/79d22b3af9c5f0a6a815c34ea263e2b0fad7690a).
+They use bundled SQLite 3.55.0 and unixODBC 2.3.12-cis5. Each deployment
+used the matching architecture and libc from the accepted 0.12.0 download
+as its predecessor. For a new run follow the
+[guest procedure](../../docs/LOCAL-BUILDS.md#full-linux-regression-in-a-guest)
+and the [test matrix](README.md#test-selection).
+
+| Environment | Targets | Strict suites | Deployments | Encoding and writer runs | Metadata routes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Debian glibc, native execution on amd64 | amd64, i386 | 30/30 | 2/2 | 2/2 | 12/12 |
+| Alpine musl, native execution on amd64 | amd64, i386 | 30/30 | 2/2 | 2/2 | 12/12 |
+| Debian glibc under QEMU | armhf, arm64, riscv64 | 45/45 | 3/3 | 3/3 | 18/18 |
+| Alpine musl under QEMU | armhf, arm64, riscv64 | 45/45 | 3/3 | 3/3 | 18/18 |
+| Total | 10 | 150/150 | 10/10 | 10/10 | 60/60 |
+
+The strict run used `ci-linux.sh --check full` with the legacy FTS
+fixture. It started the packaged CLI without arguments, consumed UTF-8
+stdin, checked the relocated driver and snapshots, ran the 109 Capture
+filters on synthetic data and completed all 15 regression programs
+including pyodbc. There was no ANSI diagnostic exception. The Capture
+filters exercise ODBC without a running CAD application.
+
+- `test_linux_deployment.py --manager bundled --previous` covered a clean
+  install, interrupted update, upgrade, rollback, rejected bad inputs,
+  removal and reinstall in disposable directories.
+- `test_unixodbc_runtime.py --profiles --writers` checked conversions,
+  rejection of unavailable encodings with a working W path and SAVEFILE
+  with four processes making 16 writes each.
+- `test_metadata_options.py` ran separately with both manager selections.
+  Each invocation covered direct W, managed W and managed ANSI. The direct
+  route is a repeated control. System-manager coverage here is limited to
+  this selection of tests.
+- On Debian amd64, both manager selections also passed `test_examples.py`,
+  `test_industrial.py`, `test_collector.py` and `test_historian.py --year`.
+  These include a restart after commit, conflicting records, a simulated
+  leap year with 366 segments and exact restore.
+
+**Guest setup.** The first glibc runs under QEMU stopped at the loader
+check. A QEMU prefix alone did not make the package interpreter path
+visible to the test. The retry exposed each guest's actual loader at
+the expected path inside a private filesystem. It used the original
+packages and left the host loader paths unchanged.
+
+**Cross-platform audit.** The local review passed 137 documentation, packaging,
+transition and diagnostic checks and 76 CAD and Unicode checks. The
+18-file local layout passed extraction, manifest and payload comparisons.
+The standalone Windows setup matched the copy inside the combined ZIP.
+The local SHA256SUMS digest was
+`8d3a5630f0cca0fabd9ede16e4a5311f10bbc484e28ad6ed12be48f160c7de04`.
+These files use local build metadata without a workflow ID or attestation.
+
+The experimental macOS Universal 2 ZIP had SHA-256
+`a54e2155935cd214d1db102ceabfaf199a33581383976fa3a41ebecfaf3e7527`.
+On Debian, the cross-builder verified x86_64 and arm64 slices of the
+driver and CLI, minimum 14.0, dependencies and 86 driver exports per
+architecture. Neither slice ran on macOS.
+See also [Windows and ARM64](WINDOWS-ACCEPTANCE.md#windows-0130-rc1-local-qualification)
+and the [native macOS procedure](README.md#macos-universal-2).
 
 ## Alpha.7 Windows catalog matrix
 

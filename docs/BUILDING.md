@@ -406,6 +406,23 @@ itself be 64-bit. The test logs engine inventories under the scripts'
 logs directory. It uses a temporary database and loads the driver
 directly. Windows Driver Manager and installer acceptance remain separate.
 
+The [x86 inventory check](../cis-fork/tests/test_win32_engine.py)
+compares both engines against independently collected x64 inventories.
+Use the test checkout that includes the [RC1 reference update](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#windows-0130-rc1-local-qualification)
+or a later matching test revision. The initial RC1 checkout still has
+the earlier digests. This check is separate from the installed client
+suite.
+
+If a comparison fails, keep the JSON files in the reported log directory.
+Compare CLI with CLI and ODBC with ODBC from the same SQLite source and
+toolchain. Check source ID, compile options, functions, collations and
+modules. The one expected width difference is MAX_MMAP_SIZE. Before
+refreshing a reference, review each delta against the accepted x64
+inventory. Hash the matching x64 JSON after parsing and re-encoding with
+`json.dumps(data, sort_keys=True).encode('ascii')`. Use SHA-256 and
+record the x64 source revision. Never derive expected values from the
+failing x86 output.
+
 ### Windows x86 ODBC checks
 
 Keep the same verified x86 package for this test. The [client](../cis-fork/tests/win32_abi.c)

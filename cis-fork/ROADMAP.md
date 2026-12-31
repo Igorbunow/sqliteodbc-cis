@@ -4,10 +4,11 @@
 
 ## Current scope
 
-**0.13.0-rc.1 is in qualification.** Alpha.9 measured the Alpha.8 driver
-and Alpha.10 verified its installed x86 and x64 clients. Alpha.11
-rehearsed release recovery in Wine. RC1 needs its own package, upgrade
-and client results before a stable draft. See the
+**0.13.0-rc.1 is in qualification.** The [local matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
+covers ten Linux targets and the 18-file layout. The [Windows rehearsal](tests/WINDOWS-ACCEPTANCE.md#windows-0130-rc1-local-qualification)
+preserved the DSN and database during upgrade, rollback and return in
+Wine. ARM64 ANSI catalog calls with NULL filters still fail under Wine.
+Next, run the native Windows cycle starting from Alpha.8. See the
 [remaining work](#remaining-work-for-0130) and the
 [release checks](#release-checks). The table below summarizes the
 [0.12.0 release](#verified-draft) and the limits of the available evidence.
@@ -70,19 +71,17 @@ Keep driver changes focused on confirmed regressions. Record the client
 test revision separately from the installed driver version, revision and
 hashes. Retain the following order.
 
-1. **RC1, candidate review.** Review compatibility decisions, instructions,
-   examples, [minimum versions](../docs/PLATFORMS.md), experimental labels
-   and [release notes](../CHANGELOG.md) against the final source tree.
-   Keep the last approved release download and its trusted receipt for
-   the [recovery package](tests/WINDOWS-TRANSITIONS.md#signed-release-inputs).
-2. **RC1, complete qualification.** Use the [release matrix](tests/README.md#test-selection).
-   Exercise the Windows upgrade, rollback and return with one temporary
-   DSN and four reads of the unchanged marker. Repeat x86/x64 installation,
-   CLI, GUI, recovery and all 38 x64 stages. Run all 15 Linux suites
-   and deployment including rollback on each of ten glibc and musl targets.
-   Distinguish native, emulated and static coverage. Review ARM64, macOS
-   and legacy Windows separately. Run a full test build before a draft.
-   Rebuild and requalify all targets after changes to candidate code.
+1. **RC1, native Windows.** Run the [station cycle](tests/WINDOWS-TRANSITIONS.md)
+   from Alpha.8 to RC1, back to Alpha.8 and again to RC1. Verify four
+   reads on one temporary DSN, the database hash and cleanup. Review
+   x86/x64 installation, CLI, GUI, client checks and all 38 x64 stages.
+   Keep both installers and the [last approved release receipt](tests/WINDOWS-TRANSITIONS.md#signed-release-inputs).
+2. **RC1, pre-draft checks.** Review the [release matrix](tests/README.md#test-selection)
+   and any unresolved native or emulation results. Run a full test
+   build before a draft. Rebuild and requalify all targets after any
+   change to candidate code, including all 15 strict Linux programs
+   and deployment with rollback on each glibc and musl target. Keep the [minimum versions](../docs/PLATFORMS.md),
+   experimental labels and [release notes](../CHANGELOG.md) aligned.
 3. **Stable draft.** Verify the [version-derived layout](packaging/release-assets.py)
    and provenance of all 18 expected assets. The current plan includes
    ten Linux archives, the Windows installer and ZIP, experimental XP

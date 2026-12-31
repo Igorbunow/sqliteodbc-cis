@@ -7,8 +7,114 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.13.0 RC1 local qualification
+
+**31 December 2026.** The [signed candidate](https://github.com/Igorbunow/sqliteodbc-cis/commit/79d22b3af9c5f0a6a815c34ea263e2b0fad7690a)
+and its tests came from the same clean checkout. The regular
+[Windows builds](../../docs/LOCAL-BUILDS.md#windows-builds) used SQLite
+3.55.0 with the two versioned console patches. The local executables
+have no Authenticode signature. The hashes identify this specific trial.
+
+| Input | SHA-256 |
+| --- | --- |
+| Alpha.8 recovery package index at `e9902ed` | `51cef0ae3ca75b58727ff5b7aece3ec518d5a9e2240bd8fe624d911431d4e8ed` |
+| RC1 combined package index | `7de901d761cab1594d64d6c37a54120e3109963610ff637a1b19a31f6cd12b9c` |
+| RC1 installer | `5ec21297e9afc729f05d93193ad246ed7a1d3913a08e647c0df4557d8d10a20d` |
+| RC1 uninstaller from a fresh trial | `04a4e820a7cd95ab18a3eaa9d914d0226c733b260d3a1ef5c040bc0fe52af5c8` |
+| RC1 x64 driver | `e78d59756c3678d8def2244da59e7b76753a1c1b623c3da3e304002c3081f517` |
+| RC1 x86 driver | `c29c51a999615b78e515980b4fd9c001ffeb511ea5c1611d6cf3d11f46392869` |
+| Station launcher | `948b8d5654d627d73d6420955dec8d85362667bf184902cab580c9cea90120dd` |
+| Transition manifest | `7266498c012d777d9d214be6b5ee25269ec154279315ed6095300dda4481fa5f` |
+
+**Upgrade and recovery.** All 11 offline replay tests passed with both
+real installed inventories and simulated access levels. They include
+missing, changed and unexpected files and loss of the recovery package
+before removal. The [Wine rehearsal](WINDOWS-TRANSITIONS.md#repeat-the-wine-checks)
+used WineHQ 11.0 on Debian amd64, a fresh win64 prefix and silent NSIS
+wizards. It installed Alpha.8, upgraded to RC1, rolled back to Alpha.8
+and returned to RC1. Each installation matched 17 files and both
+registry views. The same temporary read-only User DSN returned
+`9007199254740993` on all four x64 SQLConnectW reads. The settings and
+database digest remained unchanged and cleanup removed the DSN.
+The initial and final identity probes passed on x86 and x64. Both
+versions reported `00.13.0000`. Full version and commit distinguished
+the installations. The installed RC1 CLIs passed redirected input,
+prompt and escaping checks on both architectures.
+
+**Installer and direct probes.** The [mixed-prefix checks](../../docs/LOCAL-BUILDS.md#wine-on-amd64)
+passed component changes, both removal orders, invalid configurations,
+locked-file rollback, snapshot exchange and the legacy version override.
+The separate win32 prefix passed x86 selection, registered ODBC,
+CLI, architecture refusals and removal. The x86 ABI client passed both
+direct modes. The regular x86 and x64 probes passed UTF-16, NFKC,
+BIGINT and polling and reported notification capability 1. Delivery
+of a notification was outside the probe.
+
+**Separate x86 and x64 builds.** For both architectures the standalone
+and combined driver and CLI differed only in PE timestamps and checksums.
+The x64 DBC tools matched byte for byte. The original
+[x86 engine check](test_win32_engine.py) stopped at its x64 reference
+from 0.7.0. The two original JSON files reproduced both historical hashes.
+A fresh x64 install of the same candidate in Wine produced these counts
+with [the inventory query](test_engine_features.py).
+
+| Function signatures | Historical x64 | RC1 x64 | RC1 x86 |
+| --- | ---: | ---: | ---: |
+| CLI | 251 | 259 | 259 |
+| ODBC | 240 | 250 | 250 |
+
+Both engines added overloads for case conversion and folding, NFC LIKE,
+NFKC, NFKD and the ICU sort key. ODBC also added driver version and
+revision. No earlier entry disappeared. Only the two reference digests
+in the separate test changed after the candidate build. The same x86
+binaries then matched x64 in the CLI and both StepAPI modes, normalizing
+only MAX_MMAP_SIZE. The CLI to DLL to CLI round trip passed. Fourteen
+negative controls covering the mapping limit, altered inventories
+and unexpected functions were rejected. The installed station suite
+uses the unchanged candidate scripts. It does not call this standalone
+reference check.
+
+**ARM64 under QEMU.** The [standalone driver, CLI and two DBC tools](../../docs/LOCAL-BUILDS.md#wine-arm64-with-qemu)
+matched their combined counterparts byte for byte. The driver exported
+all 80 expected ODBC entry points. The CLI and Unicode DBC conversion
+passed. The extended test with Debian arm64 Wine 10.0 and
+`QEMU_CPU=cortex-a72` **failed 2 of 6** in each of two private prefixes.
+Run `test_winarm64.py` with the original ABI client and `--manager` to
+retain the failure. StepAPI 0 and 1 agreed.
+
+| Client route | Original guest | Guest with libodbc.so.2 and libltdl.so.7 | Same libraries, explicit ANSI filters |
+| --- | --- | --- | --- |
+| Direct W | 2/2 | 2/2 | 2/2 |
+| Manager W | 2/2 | 2/2 | 2/2 |
+| Manager ANSI | 0/2 | 0/2 | 2/2 |
+
+The extra libraries removed Wine's loader warning. Both ANSI calls to
+SQLTables and SQLColumns still returned SQL_ERROR with NULL optional
+arguments. The last column is a separate control. In a disposable copy
+of [win32_abi.c](win32_abi.c), only the two ANSI calls changed. Both
+used non-NULL empty strings of length zero for catalog and schema.
+The table remained `files`. SQLTables used type `TABLE` and SQLColumns
+used column pattern `%`, both with SQL_NTS. This returned the expected
+table and all three columns with the same DLL. The result is consistent
+with the [earlier Wine catalog comparison](DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix).
+It leaves the original failure open pending a native ARM64 run.
+
+**Experimental packages.** Both used SQLite 3.53.4. The [XP tests](../../docs/LOCAL-BUILDS.md#xp-installer-and-utilities-under-wine)
+passed x86 in a win32 prefix and x86 plus x64 in win64, including
+installed ODBC, portable DLLs, SQLite, DBC, snapshots, refusal paths,
+locked DLL and removal. The [98 and 2000 profiles](../../docs/LOCAL-BUILDS.md#running-the-legacy-check-on-debian)
+passed direct W, managed ANSI and W, Unicode, transaction, guards and
+removal. Windows 2000 also passed CLI, WAL, BIGINT, DBC and snapshot.
+These were Wine checks. Actual old Windows versions and their MDAC
+installations remain untested for RC1.
+
+**Native boundary.** The station kit and recovery files passed readback
+and manifest verification. Real UAC, interactive setup, installed client
+regression and live CAD require their own Windows evidence. See the
+[Linux and package results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification).
 
 ## Alpha.11 release rehearsal
 

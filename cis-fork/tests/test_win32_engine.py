@@ -19,9 +19,11 @@ HERE = Path(__file__).resolve().parent
 DLL, CLI = 'sqlite3odbc-cis.dll', 'sqlite3.exe'
 FILES = {DLL, CLI, 'README.md', 'README-upstream.txt', 'license.terms', 'UNICODE-LICENSE.txt',
          'build-info.txt', 'build.log', 'pe-info.txt'}
-# Sorted JSON inventories from the accepted Windows x64 v0.7.0 run 20261223T190830.922882Z.
-X64 = {'cli': '325048d89fcc36acc8a9984ca5ebb9fb9e8a936919bb958e7c7cd1f21f4e3cf2',
-       'odbc': 'cb1ba633891f9c07492f1e1746e2d57305c1078d434ad7fd0ee92a386260d082'}
+# Sorted JSON from the x64 CLI and ODBC in 79d22b3 (Wine 11).
+# Review the x64 inventory delta before refreshing these independent pins.
+# See WINDOWS-ACCEPTANCE.md, "Windows 0.13.0 RC1 local qualification".
+X64 = {'cli': 'ff6f07569428e4d90a7bcca82899e116544f615294409ea83510c209d38cd6e8',
+       'odbc': '3879b0bdbed181f1f6cee7ceb42272a0323a1e9c3983f70ab07ce90c007c97c8'}
 
 
 def manifest(package, pin=None):
