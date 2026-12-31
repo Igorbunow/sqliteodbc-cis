@@ -25,6 +25,7 @@ patch -p1 --batch --fuzz=0 <"$kit/unixODBC-2.3.12-utf8.patch"
 # The connection and runtime patches normalize upstream whitespace.
 patch -p1 --batch -l --fuzz=0 <"$kit/unixODBC-2.3.12-connections.patch"
 patch -p1 --batch -l --fuzz=0 <"$kit/unixODBC-2.3.12-runtime.patch"
+patch -p1 --batch -l --fuzz=0 <"$kit/unixODBC-2.3.12-identifiers.patch"
 make -j3 -C odbcinst
 make -j3 -C DriverManager
 cp -L DriverManager/.libs/libodbc.so.2 odbcinst/.libs/libodbcinst.so.2 "$work/patched/"

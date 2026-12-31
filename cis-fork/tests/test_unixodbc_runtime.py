@@ -58,6 +58,42 @@ def unavailable(lib):
             require(result(wide, db, 'SELECT 42') == ['42'], 'W request failed')
 
 
+def identifier_bytes(api, db, code, value):
+    """Measure before truncating, including each encoder's final shift."""
+    name = 'x'*255 + value
+    full = convert(code, 'UTF-8', name.encode())
+    with api.handle(3, db) as st:
+        api.ok(api.exec(st, api.inbuf(f'SELECT 42 AS "{name}"'), -3), 'Identifier query')
+        for field in ('describe', 'name', 'label'):
+            for cap in (None, 1, 256, len(full), len(full)+1):
+                size = S(-1)
+                out = None if cap is None else C.create_string_buffer(b'!'*(cap+8), cap+8)
+                args = (out, cap or 0, C.byref(size))
+                if field == 'describe':
+                    rc = api.describe(st, 1, *args, None, None, None, None)
+                elif field == 'name':
+                    rc = api.attr3(st, 1, 1011, *args, None)
+                else:
+                    rc = api.colattr(st, 1, 18, *args, None)
+                label = f'{code} {field} cap={cap} rc={rc} bytes={size.value}'
+                require(size.value == len(full), label)
+                if cap is None:
+                    require(rc == 0, label)
+                    continue
+                require(out.raw[cap:] == b'!'*8 and b'\0' in out.raw[:cap], label)
+                if cap > len(full):
+                    require(rc == 0 and out.value == full, label)
+                else:
+                    require(rc == 1, label)
+                    api.expect_state(st, rc, '01004')
+                    part = convert('UTF-8', code, out.value)
+                    require(name.encode().startswith(part), label)
+                    require(not part or convert(code, 'UTF-8', part) == out.value, label)
+                    next_char = name.encode()[len(part):].decode()[0].encode()
+                    require(len(convert(code, 'UTF-8', part+next_char)) >= cap, label)
+        require(api.rows(st, 1) == [('42',)], 'Metadata changed result')
+
+
 def profile(lib, folder, code, value):
     # Use distinct handles for each profile. No pooling or live handles across changes.
     os.environ['CIS_ODBC_CHARSET'] = code
@@ -95,6 +131,15 @@ def profile(lib, folder, code, value):
             full = convert('UTF-8', code, raw)
             require(str(path).encode() in full and length == len(raw), 'Wrong path or length')
             statements(api, db, value, None)
+            identifier_bytes(api, db, code, value)
+            if code == 'CP1251':
+                wide = CursorAPI(lib, 'W', False)
+                with api.handle(3, db) as st:
+                    api.ok(wide.exec(st, wide.inbuf('SELECT 42 AS "東京"'), -3), 'Unicode name')
+                    size = S(-1)
+                    rc = api.attr3(st, 1, 1011, None, 0, C.byref(size), None)
+                    api.expect_state(st, rc, '22018')
+                    require(api.rows(st, 1) == [('42',)], 'Conversion error changed result')
             if shifted:
                 with api.handle(3, db) as st:
                     for call in (api.exec, api.prepare):
@@ -126,7 +171,7 @@ def profile(lib, folder, code, value):
             with connect(api, env, f'FILEDSN={folder}/wide.dsn;', state='01004') as (db, raw, n):
                 require(not raw and n == -4 and result(api, db, 'SELECT 1') == ['1'],
                         'Lossy substitution or closed connection')
-    print('PASS', code, 'SQLConnect, SQLDriverConnect, execute and prepare', flush=True)
+    print('PASS', code, 'SQLConnect, SQLDriverConnect, execute, prepare and identifier lengths', flush=True)
 
 
 def profiles(lib, folder):

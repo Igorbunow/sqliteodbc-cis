@@ -201,8 +201,8 @@ cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casef
         else
             dpkg-query -W gcc binutils "libc6:$arch" "unixodbc-dev:$arch" "libodbcinst2:$arch"
         fi
-        echo 'manager=unixODBC-2.3.12-cis5'
-        (cd "$root/cis-fork/tools/unixodbc" && sha256sum unixODBC-2.3.12-{ansi-message,utf8,connections,runtime}.patch)
+        echo 'manager=unixODBC-2.3.12-cis6'
+        (cd "$root/cis-fork/tools/unixodbc" && sha256sum unixODBC-2.3.12-{ansi-message,utf8,connections,runtime,identifiers}.patch)
         (cd "$here/../tools/snapshot" && sha256sum link.sh snapshot.c storage.c storage.h)
         sha256sum linux-odbc.rsp sqlite-features.rsp sqlite3/sqlite3.c sqlite3/shell.c \
             sqlite3odbc.c sqlite3odbc.h cis_unicode.c cis_icu.h cis_cli_init.c *_table.h

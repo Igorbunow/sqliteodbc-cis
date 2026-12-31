@@ -1,0 +1,369 @@
+--- /dev/null
++++ b/DriverManager/cis_output.h
+@@ -0,0 +1,110 @@
++/* Shared by the private connection and metadata entry points. */
++#include <errno.h>
++#include <limits.h>
++#include "cis_charset.h"
++
++/* Private descriptors start in the initial state. Never widen individual
++ * bytes or accept non-reversible substitutions from iconv. */
++static char *cis_text( const char *to, const char *from, void *data, size_t n, size_t *length )
++{
++    iconv_t cd = iconv_open( to, from );
++    char *buffer, *out, *src = data;
++    size_t size = 4 * n + 16, left = size;
++    if ( cd == (iconv_t)-1 )
++        return NULL;
++    buffer = out = malloc( size + 2 );
++    if ( !buffer || iconv( cd, (ICONV_CONST char **)&src, &n, &out, &left ) != 0 ||
++         n || iconv( cd, NULL, NULL, &out, &left ) != 0 )
++    {
++        free( buffer );
++        buffer = NULL;
++    }
++    else
++    {
++        if ( length ) *length = size - left;
++        out[0] = out[1] = 0;
++    }
++    iconv_close( cd );
++    return buffer;
++}
++
++/* A cut inside an escape sequence or just before a shift back to ASCII
++ * can leave a stateful string unusable. Re-encode whole UTF-8 prefixes
++ * with fresh descriptors, including the final shift in the byte budget. */
++static size_t cis_shift_prefix( void *out, size_t space, const char *code, const char *text )
++{
++    size_t low = 0, high = strlen( text ), copied = 0;
++    while ( low < high )
++    {
++        size_t mid = low + (high - low + 1) / 2, n;
++        char *prefix;
++        while ( (text[mid] & 0xc0) == 0x80 ) ++mid;
++        prefix = cis_text( code, "UTF-8", (void *)text, mid, &n );
++        if ( !prefix ) break;
++        if ( n <= space )
++        {
++            memcpy( out, prefix, n );
++            copied = n;
++            low = mid;
++        }
++        else
++        {
++            high = mid - 1;
++            while ( high && (text[high] & 0xc0) == 0x80 ) --high;
++        }
++        free( prefix );
++    }
++    return copied;
++}
++
++/* Convert a second time only for a short application buffer. iconv stops
++ * before a partial character, including a UTF-16 surrogate pair. */
++static SQLRETURN cis_encode_output( EHEAD *head, const char *code, int wide,
++        const char *warning, const char *text,
++        void *out, SQLSMALLINT cap, SQLSMALLINT *length, SQLRETURN rc )
++{
++    size_t unit = wide ? 2 : 1, n = 0, copied = 0;
++    char *all = text ? cis_text( code, "UTF-8", (void *)text, strlen( text ), &n ) : NULL;
++    int warn = !all || n / unit > SHRT_MAX;
++    if ( !all && !warning )
++    {
++        __post_internal_error_ex( head, (SQLCHAR *)"22018", 0,
++                (SQLCHAR *)"Unrepresentable identifier", SUBCLASS_ODBC, SUBCLASS_ODBC );
++        return SQL_ERROR;
++    }
++    if ( length ) *length = warn ? SQL_NO_TOTAL : (SQLSMALLINT)(n / unit);
++    if ( out && cap )
++    {
++        size_t available = (cap - 1) * unit;
++        if ( all && available >= n )
++        {
++            memcpy( out, all, n );
++            copied = n;
++        }
++        else if ( all && available && cis_shifted( code ) )
++            copied = cis_shift_prefix( out, available, code, text );
++        else if ( all && available )
++        {
++            iconv_t cd = iconv_open( code, "UTF-8" );
++            if ( cd != (iconv_t)-1 )
++            {
++                char *dst = out, *src = (char *)text;
++                size_t bytes = strlen( text ), left = available;
++                if ( iconv( cd, (ICONV_CONST char **)&src, &bytes, &dst, &left ) == (size_t)-1 &&
++                     errno == E2BIG && iconv( cd, NULL, NULL, &dst, &left ) == 0 )
++                    copied = available - left;
++                iconv_close( cd );
++            }
++        }
++        memset( (char *)out + copied, 0, unit );
++    }
++    if ( out && copied < n ) warn = 1;
++    free( all );
++    if ( warn )
++    {
++        __post_internal_error_ex( head, (SQLCHAR *)"01004", 0,
++                (SQLCHAR *)(warning ? warning : "Identifier truncated"), SUBCLASS_ODBC, SUBCLASS_ODBC );
++        return SQL_SUCCESS_WITH_INFO;
++    }
++    return rc;
++}
+--- a/DriverManager/cis_connect.h
++++ b/DriverManager/cis_connect.h
+@@ -30,101 +30,12 @@
+ }
+
+-/* Private descriptors start in the initial state. Never widen individual
+- * bytes or accept non-reversible substitutions from iconv. */
+-static char *cis_text( const char *to, const char *from, void *data, size_t n, size_t *length )
+-{
+-    iconv_t cd = iconv_open( to, from );
+-    char *buffer, *out, *src = data;
+-    size_t size = 4 * n + 16, left = size;
+-    if ( cd == (iconv_t)-1 )
+-        return NULL;
+-    buffer = out = malloc( size + 2 );
+-    if ( !buffer || iconv( cd, (ICONV_CONST char **)&src, &n, &out, &left ) != 0 ||
+-         n || iconv( cd, NULL, NULL, &out, &left ) != 0 )
+-    {
+-        free( buffer );
+-        buffer = NULL;
+-    }
+-    else
+-    {
+-        if ( length ) *length = size - left;
+-        out[0] = out[1] = 0;
+-    }
+-    iconv_close( cd );
+-    return buffer;
+-}
+-
+-/* A cut inside an escape sequence or just before a shift back to ASCII
+- * can leave a stateful string unusable. Re-encode whole UTF-8 prefixes
+- * with fresh descriptors, including the final shift in the byte budget. */
+-static size_t cis_shift_prefix( void *out, size_t space, const char *code, const char *text )
+-{
+-    size_t low = 0, high = strlen( text ), copied = 0;
+-    while ( low < high )
+-    {
+-        size_t mid = low + (high - low + 1) / 2, n;
+-        char *prefix;
+-        while ( (text[mid] & 0xc0) == 0x80 ) ++mid;
+-        prefix = cis_text( code, "UTF-8", (void *)text, mid, &n );
+-        if ( !prefix ) break;
+-        if ( n <= space )
+-        {
+-            memcpy( out, prefix, n );
+-            copied = n;
+-            low = mid;
+-        }
+-        else
+-        {
+-            high = mid - 1;
+-            while ( high && (text[high] & 0xc0) == 0x80 ) --high;
+-        }
+-        free( prefix );
+-    }
+-    return copied;
+-}
+-
+-/* Convert a second time only for a short application buffer. iconv stops
+- * before a partial character, including a UTF-16 surrogate pair. */
++#include "cis_output.h"
++
+ static SQLRETURN cis_output( DMHDBC dbc, struct cis_request *r, const char *text,
+         void *out, SQLSMALLINT cap, SQLSMALLINT *length, SQLRETURN rc )
+ {
+-    const char *code = r->wide ? CIS_WIDE : r->ansi;
+-    size_t unit = r->wide ? 2 : 1, n = 0, copied = 0;
+-    char *all = text ? cis_text( code, "UTF-8", (void *)text, strlen( text ), &n ) : NULL;
+-    int warn = !all || n / unit > SHRT_MAX;
+-    if ( length ) *length = warn ? SQL_NO_TOTAL : (SQLSMALLINT)(n / unit);
+-    if ( out && cap )
+-    {
+-        size_t available = (cap - 1) * unit;
+-        if ( all && available >= n )
+-        {
+-            memcpy( out, all, n );
+-            copied = n;
+-        }
+-        else if ( all && available && cis_shifted( code ) )
+-            copied = cis_shift_prefix( out, available, code, text );
+-        else if ( all && available )
+-        {
+-            iconv_t cd = iconv_open( code, "UTF-8" );
+-            if ( cd != (iconv_t)-1 )
+-            {
+-                char *dst = out, *src = (char *)text;
+-                size_t bytes = strlen( text ), left = available;
+-                if ( iconv( cd, (ICONV_CONST char **)&src, &bytes, &dst, &left ) == (size_t)-1 &&
+-                     errno == E2BIG && iconv( cd, NULL, NULL, &dst, &left ) == 0 )
+-                    copied = available - left;
+-                iconv_close( cd );
+-            }
+-        }
+-        memset( (char *)out + copied, 0, unit );
+-    }
+-    if ( out && copied < n ) warn = 1;
+-    free( all );
+-    if ( warn )
+-    {
+-        cis_diag( dbc, "01004", "Completed connection string truncated or unrepresentable" );
+-        return SQL_SUCCESS_WITH_INFO;
+-    }
+-    return rc;
++    return cis_encode_output( &dbc->error, r->wide ? CIS_WIDE : r->ansi, r->wide,
++            "Completed connection string truncated or unrepresentable",
++            text, out, cap, length, rc );
+ }
+
+--- /dev/null
++++ b/DriverManager/cis_identifier.h
+@@ -0,0 +1,48 @@
++/* The W byte count is not an A byte count, even when the output is NULL.
++ * Fetch once at the largest representable W capacity, then measure in
++ * the application encoding. Never treat a partial W string as complete. */
++#include "cis_output.h"
++
++static SQLRETURN cis_return_name( DMHSTMT stmt, SQLRETURN rc, SQLWCHAR *name,
++        SQLSMALLINT used, int bytes, SQLPOINTER out, SQLSMALLINT cap,
++        SQLSMALLINT *length )
++{
++    if ( SQL_SUCCEEDED( rc ) )
++    {
++        const char *code = cis_codeset();
++        int count = bytes ? used : used * 2;
++        if ( !code || count < 0 || count % 2 ||
++             count >= (bytes ? SHRT_MAX - 1 : SHRT_MAX * 2) )
++        {
++            __post_internal_error( &stmt->error, !code ? ERROR_HYC00 : ERROR_HY090,
++                    NULL, stmt->connection->environment->requested_version );
++            rc = SQL_ERROR;
++        }
++        else
++        {
++            char *text = cis_text( "UTF-8", "UTF-16LE", name, count, NULL );
++            rc = cis_encode_output( &stmt->error, code, 0, NULL, text, out, cap, length, rc );
++            free( text );
++        }
++    }
++    free( name );
++    return rc;
++}
++
++static inline int cis_name_field( SQLUSMALLINT field )
++{
++    switch ( field )
++    {
++        case SQL_COLUMN_QUALIFIER_NAME:
++        case SQL_COLUMN_OWNER_NAME:
++        case SQL_COLUMN_TABLE_NAME:
++        case SQL_COLUMN_NAME:
++        case SQL_COLUMN_LABEL:
++        case SQL_DESC_BASE_COLUMN_NAME:
++        case SQL_DESC_BASE_TABLE_NAME:
++        case SQL_DESC_NAME:
++            return 1;
++        default:
++            return 0;
++    }
++}
+--- a/DriverManager/SQLColAttribute.c
++++ b/DriverManager/SQLColAttribute.c
+@@ -185,4 +185,5 @@
+ #include <config.h>
+ #include "drivermanager.h"
++#include "cis_identifier.h"
+
+ static char const rcsid[]= "$RCSfile: SQLColAttribute.c,v $ $Revision: 1.19 $";
+@@ -467,5 +468,22 @@
+     }
+
+-    if ( statement -> connection -> unicode_driver )
++    if ( statement->connection->unicode_driver && CHECK_SQLCOLATTRIBUTEW( statement->connection ) &&
++         cis_name_field( field_identifier ) &&
++         ( character_attribute || string_length ) && buffer_length >= 0 )
++    {
++        SQLSMALLINT used = -1;
++        SQLWCHAR *name = calloc( (SHRT_MAX / 2), sizeof( SQLWCHAR ) );
++        if ( !name )
++        {
++            __post_internal_error( &statement->error, ERROR_HY001, NULL,
++                    statement->connection->environment->requested_version );
++            return function_return_nodrv( SQL_HANDLE_STMT, statement, SQL_ERROR );
++        }
++        ret = SQLCOLATTRIBUTEW( statement->connection, statement->driver_stmt,
++                column_number, field_identifier, name, SHRT_MAX - 1, &used, numeric_attribute );
++        ret = cis_return_name( statement, ret, name, used,
++                1, character_attribute, buffer_length, string_length );
++    }
++    else if ( statement -> connection -> unicode_driver )
+     {
+         if ( !CHECK_SQLCOLATTRIBUTEW( statement -> connection ))
+--- a/DriverManager/SQLColAttributes.c
++++ b/DriverManager/SQLColAttributes.c
+@@ -170,4 +170,5 @@
+ #include <config.h>
+ #include "drivermanager.h"
++#include "cis_identifier.h"
+
+ static char const rcsid[]= "$RCSfile: SQLColAttributes.c,v $ $Revision: 1.15 $";
+@@ -451,5 +452,22 @@
+     }
+
+-    if ( statement -> connection -> unicode_driver )
++    if ( statement->connection->unicode_driver && CHECK_SQLCOLATTRIBUTESW( statement->connection ) &&
++         cis_name_field( field_identifier ) &&
++         ( character_attribute || string_length ) && buffer_length >= 0 )
++    {
++        SQLSMALLINT used = -1;
++        SQLWCHAR *name = calloc( (SHRT_MAX / 2), sizeof( SQLWCHAR ) );
++        if ( !name )
++        {
++            __post_internal_error( &statement->error, ERROR_HY001, NULL,
++                    statement->connection->environment->requested_version );
++            return function_return_nodrv( SQL_HANDLE_STMT, statement, SQL_ERROR );
++        }
++        ret = SQLCOLATTRIBUTESW( statement->connection, statement->driver_stmt,
++                column_number, field_identifier, name, SHRT_MAX - 1, &used, numeric_attribute );
++        ret = cis_return_name( statement, ret, name, used,
++                1, character_attribute, buffer_length, string_length );
++    }
++    else if ( statement -> connection -> unicode_driver )
+     {
+         if ( !CHECK_SQLCOLATTRIBUTESW( statement -> connection ))
+--- a/DriverManager/SQLDescribeCol.c
++++ b/DriverManager/SQLDescribeCol.c
+@@ -166,4 +166,5 @@
+ #include <config.h>
+ #include "drivermanager.h"
++#include "cis_identifier.h"
+
+ static char const rcsid[]= "$RCSfile: SQLDescribeCol.c,v $ $Revision: 1.13 $";
+@@ -390,5 +391,22 @@
+     }
+
+-    if ( statement -> connection -> unicode_driver )
++    if ( statement->connection->unicode_driver && CHECK_SQLDESCRIBECOLW( statement->connection ) &&
++         ( column_name || name_length ) )
++    {
++        SQLSMALLINT used = -1;
++        SQLWCHAR *name = calloc( SHRT_MAX, sizeof( SQLWCHAR ) );
++        if ( !name )
++        {
++            __post_internal_error( &statement->error, ERROR_HY001, NULL,
++                    statement->connection->environment->requested_version );
++            return function_return_nodrv( SQL_HANDLE_STMT, statement, SQL_ERROR );
++        }
++        ret = SQLDESCRIBECOLW( statement->connection, statement->driver_stmt,
++                column_number, name, SHRT_MAX, &used, data_type,
++                column_size, decimal_digits, nullable );
++        ret = cis_return_name( statement, ret, name, used,
++                0, column_name, buffer_length, name_length );
++    }
++    else if ( statement -> connection -> unicode_driver )
+     {
+         SQLWCHAR *s1 = NULL;
