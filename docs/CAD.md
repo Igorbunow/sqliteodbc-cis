@@ -297,6 +297,26 @@ as its only browsable property and **PSpiceModel** with type **PSpice_Model**.
 
 ![Full Part Database configuration with all nine columns and their roles](images/cad/capture-full-config.png)
 
+### Capture rejects a grouped integer
+
+This applies to a **writable test catalog** with a BIGINT field.
+Keep the read-only examples in this guide unchanged.
+
+If **New Database Part → Place Part** reports **ORCIS-6245** or
+**ORCIS-6250**, open **Session Log** and check the ODBC state.
+With `22018` and `invalid numeric conversion`, inspect the numeric
+cells in **Contents**. CIS Explorer may display `2 147 483 648` with
+digit grouping. When Capture submits those spaces in a text parameter
+for BIGINT, the conversion fails. Enter `2147483648` using only digits.
+Select the entire field first to remove any nonbreaking spaces.
+
+If placement already failed, save the error and part number. Before
+trying again, verify that the failed transaction rolled back and that
+neither the part nor its temporary number remains. During a scripted
+test, report the error and follow the cleanup prompts. Use a fresh
+fixture for a repeat. The [observed case](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-cad-on-the-0130-draft)
+includes the transaction checks. For `25006`, see the next section.
+
 ### Capture reports a read-only database
 
 ![Earlier wizard run showing TMPPRTS does not exist on step 2](images/cad/capture-missing-tmpprts.png)

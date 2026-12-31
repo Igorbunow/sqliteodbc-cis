@@ -304,7 +304,11 @@ py -3-64 -I -B -X utf8 $Launcher altium $Pin
    **New Database Part** to create one temporary resistor. Keep the TMP
    number. Use symbol `R`, footprint `RES_0603`, Value `33k`, Description
    `TEST-375`, Integer32 `123`, Integer64 `2147483648`, RealValue `1`,
-   DecimalValue `1` and Текст64 `Ёж`. Click **Place Part** once.
+   DecimalValue `1` and Текст64 `Ёж`. Replace the entire Integer64 cell
+   with the ten digits `2147483648`. Check for [spaces between digits](../../docs/CAD.md#capture-rejects-a-grouped-integer)
+   before clicking **Place Part** once. If it fails, save the Session
+   Log and screenshot, enter the error code when prompted and stop
+   further writes in that run.
    Restore the original DBC and exit Capture. For the separate read-only
    catalog select
    **Query → Description → Contains**. Clear the filter between all six

@@ -4,7 +4,13 @@
 
 ## Current scope
 
-**0.13.0 is prepared for draft acceptance.** RC1 completed the
+**0.13.0 passed draft acceptance on 31 December 2026.** All
+[18 release files](#verified-0130-draft) matched the accepted download
+after the [native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#windows-0130-draft-acceptance)
+and [three live CAD checks](tests/WINDOWS-ACCEPTANCE.md#live-cad-on-the-0130-draft).
+Branch integration and publication are [separate decisions](#remaining-work-for-0130).
+
+RC1 completed the
 [GitHub test build](#rc1-github-test). The [local matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
 covers ten Linux targets and the 18-file layout. The
 [native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#native-windows-0130-rc1)
@@ -56,7 +62,7 @@ applications and industrial data collection, reporting and recovery.
 | Alpha.8, metadata policy | [Metadata options](../docs/SETTINGS.md#metadata), [connection preview and network preset](../docs/WINDOWS-GUI.md#connection-string) on shared driver sources. | [Windows upgrade and metadata](tests/WINDOWS-ACCEPTANCE.md#alpha8-upgrade-and-metadata) passed 3/3 x64 routes and all 38 runtime stages. [Repeat the checks](tests/README.md#metadata-options). See the Alpha.9 Linux SMB measurements below. |
 | Alpha.9, metadata measurements | [Repeatable local and SMB comparison](tests/README.md#metadata-cache-on-linux-and-smb) using the unchanged Alpha.8 driver. | [Debian SMB results](tests/ODBC-ACCEPTANCE.md#alpha9-local-and-smb-metadata) matched the local reference. Keep Off as the default. Windows clients and concurrent writers need separate evidence. |
 | Alpha.10, installed Windows clients | [Native Windows results](tests/WINDOWS-ACCEPTANCE.md#alpha10-installed-windows-clients) on the unchanged Alpha.8 package. | Each client passed 384/384 catalog calls, 7/7 probes and 3/3 metadata routes. Both clients retained ReadOnly after the preset change. The known ANSI deviations matched case by case. |
-| Alpha.11, release preparation | [Signed inputs and real installer rehearsal](tests/WINDOWS-ACCEPTANCE.md#alpha11-release-rehearsal) with 18 assets and two package pairs. The [layout test](tests/test_release_assets.py) exercises the 0.13.0 baseline. | Four exact marker reads in Wine. [CAD launches](tests/WINDOWS-TRANSITIONS.md#live-cad-checks) tested in simulation. Repeat on a native station with the actual candidate. |
+| Alpha.11, release preparation | [Signed inputs and real installer rehearsal](tests/WINDOWS-ACCEPTANCE.md#alpha11-release-rehearsal) with 18 assets and two package pairs. The [layout test](tests/test_release_assets.py) exercises the 0.13.0 baseline. | Four exact marker reads in Wine. [CAD launches](tests/WINDOWS-TRANSITIONS.md#live-cad-checks) tested in simulation and [on the draft](tests/WINDOWS-ACCEPTANCE.md#live-cad-on-the-0130-draft). |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
@@ -105,6 +111,28 @@ The four experimental files matched their individual build jobs.
   target macOS 14.0 and export 86 driver functions. Native Apple Silicon
   and execution on macOS 14 remain open.
 
+### Verified 0.13.0 draft
+
+[Run 52927499249, attempt 1](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52927499249)
+built the signed tag `v0.13.0` at
+[`0338583`](https://github.com/Igorbunow/sqliteodbc-cis/commit/0338583e70b9f5810d27777117de33b1c3e383ef).
+All nine transport digests and the [provenance of all 18 files](https://github.com/Igorbunow/sqliteodbc-cis/attestations/89294049)
+matched the workflow and source. The two manifests cover the ten Linux
+archives, regular Windows installer and ZIP and four experimental files.
+The installer matched its copy in the ZIP.
+
+| Target | Evidence on the accepted files | Limits |
+| --- | --- | --- |
+| Linux | All ten glibc and musl packages passed startup. amd64, i386 and arm64 ran strict regression and pyodbc. armhf and riscv64 ran ODBC BIGINT and CLI checks. | The [full ten-target deployment and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification) used RC1. |
+| Windows | The regular installer and 15 payloads passed project test signature and RFC 3161 checks. [Native x86 and x64](tests/WINDOWS-ACCEPTANCE.md#windows-0130-draft-acceptance) passed on Windows x64. | The signing certificate is a test certificate. Native ARM64, Windows 7 and a 32-bit OS remain open. |
+| Experimental Windows | XP ZIP and setup, plus the 98/2000 ZIP, passed archive checks and Wine trials. | Native guest testing remains open. |
+| Experimental macOS | The [Intel job](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52928844565/job/163866443389) ran the same Universal 2 ZIP on macOS 15.8.3 in five seconds. Both slices target 14.0 and export 86 driver functions. | Native Apple Silicon and macOS 14 remain open. |
+
+After native acceptance, the [verification procedure](../docs/BUILDING.md#preview-publication)
+downloaded draft `505081395` again. The tag, source, release ID, asset
+IDs, names and hashes matched the saved receipt byte for byte.
+Receipt SHA-256 is `644f03572cd2f338dc913625ea522b3e869fa4037809d5ea4d574d96321c2dbc`.
+
 ### Remaining work for 0.13.0
 
 Keep driver changes focused on confirmed regressions. Record the client
@@ -121,17 +149,14 @@ hashes. Retain the following order.
    the qualified RC1. The known Wine failures, untested native targets
    and Excel shutdown issue remain documented. A change to candidate
    code requires a new candidate and full qualification.
-3. **Stable draft.** Verify the [version-derived layout](packaging/release-assets.py)
-   and provenance of all 18 expected assets. The current plan includes
-   ten Linux archives, the Windows installer and ZIP, experimental XP
-   installer and ZIP, experimental 98/2000 ZIP, experimental Universal 2
-   ZIP and two manifests. Repeat [release checks](#release-checks) on
-   the downloaded draft. Check the signed Windows setup from RC1,
-   rollback, DSN and database preservation, both client widths and all
-   38 stages. Run [live CAD checks](tests/WINDOWS-TRANSITIONS.md#live-cad-checks)
-   on the installed draft. Keep the accepted files and receipt together.
-   Decide separately on branch integration and publication. Compare the
-   published files, tag, release ID, hashes and Latest status with the receipt.
+3. **Stable draft verified.** The [accepted files](#verified-0130-draft)
+   passed the [release checks](#release-checks). Keep the accepted
+   download and receipt together. The acceptance record follows the
+   signed tag as a documentation-only change.
+4. **Publication decision.** Review the branch for integration and
+   publish only the verified draft after authorization. Preserve the
+   signed tag and all 18 assets. Compare the public files, tag, release
+   ID, asset IDs, hashes and stable Latest status with the accepted set.
 
 **Lowest priority, future opportunity only.** Record the actual Windows
 access level and run the same client checks in either session. An elevated

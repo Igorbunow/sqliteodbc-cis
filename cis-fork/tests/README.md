@@ -385,7 +385,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | International clients | [Generate a database](../unicode/INTERNATIONAL.md#reproduction), [provider tests](../unicode/INTERNATIONAL.md#application-checks), [language coverage](../unicode/INTERNATIONAL.md#language-index) |
 | Saved CAD examples | [Check a DBC or DbLib offline](../../docs/CAD.md#inspect-a-saved-mapping) and [native results](WINDOWS-ACCEPTANCE.md#manual-cad-examples-on-alpha1) |
 | Capture CIS | [Run one test](CAPTURE-TESTS.md), [matrix and evidence](ORCAD-UNICODE-ACCEPTANCE.md), [locale and font recovery](../CAPTURE-LOCALES.md) |
-| Altium Designer | [DbLib viewing](#altium-dblib-viewing), [Capture and Altium results](WINDOWS-ACCEPTANCE.md#capture-cis-and-altium-results-for-the-draft) |
+| Altium Designer | [DbLib viewing](#altium-dblib-viewing), [Capture and Altium results](WINDOWS-ACCEPTANCE.md#live-cad-on-the-0130-draft) |
 | Capture fixtures | [Base](ORCAD-CIS-FIXTURE.md), [catalog](ORCAD-CIS-CATALOG.md), [edge cases](ORCAD-CIS-EDGE.md), [types](ORCAD-CIS-TYPES.md), [LIKE escapes](ORCAD-CIS-LIKE-ESCAPE.md), [result metadata](ORCAD-CIS-RESULT-METADATA.md) |
 | Historical design reviews | [0.3 audit](../AUDIT-0.3.0.md), [0.7 audit](../AUDIT-0.7.0.md), [0.8 audit](../AUDIT-0.8.0.md) |
 

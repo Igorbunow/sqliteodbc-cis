@@ -7,8 +7,101 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
+[0.13.0 draft](#windows-0130-draft-acceptance) · [Capture and Altium](#live-cad-on-the-0130-draft) ·
 [GitHub RC1](#rc1-github-binaries-on-windows) · [Native RC1](#native-windows-0130-rc1) · [RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.13.0 draft acceptance
+
+**31 December 2026.** The [release build](../ROADMAP.md#verified-0130-draft)
+and the [station scripts](https://github.com/Igorbunow/sqliteodbc-cis/tree/0338583e70b9f5810d27777117de33b1c3e383ef/cis-fork/tests)
+used the same signed source. The combined installer came from the draft.
+Recovery used [local RC1](#windows-0130-rc1-local-qualification). The
+[package pair](WINDOWS-TRANSITIONS.md#signed-release-inputs) passed all
+11 offline replay tests and a separate Wine rehearsal.
+
+| Input | SHA-256 |
+| --- | --- |
+| Combined installer | `f8211bbbc8e6672211f1a807c86f77de0adf20665e68caa0b0ff32daee1242f5` |
+| x64 driver | `60bf537c6f742b98b9eafe82fe7b1c2e94810e10e2ba384b293f0bd7f50c5207` |
+| x86 driver | `5423a0d6e2b34b5ead670c7bfbc733e15d0f83264a8de9a8745fb8068c7226d3` |
+| Transition manifest | `b88d5eefe3deeab31c6eb691aeb009c3bbf04b165c93071a161edfd02d9b91b1` |
+
+### Native installation and regression
+
+On Windows x64 build 22622 with ACP 1251, the elevated Python 3.14.11
+session ran RC1 → 0.13.0 → RC1 → 0.13.0. All four checkpoints matched
+17 files, both registry views and the expected uninstaller. One temporary
+User DSN returned `9007199254740993` on all four x64 SQLConnectW reads.
+Its settings and the database digest stayed constant. Independent readback
+confirmed SQLite integer storage and integrity. Cleanup removed the DSN.
+
+- Both x86 and x64 passed ANSI and Unicode, strict conversion, international
+  checks, CLI input, DBC conversion and snapshots. Both StepAPI modes passed
+  for the installed ODBC clients. All 38 x64 stages passed with 93 unchanged
+  inputs, including 42 recovery cases. Diagnostics passed in memory and on disk.
+- Independent review covered 143 logs. The known ANSI message-length
+  exceptions matched [native RC1](#native-windows-0130-rc1) case by case
+  (6 diagnostic, 9 contract and 42 SQLite error cases). The x64 inventories
+  matched all 259 CLI and 250 ODBC function entries.
+- System ICU passed on both architectures. The DSN and DBC checks restored
+  automatic language selection. Six Settings captures showed readable
+  English and German controls at 120 system DPI. The DBC dialogs reported
+  96 DPI. English Windows selected English. Fallback on an unsupported
+  Windows language and a non-elevated session remain untested.
+
+### Live CAD on the 0.13.0 draft
+
+All three [live checks](WINDOWS-TRANSITIONS.md#live-cad-checks) passed
+against the installed x64 DLL. The controllers checked the installation
+before and after each run. All four temporary User DSNs were removed.
+Independent read-only checks of the five returned databases found no
+integrity or foreign key errors.
+
+**Capture CIS 25.1, switch and create.** After General → Browse, the same
+DBC showed the Zero marker changing from `A-N-003` to `B-N-003`. A kept
+its five rows and empty TMPPRTS. The first placement in B encountered
+a [grouped number](../../docs/CAD.md#capture-rejects-a-grouped-integer).
+The screenshots show `2 147 483 648` in Integer64, SQLSTATE `22018`
+and ORCIS-6245, 6250 and 6081. The trace shows parameter 8 bound as
+SQL_C_CHAR to SQL_BIGINT with precision 19. It omits the rejected bytes,
+so the exact separator cannot be identified from the screenshots.
+
+Four transactions inserted into TMPPRTS and rolled back before any
+EdgeTypes insert. The last transaction committed one TMPPRTS row and
+one EdgeTypes row together. After entering `2147483648` as digits,
+`TMP-1` held that exact SQLite integer, `33k`, `TEST-375` and `Ёж`.
+All five original parts remained intact. The release Linux amd64 driver
+reproduced `22018` with the same binding and embedded spaces (ASCII,
+single-byte 0xA0 and UTF-8 U+00A0). Both StepAPI modes stored only
+the ungrouped control as an integer.
+
+**Capture search.** All six read-only Contains checks agreed with the
+ODBC controls. Both `резистор` and `Резистор` matched the first three
+resistors. `ёж` matched the first two and `еж` only the third.
+`resistor` matched the other two resistors. `несуществующий` returned
+no rows. The trace included a repeated `Резистор` query. The database
+stayed unchanged.
+
+**Capture Derive.** With [matching text metadata](../COMPATIBILITY.md#bigint-presentation)
+and `BigIntAsText=1`, the operator recorded `9007199254740993` and
+`9223372036854775807` in the list and the first number again in the
+prefilled dialog. The returned evidence includes the answers, trace
+and database. A separate dialog screenshot was unavailable. The 47k
+source and derived copy both stored `9007199254740993` as an integer.
+Only the part number and description differed. The new `TMP-1` with
+`CIS-EDIT-375` and its link committed together. Separate ODBC UPDATE
+commit and rollback passed. Editing an existing row in Capture remains
+untested.
+
+**Altium Designer 22.9.1.** Three screenshots confirmed the DbLib
+connection, field mappings and both Table Browser views. The 47k row
+showed `Резистор Ёж` and the 100n row showed `Конденсатор`, with
+`9007199254740993` in both Integer64 and CodeText. Both part numbers
+matched the run. The trace showed reads from both tables, no writes
+and an unchanged fixture. The automated suite separately checked
+ODBC commits and MSDASQL commit and rollback on disposable data.
+Altium coverage is limited to browsing.
 
 ## RC1 GitHub binaries on Windows
 
@@ -177,7 +270,7 @@ warning. Standard-user access remains untested.
   language remains open.
 
 This run covered the installed drivers and synthetic clients. Live
-Capture CIS and Altium verification belongs to the draft acceptance.
+Capture CIS and Altium were [checked on the draft](#live-cad-on-the-0130-draft).
 
 ## Alpha.11 release rehearsal
 
