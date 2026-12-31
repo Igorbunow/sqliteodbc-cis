@@ -303,7 +303,11 @@ see [recovery](#recovery). This uses the `resume` subcommand introduced
 during 0.14.0 Alpha.1. Check `prepare_windows_pair.py resume --help` first.
 
 On Debian, start from a clean signed test commit descended from the
-signed candidate. Only tests, `cis-fork/tools/odbc_probe.py` and Markdown may differ. Use the original
+signed candidate. Only tests, `cis-fork/tools/odbc_probe.py` and Markdown
+may differ, with one reviewed exception. For the Alpha.1 candidate
+`c2f6e4f` the generator also accepts the eight Linux-only files listed
+in `CIS7_FILES` exactly as in signed ancestor `769a62c`. Other packaging,
+driver or manager changes require a new candidate. Use the original
 verified tree including both packages. Set `original` to its
 `tests/cis-<driver revision>` directory, `pin` to the independently trusted
 original plan SHA-256 and `output` to a new directory outside that tree.
@@ -374,6 +378,24 @@ The launcher checks both installed architectures before and after the run.
 Keep both `station.log` files. Expect six storage checks with zero location
 mismatches and the final `PASS numeric writes 6 routes and modes`.
 No installer, manual DSN, registry edit or CAD session is needed.
+
+### Catalog consistency
+
+Use a verified kit containing `test_metadata_consistency.py`. The resume
+kit must match the installed candidate. Compare the launcher hash first.
+Use the trusted plan digest in `$pin` and the same PowerShell directory
+as above. Run one command at a time and stop if verification fails.
+
+~~~powershell
+py -3-64 -I -B -X utf8 .\windows_pair.py check $pin
+py -3-64 -I -B -X utf8 .\windows_pair.py metadata-consistency $pin
+~~~
+
+The [catalog test](README.md#catalog-consistency) uses the installed x64
+driver on synthetic data. The launcher verifies both installed architectures.
+Keep both `station.log` files. Expect 12 temporary User DSN creation and
+removal pairs, then `PASS metadata consistency 12 paired scenarios`.
+No installation, manual changes, CAD session or screenshots are needed.
 
 ## Live CAD checks
 

@@ -18,7 +18,8 @@ install_cis_acceptance.py international_data.py make_orcad_unicode_fixture.py
 probe_odbc_contracts.py test_altium_dblib.py test_altium_edit.py test_altium_plain.py
 test_blob_read.py test_blob_write.py test_capture_live.py test_capture_precision.py
 test_catalog_state.py test_cis_bigint.py test_cis_replay.py test_cli_prompt.py
-test_metadata_options.py test_client_bindings.py test_client_regression.py test_cursor_close.py test_cursor_lifetime.py
+test_metadata_consistency.py test_metadata_options.py
+test_client_bindings.py test_client_regression.py test_cursor_close.py test_cursor_lifetime.py
 test_cursor_limits.py test_cursor_replacement.py test_cursor_retrieval.py test_cursor_values.py
 test_dbc_bigint.py test_decimal_types.py test_default_reuse.py test_deferred_lengths.py
 test_diagnostics_ard.py test_engine_features.py test_engine_options.py test_engine_statistics.py
@@ -206,6 +207,35 @@ def valid_test_changes(paths):
     return any(is_test(p) for p in paths) and all(is_test(p) or p.endswith('.md') for p in paths)
 
 
+# One reviewed Linux-only delta between the installed candidate and the
+# catalog tests. Do not exempt these directories or future manager changes.
+ALPHA1 = 'c2f6e4f1176a0a36295441d3d9e7485bc77392ec'
+CIS7 = '769a62c7a21bf8d45200d444a655be37aca36e8b'
+CIS7_FILES = frozenset("""
+cis-fork/packaging/build-linux.sh
+cis-fork/packaging/build-manager.sh
+cis-fork/packaging/deploy-linux.py
+cis-fork/tools/unixodbc/SHA256SUMS
+cis-fork/tools/unixodbc/both.c
+cis-fork/tools/unixodbc/build-private.sh
+cis-fork/tools/unixodbc/check_fields.py
+cis-fork/tools/unixodbc/unixODBC-2.3.12-diag-integers.patch
+""".split())
+
+
+def resume_changes(paths, candidate, revision):
+    if valid_test_changes(paths):
+        return True
+    if candidate != ALPHA1 or not CIS7_FILES.issubset(paths):
+        return False
+    if not valid_test_changes(set(paths) - CIS7_FILES):
+        return False
+    subprocess.run(['git', 'verify-commit', CIS7], cwd=ROOT, check=True)
+    subprocess.run(['git', 'merge-base', '--is-ancestor', CIS7, revision], cwd=ROOT, check=True)
+    delta = subprocess.run(['git', 'diff', '--quiet', CIS7, revision, '--', *sorted(CIS7_FILES)], cwd=ROOT)
+    return delta.returncode == 0
+
+
 def resume(source, pin, output):
     """Rebuild only the tests in a fresh tree. Keep the original station and logs intact.
 
@@ -213,7 +243,8 @@ def resume(source, pin, output):
     Transfer the new tree as a unit and check both printed digests independently.
     In tests/cis-<driver> run windows_pair.py check, resume-international and
     identifier-control separately. For a diagnostic-only run use check and
-    capabilities. For numeric tests use check and numeric-writes.
+    capabilities. For numeric tests use check and numeric-writes. For catalog
+    consistency use check and metadata-consistency.
     Use -I -B and the new plan digest every time.
     """
     plan, _ = pair.verify(source, pin)
@@ -227,8 +258,8 @@ def resume(source, pin, output):
         ['git', 'diff', '--no-renames', '--name-only', '-z', candidate, revision], cwd=ROOT, text=True
     ).strip('\0').split('\0')
     pair.require(
-        valid_test_changes(paths),
-        'Resume permits only tests, odbc_probe.py and optional Markdown changes',
+        resume_changes(paths, candidate, revision),
+        'Resume permits tests, odbc_probe.py, Markdown and the pinned Alpha.1 Linux cis7 delta only',
     )
     output.mkdir()
     for item in (plan['previous'], plan['candidate']):

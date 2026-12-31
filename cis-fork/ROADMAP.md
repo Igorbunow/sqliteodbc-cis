@@ -4,7 +4,7 @@
 
 ## Current scope
 
-**0.14.0 Alpha.2 diagnostics qualified. Alpha.3 numeric checks passed on Windows and private Linux amd64.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
+**0.14.0 Alpha.4 catalog checks passed on Debian amd64. Native Windows is pending.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
 the [driver comparison](AUDIT-0.13.0.md#comparison-with-current-odbc-drivers)
 and the [first reproducible discrepancy](AUDIT-0.13.0.md#identifier-length-reproduction).
 The reference is the [published 0.13.0 release](#public-verification-of-0130).
@@ -140,6 +140,13 @@ back attempt leaves no extra part or link. A corrected attempt stores
 one part and one link. Record out-of-range and truncation separately.
 
 ### Alpha.4 Catalog consistency
+
+**Status.** [Paired catalog tests and measurements](tests/ODBC-ACCEPTANCE.md#alpha4-catalog-consistency)
+passed on both Debian managers, including read-only SMB scans. Wine 11
+passed both Unicode routes. Its ANSI path still fails with a NULL
+argument. Run the [full native control](tests/WINDOWS-TRANSITIONS.md#catalog-consistency)
+on the installed Alpha.1 driver. No change to the driver or defaults.
+Review the private unixODBC corrections together for upstream after 0.14.0.
 
 - Expand [metadata tests](tests/test_metadata_options.py) across
   SchemaRefresh, CatalogObjects and MetadataCache. Compare ordered

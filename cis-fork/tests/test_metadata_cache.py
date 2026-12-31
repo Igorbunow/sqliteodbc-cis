@@ -91,8 +91,9 @@ def check_scans(api, manager, connection, reference, folder, label):
 
 def measure(api, manager, connection, reference, label, rounds, repeats):
     samples = {'Off': [], 'Auto': []}
+    first = {'Off': [], 'Auto': []}
     for i in range(rounds):
-        # Alternate the order. Each connection gets one unmeasured pair to warm it.
+        # Alternate the order. Separate the first pair on each new connection.
         for mode in (('Auto', 'Off') if i % 2 else ('Off', 'Auto')):
             with api.opened(connection + f'MetadataCache={mode};') as db:
                 require(f'MetadataCache={mode}' in api.completed.split(';'), 'Cache option missing')
@@ -102,9 +103,18 @@ def measure(api, manager, connection, reference, label, rounds, repeats):
                     require(result == reference, f'{label} {mode} catalog changed in round {i + 1}')
                     if j:
                         times.append(elapsed)
+                    else:
+                        first[mode].append(elapsed[2])
                 samples[mode].append(tuple(map(median, zip(*times))))
         print(label, 'round', i + 1, 'ms/pair',
               *(f'{m}={values[-1][2]:.3f}' for m, values in samples.items()), flush=True)
+    for mode in samples:
+        warm = [row[2] for row in samples[mode]]
+        for phase, series in [('first', first[mode]), ('warm', warm)]:
+            print(label, mode, phase, 'ms/pair median/min/max',
+                  *(f'{v:.3f}' for v in (median(series), min(series), max(series))))
+    print(label, 'timed calls per mode', 2 * rounds * (repeats + 1),
+          'including', rounds, 'first pairs and', rounds * repeats, 'warm pairs')
     for idx, part in enumerate(('Tables', 'Columns', 'pair')):
         wins = sum(auto[idx] < off[idx] for off, auto in zip(samples['Off'], samples['Auto']))
         print(label, part, 'median of round medians (ms)',

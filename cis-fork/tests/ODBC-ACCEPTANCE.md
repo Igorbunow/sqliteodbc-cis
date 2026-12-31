@@ -4,10 +4,73 @@
 
 **Historical evidence.** Identifiers, paths, tool versions and commands below describe the recorded runs. For a new run use the [test selection guide](README.md#test-selection) and the package under test.
 
-[Local and SMB metadata](#alpha9-local-and-smb-metadata) ·
+[Catalog comparisons](#alpha4-catalog-consistency) · [Earlier metadata timings](#alpha9-local-and-smb-metadata) ·
 [Baseline](#030-baseline-audit) · [Interface inventory](#interface-inventory) ·
 [Client checks](#alpha356-manager-and-client-checks) · [Known limits](#remaining-work) ·
 [Earlier priorities](#historical-priorities) · [Async](#asynchronous-connections--alpha348)
+
+## Alpha.4 catalog consistency
+
+**31 December 2026.** The [catalog matrix](README.md#catalog-consistency)
+used the [Alpha.1 driver](DIAGNOSTIC-ACCEPTANCE.md#linux-0140-alpha1-identifiers)
+from `c2f6e4f` with the default statement mode. On Debian 13 amd64 the
+driver SHA-256 was `1677aa1557800486c37d807b6a2804ab2c80c3c828a7781be77eef50cb3cfa5f`.
+Each count represents four Off/Auto pairs per route, crossing SchemaRefresh
+with CatalogObjects. The direct path bypassed the manager in each run.
+
+| Environment | Direct W | Manager W | Manager ANSI |
+| --- | --- | --- | --- |
+| Debian unixODBC 2.3.12 | 4/4 | 4/4 | 4/4 |
+| Private cis7 | 4/4 | 4/4 | 4/4 |
+| Wine 11.0 x64 | 4/4 | 4/4 | Full run stopped on the first SQLTables call. Separate non-NULL control 4/4 |
+| Native Windows x64 | Pending | Pending | Pending |
+
+After peer ALTER, Prepare described four columns immediately. Legacy
+described three until execution. Both fetched the correct four values.
+No cache-dependent difference appeared in ordered results, grants,
+transaction visibility, attached catalogs or reconnects. A real FTS5
+shadow stayed read-only in All. The ordinary replacement regained its
+normal privileges. Both direct and prepared attempts to read or update
+the restricted column returned 42501. The permitted update rolled back.
+
+Wine used the x64 DLL with SHA-256
+`78d09448756927a5401732d109ed299684c9bd8425fd68499ebaa5072e58da0e`.
+The ANSI call supplied main, an empty schema, a percent pattern and a
+NULL type pointer. It returned SQL_ERROR, consistent with
+[the prior matrix](DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix).
+Keep the [native run](WINDOWS-TRANSITIONS.md#catalog-consistency) strict.
+
+### First and repeated scans
+
+The [paired benchmark](README.md#metadata-cache-on-linux-and-smb) used
+SQLite 3.46.1 to generate two closed databases. The eight-group fixture
+had 16 visible tables and 24 columns. The forty-group fixture had 80
+and 120. Identical local and CIFS copies were opened read-only. Every
+field, row order and final file hash matched. No shared writes or WAL.
+
+Each cell gives median (minimum–maximum) milliseconds per SQLTablesW
+plus SQLColumnsW pair across eight alternating rounds. First means one
+pair on a new connection with no OS cache flush. Warm means the median
+of seven subsequent pairs per round. Each mode made 128 timed catalog
+calls per row, 2,048 in total. Wins count rounds with a lower warm
+median for Auto.
+
+| Manager | Disk | Tables | First Off | First Auto | Warm Off | Warm Auto | Wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| System | Btrfs | 16 | 2.589 (2.124–2.989) | 2.735 (2.034–3.985) | 2.466 (1.987–2.705) | 2.281 (1.717–2.704) | 7/8 |
+| System | SMB | 16 | 2.610 (2.058–3.327) | 2.404 (1.898–3.525) | 2.502 (1.986–2.724) | 2.316 (2.001–2.377) | 7/8 |
+| System | Btrfs | 80 | 12.355 (10.365–12.953) | 11.527 (9.496–13.003) | 10.320 (9.945–11.740) | 10.367 (9.329–11.185) | 5/8 |
+| System | SMB | 80 | 13.398 (12.179–77.464) | 12.776 (9.887–89.389) | 12.055 (10.159–14.424) | 10.967 (9.638–11.608) | 8/8 |
+| cis7 | Btrfs | 16 | 2.191 (1.762–4.001) | 1.995 (1.814–2.294) | 2.065 (1.806–2.478) | 1.914 (1.701–2.246) | 7/8 |
+| cis7 | SMB | 16 | 2.509 (2.022–6.201) | 2.497 (2.136–3.594) | 2.468 (1.976–3.573) | 2.242 (1.680–2.903) | 7/8 |
+| cis7 | Btrfs | 80 | 11.685 (10.677–14.147) | 11.961 (9.936–14.263) | 11.179 (10.400–11.936) | 10.370 (9.851–10.912) | 7/8 |
+| cis7 | SMB | 80 | 12.960 (9.462–99.406) | 12.743 (10.130–83.970) | 10.773 (9.914–12.427) | 10.696 (9.025–12.033) | 5/8 |
+
+Separate traces counted six `table_list` classifications with Off and
+two with Auto over three scan pairs with an intervening SELECT. Network
+traffic and memory use were not measured. Warm ranges overlap and first
+SMB scans varied widely. Keep Off as the default and measure the actual
+workload before enabling Auto.
 
 ## Alpha.9 local and SMB metadata
 

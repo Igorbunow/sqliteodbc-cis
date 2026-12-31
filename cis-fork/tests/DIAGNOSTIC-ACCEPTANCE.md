@@ -47,6 +47,17 @@ the problem. An earlier Wine run stopped at the unimplemented explicit
 `SQLExecDirectA` entry point. The matrix uses `SQLExecDirect` for ANSI
 on every platform.
 
+**Separate Wine control.** Fresh win64 prefixes on Debian 13 with
+unmodified WineHQ 11.0 and 12.0-rc3 reproduced the short write with
+the public 0.13.0 x64 DLL (`60bf537c6f74`). A single `SELECT ?` with
+invalid text bound as BIGINT sufficed. After 22018, the unsuffixed
+`SQLGetDiagField` reported success but changed only two bytes of each
+prefilled row and column buffer when passed the actual width. Including
+the parameter-eight case, each version failed four of four ANSI reads
+and passed all twelve W controls. The native control above uses a
+different driver revision. This is distinct from the NULL catalog
+argument issue in [WineHQ #61162](#winehq-bug-61162).
+
 **Private manager correction.** With test revision `bf21a6b`, only the
 Debian amd64 manager changed between the cis6 failure and cis7 pass.
 The [integer field patch](../tools/unixodbc/README.md#integer-diagnostic-fields)

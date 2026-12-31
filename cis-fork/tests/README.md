@@ -554,6 +554,62 @@ previews without touching the clipboard. The verified Windows pair includes
 `metadata` for a repeat after installation. The standard international
 checks visit the dialogs.
 
+## Catalog consistency
+
+Use [test_metadata_consistency.py](test_metadata_consistency.py) to check
+whether two applications would see the same metadata and permissions after
+another connection changes the database. For timing only, use the separate
+[read-only comparison](#metadata-cache-on-linux-and-smb).
+
+Use the standard Python 3 library with SQLite, a trusted driver supporting
+the [metadata options](../../docs/SETTINGS.md#metadata), long names and
+FTS5 (0.14.0-alpha.1 or later), and a matching ODBC manager. No pyodbc
+or existing database is required. Use a local ASCII temporary directory.
+On Linux set `DRIVER` to the absolute path of the unpacked driver and
+`MANAGER` to the bundled `cis-odbc` wrapper. Run from the checkout root.
+
+~~~sh
+env -u LD_LIBRARY_PATH python3 -B cis-fork/tests/test_metadata_consistency.py --library "$DRIVER"
+"$MANAGER" python3 -B cis-fork/tests/test_metadata_consistency.py --library "$DRIVER"
+~~~
+
+For Windows use [the station procedure](WINDOWS-TRANSITIONS.md#catalog-consistency)
+or x64 Python and the actual registered x64 DLL. From the checkout root
+set `$driver` to its full path in PowerShell.
+
+~~~powershell
+py -3-64 -B -X utf8 .\cis-fork\tests\test_metadata_consistency.py --library $driver
+~~~
+
+Each case uses a new local database and a disposable DSN for column
+grants. Linux uses a private INI. Windows prints each temporary User DSN
+and checks that the key and listing disappear. Existing DSNs are left
+alone. If the process is interrupted, compare the printed names with the
+removal lines before cleaning up any test profile.
+
+1. For direct W, manager W and unsuffixed manager ANSI, cross Prepare and
+   Legacy with Filtered and All. Compare Off and Auto twice per checkpoint
+   against a newly opened Off connection. Compare all fields in row order
+   for tables, columns, table and column privileges, and primary keys.
+   Include NULL, empty, wildcard, escaped and exact names, a view, two
+   names sharing 255 characters and all five FTS5 shadow tables.
+2. Roll back and then commit a peer column addition. Reprepare the same
+   query on the same handles. Prepare must see the fourth column before
+   execution. Legacy can refresh at execution. Both must return four
+   columns and the expected row. Replace a virtual table with an ordinary
+   namesake of its shadow, then reverse the change. Repeat reads across
+   transaction boundaries, ATTACH, DETACH and reconnect.
+3. Check positioned writes against internal tables and verify that the
+   restricted DSN exposes only `id` and `price`. Reading or changing `cost`
+   must fail with 42501 even in All. Roll back an allowed price update
+   and verify the original row independently with SQLite in read-only mode.
+
+Expect `PASS metadata consistency 12 paired scenarios`. If Wine stops
+at ANSI SQLTables with a NULL string pointer, retain that failure and
+run a separate control with `--ansi-nonnull`. It supplies a type filter
+and omits NULL qualifiers on the ANSI route only. Never substitute that
+control for the full run. See the [recorded results](ODBC-ACCEPTANCE.md#alpha4-catalog-consistency).
+
 ## Metadata cache on Linux and SMB
 
 Use [test_metadata_cache.py](test_metadata_cache.py) to compare repeated
@@ -596,11 +652,14 @@ pair. Expect six internal `table_list` classifications with Off and two
 with Auto. These counts do not measure SMB requests.
 
 Timed rounds alternate which mode goes first. Each mode opens a fresh
-connection and warms it with one unmeasured pair. Times include statement
+connection. Measure its first pair separately, then take the median of
+the remaining pairs in that round. The script reports the median, minimum
+and maximum across rounds for each series and the timed call count.
+The OS and server caches may already be warm. Times include statement
 setup, fetching and Python conversion. Compare the median of per-round
 medians along with the number of rounds won. A slower Auto run can still
 pass correctness. Expect `PASS metadata cache local and SMB` for the
-network run. See the [measurements and limits](ODBC-ACCEPTANCE.md#alpha9-local-and-smb-metadata)
+network run. See the [measurements and limits](ODBC-ACCEPTANCE.md#alpha4-catalog-consistency)
 before changing a DSN.
 
 ## Desktop Excel shutdown
@@ -1094,7 +1153,8 @@ For an isolated check of the release layout and branch selection run
 ## Test selection
 
 For parameter conversion, rollback and independent file checks, start
-with [numeric writes](#numeric-writes).
+with [numeric writes](#numeric-writes). For stale table lists, changed
+columns or unexpected grants, use [catalog consistency](#catalog-consistency).
 
 Use scripts from the same source tree as the build. For the driver and
 manager requirements see the [feature table](../../docs/PLATFORMS.md#feature-requirements). Check the manifest

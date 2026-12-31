@@ -184,6 +184,25 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(prepare.valid_test_changes([tool, 'cis-fork/tools/other.py']))
         self.assertFalse(prepare.valid_test_changes([tool, 'sqliteodbc-0.99991/sqlite3odbc.c']))
 
+    def test_resume_linux_delta(self):
+        changes = prepare.CIS7_FILES | {'cis-fork/tests/test_metadata_consistency.py'}
+        with patch.object(prepare.subprocess, 'run') as git:
+            for candidate, paths in (
+                ('f' * 40, changes),
+                (prepare.ALPHA1, prepare.CIS7_FILES),
+                (prepare.ALPHA1, changes - {'cis-fork/tools/unixodbc/both.c'}),
+                (prepare.ALPHA1, changes | {'cis-fork/packaging/build-windows.sh'}),
+                (prepare.ALPHA1, changes | {'cis-fork/tools/unixodbc/extra.c'}),
+                (prepare.ALPHA1, changes | {'sqliteodbc-0.99991/sqlite3odbc.c'}),
+            ):
+                self.assertFalse(prepare.resume_changes(paths, candidate, 'HEAD'))
+            git.assert_not_called()
+            for rc in (1, 128, 0):
+                git.return_value.returncode = rc
+                self.assertEqual(prepare.resume_changes(changes, prepare.ALPHA1, 'HEAD'), rc == 0)
+                self.assertEqual(git.call_args.args[0], ['git', 'diff', '--quiet', prepare.CIS7,
+                                                         'HEAD', '--', *sorted(prepare.CIS7_FILES)])
+
     def test_capability_reports(self):
         result = dict(status='supported', revision_matches=True, completion='HY008', reuse=True,
                       connection_cancel='not_tested', table_limit=0, column_limit=0, identifier_limit=0)
@@ -209,7 +228,7 @@ class ReleaseTests(unittest.TestCase):
                 continue
             plan, _ = pair.verify(self.here, pair.digest(path))
             for action in ('verify', 'check', 'resume-international', 'identifier-control',
-                           'capabilities', '_caps', '_caps_step', 'numeric-writes',
+                           'capabilities', '_caps', '_caps_step', 'numeric-writes', 'metadata-consistency',
                            'metadata', '_intl', '_ui', '_memory', '_file', '_step'):
                 pair.check_action(plan, action)
             for action in ('cycle', 'upgrade', 'rollback', 'capture', 'derive', 'altium', 'unknown'):

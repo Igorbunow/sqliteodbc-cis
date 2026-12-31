@@ -13,6 +13,15 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+### 0.14.0 Alpha.4 catalog consistency
+
+- [Compare cached and uncached catalogs](cis-fork/tests/README.md#catalog-consistency)
+  across schema changes, restricted columns and attached databases.
+  The Windows test can run against the verified installation without an upgrade.
+- [Local and SMB measurements](cis-fork/tests/ODBC-ACCEPTANCE.md#alpha4-catalog-consistency)
+  now separate the first scan of each connection from repeated scans.
+  MetadataCache still defaults to Off.
+
 ### 0.14.0 Alpha.3 numeric writes
 
 - The [portable regression](cis-fork/tests/README.md#numeric-writes)
