@@ -7,7 +7,7 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Native RC1](#native-windows-0130-rc1) · [RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
 
 ## Windows 0.13.0 RC1 local qualification
@@ -111,10 +111,44 @@ removal. Windows 2000 also passed CLI, WAL, BIGINT, DBC and snapshot.
 These were Wine checks. Actual old Windows versions and their MDAC
 installations remain untested for RC1.
 
-**Native boundary.** The station kit and recovery files passed readback
-and manifest verification. Real UAC, interactive setup, installed client
-regression and live CAD require their own Windows evidence. See the
+See the [native Windows results](#native-windows-0130-rc1) and the
 [Linux and package results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification).
+
+## Native Windows 0.13.0 RC1
+
+**Passed on 31 December 2026.** The [station cycle](WINDOWS-TRANSITIONS.md)
+started at 07:12:38 UTC on Windows x64 build 22622 with Python 3.14.11,
+ACP 1251 and regional LCID 0x0419. It used the [same pair and hashes](#windows-0130-rc1-local-qualification)
+as the Wine rehearsal. The installed RC1 binaries and station scripts
+were from `79d22b3`. The elevated session continued after the expected
+warning. Standard-user access remains untested.
+
+- Alpha.8 → RC1 → Alpha.8 → RC1 completed in one run. Both registry
+  views, both driver hashes, the uninstaller and all 17 installed files
+  matched at each stop. The final installation was RC1.
+- Four x64 SQLConnectW reads used one temporary User DSN. Its settings
+  survived all three changes and cleanup removed it. The saved database
+  still contained the integer `9007199254740993`. A separate read-only
+  integrity check returned `ok`. Its SHA-256 matched the original
+  `b3ccdaf35ee2fb30623e3313f5e95ed3c910501412219947658088dc3f3c0f19`.
+- Installed ANSI and Unicode clients passed with StepAPI 0 and 1 on x86
+  and x64. Identity, legacy version override, strict conversion, metadata,
+  snapshots, DBC conversion and both installed CLIs passed. The six
+  international routes each passed 70 samples and 33 comparison pairs.
+  The x64 runtime completed **38/38 stages** with 93 inputs unchanged.
+  Diagnostic checks passed in memory and on disk.
+- Native x64 inventories matched the independent RC1 reference exactly,
+  including all 259 CLI and 250 ODBC function signatures. This confirms
+  the [standalone x86 reference update](https://github.com/Igorbunow/sqliteodbc-cis/commit/9af2a355cb86f8dd22752d75dda8cd7dec6c010e).
+- UI automation restored the original language setting. The six Settings
+  captures showed readable English and German controls in DSN setup
+  and both DBC tools. Windows used 120 DPI. The DSN dialog reported
+  120 DPI and the DBC dialogs reported 96 DPI. Automatic selected
+  English on an English display. Fallback on an unsupported display
+  language remains open.
+
+This run covered the installed drivers and synthetic clients. Live
+Capture CIS and Altium verification belongs to the draft acceptance.
 
 ## Alpha.11 release rehearsal
 

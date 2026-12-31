@@ -5,10 +5,11 @@
 ## Current scope
 
 **0.13.0-rc.1 is in qualification.** The [local matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
-covers ten Linux targets and the 18-file layout. The [Windows rehearsal](tests/WINDOWS-ACCEPTANCE.md#windows-0130-rc1-local-qualification)
-preserved the DSN and database during upgrade, rollback and return in
-Wine. ARM64 ANSI catalog calls with NULL filters still fail under Wine.
-Next, run the native Windows cycle starting from Alpha.8. See the
+covers ten Linux targets and the 18-file layout. The
+[native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#native-windows-0130-rc1)
+passed upgrade, rollback and return from Alpha.8, both client widths
+and all 38 x64 stages. [ARM64 ANSI catalog calls](tests/WINDOWS-ACCEPTANCE.md#windows-0130-rc1-local-qualification)
+with NULL filters still fail under Wine. See the
 [remaining work](#remaining-work-for-0130) and the
 [release checks](#release-checks). The table below summarizes the
 [0.12.0 release](#verified-draft) and the limits of the available evidence.
@@ -71,16 +72,14 @@ Keep driver changes focused on confirmed regressions. Record the client
 test revision separately from the installed driver version, revision and
 hashes. Retain the following order.
 
-1. **RC1, native Windows.** Run the [station cycle](tests/WINDOWS-TRANSITIONS.md)
-   from Alpha.8 to RC1, back to Alpha.8 and again to RC1. Verify four
-   reads on one temporary DSN, the database hash and cleanup. Review
-   x86/x64 installation, CLI, GUI, client checks and all 38 x64 stages.
+1. **RC1, full test build.** Run the complete GitHub test workflow
+   before a draft. Download and verify the [18 expected assets](../docs/BUILDING.md#check-a-full-test-run).
    Keep both installers and the [last approved release receipt](tests/WINDOWS-TRANSITIONS.md#signed-release-inputs).
 2. **RC1, pre-draft checks.** Review the [release matrix](tests/README.md#test-selection)
-   and any unresolved native or emulation results. Run a full test
-   build before a draft. Rebuild and requalify all targets after any
-   change to candidate code, including all 15 strict Linux programs
-   and deployment with rollback on each glibc and musl target. Keep the [minimum versions](../docs/PLATFORMS.md),
+   and any unresolved native or emulation results. Rebuild and requalify
+   all targets after any change to candidate code, including the Windows
+   cycle, all 15 strict Linux programs and deployment with rollback on
+   each glibc and musl target. Keep the [minimum versions](../docs/PLATFORMS.md),
    experimental labels and [release notes](../CHANGELOG.md) aligned.
 3. **Stable draft.** Verify the [version-derived layout](packaging/release-assets.py)
    and provenance of all 18 expected assets. The current plan includes
