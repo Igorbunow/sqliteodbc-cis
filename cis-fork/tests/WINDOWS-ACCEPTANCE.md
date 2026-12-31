@@ -1602,12 +1602,14 @@ cannot be reconstructed. No driver or DBC change was indicated.
 
 ### Desktop Excel import on alpha.6
 
-Use [the Excel controller](test_excel_import.py) and
-[its PowerShell helper](Test-ExcelImport.ps1) with the installed combined
-alpha.6 package and matching x86 or x64 desktop Excel. Close Excel first.
-The controller checks the supplied test manifest and the registered DLL
-against the hashes above. It creates a fresh synthetic database and three
-random User DSNs. The helper opens one blank workbook, refreshes one
+For new runs, follow the [paired workbook and shutdown procedure](README.md#desktop-excel-shutdown).
+It derives the expected driver hashes from the selected package and
+records both process exits separately. The results below describe the
+earlier import-only run with the combined alpha.6 package.
+
+The controller checks the supplied test manifest and the registered DLL.
+It creates a fresh synthetic database and three random User DSNs.
+The helper opens one blank workbook, refreshes one
 [ODBC QueryTable](https://learn.microsoft.com/en-us/office/vba/api/excel.querytables.add)
 per mode and reads the underlying cells. It closes the workbook without
 saving. The controller checks DSN cleanup and the source database hash.

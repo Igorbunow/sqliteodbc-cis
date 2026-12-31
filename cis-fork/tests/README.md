@@ -24,6 +24,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | --- | --- |
 | Build identification | [Linux results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows procedure](WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity) |
 | Independent ODBC driver and Wine regression | [Reproduce allocation, compare modules and check DuckDB](wine-ard/README.md) and [review the results](WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks) |
+| [Desktop Excel shutdown](#desktop-excel-shutdown) | Separate workbook and COM cleanup from process exit and check the imported Unicode cells. |
 | [Metadata settings](#metadata-options) | Check catalog visibility, cache reuse, schema refresh and DSN replay on temporary data. |
 | Windows catalog metadata | [Compare six functions](#windows-catalog-comparison) and [review Wine results](DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix) |
 | Windows manager vs direct DLL | [Run isolated comparisons](#windows-manager-comparison) and [review the results](WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison) |
@@ -94,6 +95,71 @@ with Off and two with Auto. Windows checks the saved options and both
 previews without touching the clipboard. The verified Windows pair includes
 `metadata` for a repeat after installation. The standard international
 checks visit the dialogs.
+
+## Desktop Excel shutdown
+
+Use this comparison if the data arrives but automation appears to hang.
+It needs desktop Excel (x86 or x64) on x64 Windows, Windows PowerShell
+with local script execution permitted, 64-bit Python with the standard
+library and the matching driver in the default combined installation.
+Use a package supporting both Unicode search options. No Office add-in,
+existing workbook, permanent DSN or reinstall is needed.
+
+1. From a trusted checkout, set `PACKAGE` to the combined Windows build
+   directory containing `SHA256SUMS`, `build-info.txt` and both payloads.
+   Set `PACKAGE_PIN` to the trusted SHA-256 of that manifest and `NEW_KIT`
+   to a new output directory. Run from the repository root on the build host.
+
+   ```sh
+   python3 -I -B cis-fork/tests/test_excel_import.py --prepare "$PACKAGE" "$PACKAGE_PIN" "$NEW_KIT"
+   ```
+
+   [The controller](test_excel_import.py) verifies the package and records
+   the version, commit and both DLL hashes. Copy the complete kit to a new
+   writable local folder. Keep the two printed hashes separately.
+2. Save work and close Excel. Do not open another workbook during the test.
+   In PowerShell, set `$Kit` to the copied directory, `$Controller` to the
+   printed controller SHA-256 and `$Pin` to the test manifest SHA-256.
+
+   ```powershell
+   $Script = Join-Path $Kit 'test_excel_import.py'
+   if ((Get-FileHash -LiteralPath $Script -Algorithm SHA256).Hash -ne $Controller) {
+       throw 'Unexpected Excel controller. Check the transfer.'
+   }
+   py -3-64 -I -B -X utf8 $Script $Pin
+   ```
+
+3. Wait for `PASS Excel Both`. The controller checks the kit and the
+   installed DLL for the Excel architecture. [The helper](Test-ExcelImport.ps1)
+   starts a fresh Excel instance in a separate PowerShell process per case.
+   It checks the window PID, executable and creation time before opening
+   its workbook. It closes only that unsaved workbook. If another workbook
+   appears, the helper leaves Excel running.
+   - `Blank` opens and closes one empty workbook without a DSN or query.
+     A failure stops the sequence before import.
+   - `QueryTables` reads the same synthetic catalog in three modes using
+     temporary User DSNs. Check the [expected flags and cell values](WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-alpha6).
+     The controller checks DSN removal, database integrity by file hash and
+     each available JSON range even when shutdown times out.
+4. Keep `logs\<UTC>\excel.log` and the per-case directories. In each
+   `import.log` compare UTC and elapsed milliseconds around `Workbook.Close`,
+   `Excel.Quit` and release of the COM objects. Check `powershell.log` for
+   startup or script errors. The parent observes the two process handles
+   independently. A positive `Excel exit minus PowerShell exit` means Excel
+   exited later. A negative value means PowerShell exited later. An exit
+   order alone cannot identify a driver fault.
+
+The parent records a warning after 15 seconds and observes each case for
+up to 90 seconds from startup. It allows a stalled PowerShell helper
+12 more seconds before stopping only that helper. It never force-closes
+Excel. Missing process exits or incomplete cleanup fail the case even if
+all rows match. Save any work and close Excel before a retry. To isolate a
+case, append `--case Blank` or `--case QueryTables` to the Python command.
+Each run gets a new log directory. Avoid changing add-ins or Office settings
+between cases.
+
+Run `python3 -I -B cis-fork/tests/test_excel_shutdown.py` to check the
+controller without Office. The process handle test runs on Windows only.
 
 ## Windows catalog comparison
 

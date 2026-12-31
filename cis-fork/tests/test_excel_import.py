@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager, ExitStack, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from hashlib import sha256
+import argparse
 import json
 import os
 from pathlib import Path
@@ -10,18 +11,15 @@ import sqlite3
 import struct
 import subprocess
 import sys
-from time import monotonic
+from time import monotonic, sleep
 import traceback
 
 ROOT = Path(__file__).resolve().parent
 FILES = {'test_excel_import.py', 'Test-ExcelImport.ps1', 'test_windows_odbc.py',
          'test_international.py', 'international_data.py', 'test_cursor_values.py',
          'test_decimal_types.py', 'test_windows_default_ctype.py'}
-# Installed combined 0.12.0-alpha.6, source f93edb0. Match Excel's architecture.
-DRIVERS = {
-    0x14c: ('x86', 'a6126a7e6b2a333019e7ba23aacbec94b0f903138d9a8674f7a433b757a0a84a'),
-    0x8664: ('x64', 'c40e4fd624747e4970db09548d867054c78cde6244b2361c0c7ae0db5f4652a3'),
-}
+MACHINES = {0x14c: 'x86', 0x8664: 'x64'}
+PACKAGE = 'package.json'
 COLUMNS = ('PartNumber', 'Description', 'CaseHit', 'ToneHit')
 MODES = {'Plain': (0, 0), 'Fold': (1, 0), 'Nfc': (1, 1)}
 
@@ -35,17 +33,40 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def prepare(package, pin, output):
+    """Stage a standalone kit for the exact combined package under test."""
+    import windows_pair
+
+    record = windows_pair.package(package, pin)
+    data = {k: record[k] for k in ('version', 'commit', 'manifest')}
+    data['drivers'] = {arch: record['installed'][arch + '/sqlite3odbc-cis.dll']
+                       for arch in MACHINES.values()}
+    output.mkdir(parents=True, exist_ok=False)
+    for name in FILES:
+        (output / name).write_bytes((ROOT / name).read_bytes())
+    (output / PACKAGE).write_text(json.dumps(data, sort_keys=True, indent=2), encoding='ascii')
+    index = output / 'TEST-SHA256SUMS'
+    index.write_bytes(''.join(f'{digest(output / name)}  {name}\n'
+                              for name in sorted(FILES | {PACKAGE})).encode('ascii'))
+    print('Package', data['version'], data['commit'])
+    print('Controller SHA256', digest(output / 'test_excel_import.py'))
+    print('Test manifest SHA256', digest(index))
+
+
 def verify(pin):
     manifest = ROOT / 'TEST-SHA256SUMS'
     require(digest(manifest) == pin, 'Unexpected Excel test manifest')
     names = set()
+    expected = FILES | {PACKAGE}
     for line in manifest.read_text(encoding='ascii').splitlines():
         value, name = line.split('  ', 1)
-        require(name in FILES and name not in names, 'Unexpected test file')
+        require(name in expected and name not in names, 'Unexpected test file')
         require(digest(ROOT / name) == value, f'Changed {name}')
         names.add(name)
-    require(names == FILES, 'Incomplete kit')
-    print('PASS Excel kit', pin, len(names))
+    require(names == expected, 'Incomplete kit')
+    package = json.loads((ROOT / PACKAGE).read_text(encoding='ascii'))
+    print('PASS Excel kit', pin, len(names), package['version'], package['commit'])
+    return package
 
 
 def machine(path):
@@ -57,7 +78,7 @@ def machine(path):
         return int.from_bytes(stream.read(2), 'little')
 
 
-def installation():
+def installation(package):
     import winreg
     from test_windows_odbc import DRIVER, ODBC_INST
 
@@ -70,14 +91,16 @@ def installation():
     require(match, 'Unexpected Excel registration')
     excel = Path(match[1]).resolve(strict=True)
     cpu = machine(excel)
-    require(cpu in DRIVERS, 'This kit requires x86 or x64 Excel')
-    arch, expected = DRIVERS[cpu]
+    require(cpu in MACHINES, 'This kit requires x86 or x64 Excel')
+    arch = MACHINES[cpu]
+    expected = package['drivers'][arch]
     view = winreg.KEY_WOW64_64KEY if arch == 'x64' else winreg.KEY_WOW64_32KEY
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER, 0,
                         winreg.KEY_READ | view) as key:
         dll = Path(winreg.QueryValueEx(key, 'Driver')[0]).resolve(strict=True)
     target = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS' / arch / 'sqlite3odbc-cis.dll'
-    require(dll == target and digest(dll) == expected, f'Expected installed alpha.6 {arch} DLL')
+    require(dll == target and digest(dll) == expected,
+            f"Expected installed {package['version']} {arch} DLL. Check the package and Excel bitness.")
     print('Excel', arch, 'DLL', dll, expected)
     return excel, dll
 
@@ -151,82 +174,195 @@ def compare(folder, mode, expected):
     print('PASS Excel', mode, len(values), 'rows, case and Vietnamese tone', *flags)
 
 
-def refresh(folder, cmd):
-    # Preserve cell verification even if the host stalls after writing the JSON.
+@contextmanager
+def process_times(pid, created=None):
+    """Read-only process handle. Compare creation times before acknowledging an Excel PID."""
+    import ctypes as C
+    from ctypes import wintypes as W
+
+    api = C.WinDLL('kernel32', use_last_error=True)
+    api.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+    api.OpenProcess.restype = W.HANDLE
+    api.CloseHandle.argtypes = [W.HANDLE]
+    api.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    api.WaitForSingleObject.restype = W.DWORD
+    api.GetProcessTimes.argtypes = [W.HANDLE] + [C.POINTER(C.c_uint64)] * 4
+    handle = api.OpenProcess(0x100000 | 0x1000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+    if not handle:
+        raise C.WinError(C.get_last_error())
+
+    def read():
+        values = [C.c_uint64() for _ in range(4)]
+        if not api.GetProcessTimes(handle, *(C.byref(v) for v in values)):
+            raise C.WinError(C.get_last_error())
+        return values[0].value, values[1].value
+
+    try:
+        start, _ = read()
+        require(created is None or start == created, 'Excel PID changed during startup')
+
+        def exit_time():
+            state = api.WaitForSingleObject(handle, 0)
+            if state == 258:  # WAIT_TIMEOUT. Exit time is undefined while running.
+                return 0
+            if state != 0:
+                raise C.WinError(C.get_last_error())
+            return read()[1]  # FILETIME in 100 ns units
+
+        yield exit_time
+    finally:
+        api.CloseHandle(handle)
+
+
+def monitor(folder, child, timeout=90):
+    """Observe both processes independently, including Excel outliving PowerShell."""
     started = monotonic()
-    print('Starting Excel helper', datetime.now(timezone.utc).isoformat())
+    info = folder / 'process.txt'
+    excel = None
+    observed = {}
+    warned = False
+    with ExitStack() as handles:
+        host = handles.enter_context(process_times(child.pid))
+        while True:
+            elapsed = monotonic() - started
+            if excel is None and info.is_file():
+                pid, created = map(int, info.read_text(encoding='ascii').split())
+                excel = handles.enter_context(process_times(pid, created))
+                print('Observing Excel PID', pid, 'PowerShell PID', child.pid, flush=True)
+                (folder / 'observing').touch(exist_ok=False)
+            for name, read in [('PowerShell', host), ('Excel', excel)]:
+                if read and name not in observed:
+                    ticks = read()
+                    if ticks:
+                        observed[name] = ticks
+                        print(name, 'exit FILETIME', ticks, f'observed after {elapsed:.3f}s')
+            if 'PowerShell' in observed and (not excel or 'Excel' in observed):
+                break
+            if not warned and elapsed >= 15:
+                print('Still waiting after 15s for', [k for k in ('Excel', 'PowerShell') if k not in observed])
+                warned = True
+            if elapsed >= timeout:
+                break
+            sleep(0.05)
+
+    if len(observed) == 2:
+        delay = (observed['Excel'] - observed['PowerShell']) / 10000
+        print(f'Excel exit minus PowerShell exit {delay:+.3f} ms')
+    return observed
+
+
+def refresh(folder, cmd, scenario):
+    """Keep cell evidence even if either shutdown times out."""
+    print('Starting', scenario, datetime.now(timezone.utc).isoformat(), flush=True)
     with (folder / 'powershell.log').open('xb') as output:
+        child = subprocess.Popen(cmd, cwd=folder, stdin=subprocess.DEVNULL,
+                                 stdout=output, stderr=subprocess.STDOUT)
         try:
-            child = subprocess.run(cmd, cwd=folder, stdin=subprocess.DEVNULL,
-                                   stdout=output, stderr=subprocess.STDOUT,
-                                   timeout=60, check=False)
-            code = child.returncode
-        except subprocess.TimeoutExpired:
-            code = None
-    status = f'exit code {code}' if code is not None else 'timeout after 60 seconds'
-    print('PowerShell', status, f'elapsed {monotonic() - started:.1f}s')
+            observed = monitor(folder, child)
+        finally:
+            if child.poll() is None:
+                try:
+                    child.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    # Only this private helper can be stopped. Never signal Excel.
+                    print('Timeout. Stopping only the private PowerShell helper', child.pid)
+                    child.terminate()
+                    child.wait(timeout=5)
     report = folder / 'import.log'
     lines = report.read_text(encoding='utf-8-sig', errors='replace').splitlines() if report.exists() else []
-    last = lines[-1] if lines else 'No Excel progress recorded'
-    print('Last helper event', last)
-    if code != 0:
-        return f'PowerShell {status}. Last event: {last}'
-    if not last.endswith(' PASS QueryTable refreshes and Excel shutdown'):
-        return f'Excel shutdown unconfirmed. Last event: {last}'
+    print('PowerShell exit code', child.returncode, 'last event', lines[-1] if lines else 'none')
+    if not lines:
+        return 'No Excel progress. Check PowerShell startup and script permissions in powershell.log.'
+    errors = [line for line in lines if ' FAIL ' in line]
+    for line in errors:
+        print(line)
+    missing = {'Excel', 'PowerShell'} - observed.keys()
+    if missing:
+        return (errors[-1] if errors else 'Exit unconfirmed for ' + ', '.join(sorted(missing))) + (
+            ' Save work, close Excel if open and check the logs before retrying.')
+    if errors or child.returncode != 0 or not lines[-1].endswith(' Helper completed ' + scenario):
+        return f'{scenario} helper failed. See import.log and powershell.log.'
+    print('PASS', scenario, 'workbook, COM release and both process exits')
     return None
 
 
-def run(folder, pin):
-    verify(pin)
-    sys.path.append(str(ROOT))
-    excel, dll = installation()
+def query_tables(folder, dll, cmd):
     path = folder / 'catalog.db'
     expected = catalog(path)
     before = digest(path)
-    powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    cmd = [powershell, '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File',
-           ROOT / 'Test-ExcelImport.ps1', '-ExcelPath', excel]
+    failures = []
     try:
         with ExitStack() as stack:
             for mode in MODES:
                 cmd.extend(['-' + mode, stack.enter_context(profile(path, dll, mode))])
-            helper_error = refresh(folder, cmd)
-    finally:
-        require(digest(path) == before, 'Source database changed')
+            error = refresh(folder, cmd, 'QueryTables')
+            if error:
+                failures.append(error)
+    except Exception as exc:
+        traceback.print_exc()
+        failures.append(str(exc))
+    if not path.is_file() or digest(path) != before:
+        failures.append('Source database changed')
+    else:
         print('PASS unchanged catalog')
-    failures = []
     for mode in MODES:
         try:
             compare(folder, mode, expected)
         except Exception as exc:
             print('FAIL', mode, str(exc))
             failures.append(mode)
-    if helper_error:
-        print('FAIL helper', helper_error)
-        failures.append(helper_error)
     require(not failures, 'Excel check failed: ' + ', '.join(failures))
-    require(installation() == (excel, dll), 'Installation changed')
-    verify(pin)
+
+
+def run(folder, pin, case):
+    package = verify(pin)
+    sys.path.append(str(ROOT))
+    excel, dll = installation(package)
+    powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    for scenario in (('Blank', 'QueryTables') if case == 'Both' else (case,)):
+        work = folder / scenario
+        work.mkdir()
+        cmd = [powershell, '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File',
+               ROOT / 'Test-ExcelImport.ps1', '-ExcelPath', excel, '-Scenario', scenario]
+        if scenario == 'Blank':
+            error = refresh(work, cmd, scenario)
+            require(not error, error)
+        else:
+            query_tables(work, dll, cmd)
+        require(installation(verify(pin)) == (excel, dll), 'Installation changed')
 
 
 def main():
+    if sys.argv[1:2] == ['--prepare']:
+        if len(sys.argv) != 5:
+            raise SystemExit('Use --prepare PACKAGE-DIRECTORY PACKAGE-MANIFEST-SHA256 NEW-KIT-DIRECTORY')
+        sys.path.append(str(ROOT))
+        prepare(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))
+        return
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('pin', help='SHA256 of TEST-SHA256SUMS')
+    parser.add_argument('--case', choices=('Both', 'Blank', 'QueryTables'), default='Both')
+    args = parser.parse_args()
     if sys.platform != 'win32' or not sys.flags.isolated or struct.calcsize('P') != 8:
         raise SystemExit('Use 64-bit Windows Python with -I')
-    if len(sys.argv) != 2:
-        raise SystemExit('Supply the SHA-256 of TEST-SHA256SUMS')
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
     print('Log', folder / 'excel.log', flush=True)
-    with (folder / 'excel.log').open('x', encoding='utf-8', buffering=1) as log:
-        with redirect_stdout(log), redirect_stderr(log):
-            try:
-                run(folder, sys.argv[1])
-                print('PASS Excel QueryTables')
-            except BaseException:
-                traceback.print_exc()
-                print('FAIL Excel QueryTables')
-                raise
-    print('PASS Excel QueryTables')
+    print('Save work, keep Excel closed and let the test finish.', flush=True)
+    try:
+        with (folder / 'excel.log').open('x', encoding='utf-8', buffering=1) as log:
+            with redirect_stdout(log), redirect_stderr(log):
+                try:
+                    print('Case', args.case)
+                    run(folder, args.pin, args.case)
+                    print('PASS Excel', args.case)
+                except Exception:
+                    traceback.print_exc()
+                    print('FAIL Excel', args.case)
+                    raise
+    except Exception as exc:
+        raise SystemExit(f'STOP {exc}\nSee {folder / "excel.log"}') from None
+    print('PASS Excel', args.case)
 
 
 if __name__ == '__main__':

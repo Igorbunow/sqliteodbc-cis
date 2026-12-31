@@ -47,7 +47,8 @@ possible with a short description and an optional local diagnostic ZIP.
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
 the successful uninterrupted cycle. Resume [client investigations](#compatibility-investigations)
-with the Excel shutdown comparison on the installed Alpha.8 driver.
+with the [Excel shutdown comparison](tests/README.md#desktop-excel-shutdown).
+The paired checks are ready for a native run on the installed Alpha.8 driver.
 Recheck Wine and native ARM64 when the relevant hosts are available. Keep the
 [RC matrix](#platform-and-release-decisions) separate from these checks.
 
