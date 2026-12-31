@@ -59,7 +59,19 @@ Compare the model with the spreadsheet, or look up a part in a Windows CAD tool.
 | Browse a DbLib | [Altium](applications/altium/README.md) | Two-row SQL for `DemoAltium` |
 | Read a synthetic instrument log | [LabVIEW](applications/labview/README.md) | Query and VI wiring for `DemoMeter` |
 | Import a row into a new workbook | [Excel](applications/excel/README.md) | QueryTables module for `CISDemo` |
-| Review gaps and units in time series | [Industrial measurements](industrial/README.md) | SQL, summary and Python for `DemoMeter` |
+
+## Industrial data
+
+[Start with a simulated meter](industrial/README.md). The batch records
+source time, channel, microvolts and quality. No hardware is required.
+
+| Task | Guide | What you can use |
+| --- | --- | --- |
+| Collect a batch and read it back | [ODBC acquisition](industrial/README.md#first-run) | Python and a small CSV |
+| Try a local OPC UA client and server | [OPC UA and classic OPC DA](industrial/opc/README.md) | Python replay, Kepware walkthrough |
+| Display the latest readings | [SCADA and HMI](industrial/scada/README.md) | HTML, SQL, VBScript, WinCC and InTouch |
+| Reopen a consistent archive | [History and snapshots](industrial/archive/README.md) | UTC windows, paging, CSV and `cis-snapshot` |
+| Inspect an archive with an old toolchain | [C89 on legacy Windows and Wine](industrial/legacy/README.md) | ODBC 3 console reader for `DemoMeter` |
 
 Use the [settings table](../docs/SETTINGS.md) for other clients. For Windows
 console utilities see the [standalone C and Python VT examples](../docs/WINDOWS-CONSOLE.md).
@@ -77,6 +89,7 @@ compiler, driver version and expected versus actual result. Use synthetic data.
 | Debian 13 amd64 | GCC and Clang C/C++, Python, .NET and Mono C#/VB/F#, FPC, PowerShell, Rust, Go, Java JNI and measurement reads with both unixODBC managers. [Repeat the checks](../cis-fork/tests/README.md#example-catalog). |
 | [KiCad on Debian](applications/kicad/README.md) | Both resistor lookups, placement and saved BOM with system and bundled unixODBC. [Screenshots and expected CSV](applications/kicad/README.md#place-and-verify). |
 | [FreeCAD and LibreOffice on Debian](PLATES.md) | Both managers. Saved and reopened geometry, Calc header and 14 values. [Repeat the checks](../cis-fork/tests/README.md#plate-macros-on-linux). |
+| [Industrial checks](../cis-fork/tests/README.md#industrial-examples) | Linux OPC UA, batch rollback, HTML and archived readback. Windows DLLs under Wine. ADO fetch failed in Wine. |
 | Wine on Debian | [Tested Windows client paths and limits](wine/README.md#what-to-expect) |
 | Windows desktop, Windows 98/2000/XP, macOS | **Verification pending** for new programs, GUI integrations, native compilers and toolchains. Cross-compilation or Wine alone cannot qualify a guest. |
 | Existing CAD workflows | [Capture and Altium](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#manual-cad-examples-on-alpha1), [full mapping](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#full-capture-configuration) and [Russian fields](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#russian-column-names-in-capture-cis) used the same SQL. New generator and application combinations still need native checks. |

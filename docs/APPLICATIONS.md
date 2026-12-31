@@ -30,6 +30,18 @@ the application as well as through an independent SQLite connection.
   [application checks](../cis-fork/unicode/INTERNATIONAL.md#application-checks)
   to compare the same sample through multiple clients.
 
+## Instrument logs, OPC and SCADA
+
+Use the [eight-sample meter](../examples/industrial/README.md) to connect
+a simulated [OPC UA source](../examples/industrial/opc/README.md) to a
+new SQLite file via ODBC. Compare the [offline HMI panel](../examples/industrial/scada/README.md)
+with the [archive query and verified copy](../examples/industrial/archive/README.md).
+For a Windows 98, 2000 or XP guest transfer a closed fixture to a local disk
+and use the [C89 reader](../examples/industrial/legacy/README.md).
+The [LabVIEW recipe](../examples/applications/labview/README.md) uses the
+four-row fixture. Vendor runtimes and native legacy systems need separate
+verification. The sample never contacts an instrument.
+
 ## Mechanical parts and stock
 
 Use the [two-plate catalog](../examples/PLATES.md) to compare two independent

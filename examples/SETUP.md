@@ -20,7 +20,11 @@ language exercise. For an application substitute the name from the table.
 | `capture-ru` | [capture-ru.sql](applications/orcad/capture-ru.sql) | `DemoCaptureRU` |
 | `altium` | [resistors.sql](applications/altium/resistors.sql) | `DemoAltium` |
 | `kicad` | [parts.sql](applications/kicad/parts.sql) | `DemoKiCad` |
-| `measurements` | [measurements.sql](industrial/measurements.sql) | `DemoMeter` |
+| `measurements` | [Four-row LabVIEW fixture](industrial/measurements.sql) | `DemoMeter` |
+
+For the [eight-row industrial batch](industrial/README.md#first-run)
+use `meter.py collect` instead of the generator. Register the new `meter.db`
+as `DemoMeter` in its own profile. The two exercises have different expected counts.
 
 **With Python 3 and sqlite3** use [create.py](create.py). No ODBC binding
 is required yet. On Windows use `py -3 examples\create.py demo`.

@@ -7,6 +7,10 @@ the historical compilers.** The preprocessor branches were built with
 MinGW-w64 on Debian. Modern runtime libraries may need newer Windows APIs.
 Build a client with its own period-compatible SDK and runtime for the guest.
 
+**Reading instrument archives?** The [C89 meter reader](industrial/legacy/README.md)
+uses `C:\DATA\METER.DB` with the legacy profiles. It has its own build
+commands and expected output. The steps below use the language sample.
+
 ## 1. Prepare a disposable machine
 
 1. Take an offline VM snapshot. Do not attach instruments, production files

@@ -1,6 +1,6 @@
 /* Native verification pending on Windows (including legacy) and macOS.
  * Include before other headers. Keep the connection text ASCII.
- * Both examples select one of these fixed, read-only test routes. */
+ * The readers select one of these fixed, read-only test routes. */
 #ifndef CIS_EXAMPLES_NATIVE_H
 #define CIS_EXAMPLES_NATIVE_H
 
@@ -24,14 +24,21 @@ typedef SQLINTEGER ExampleLength;
 typedef SQLLEN ExampleLength;
 #endif
 
+#ifndef EXAMPLE_FILE
+#define EXAMPLE_FILE "C:\\DATA\\TEST.DB"
+#endif
+#ifndef EXAMPLE_NAME
+#define EXAMPLE_NAME "CISDemo"
+#endif
+
 #if defined(CIS_WIN98)
-#define EXAMPLE_DSN "Driver={SQLite3 ODBC Driver (CIS 98)};Database=C:\\DATA\\TEST.DB;"
+#define EXAMPLE_DSN "Driver={SQLite3 ODBC Driver (CIS 98)};Database=" EXAMPLE_FILE ";"
 #elif defined(CIS_WIN2000)
-#define EXAMPLE_DSN "Driver={SQLite3 ODBC Driver (CIS 2000)};Database=C:\\DATA\\TEST.DB;"
+#define EXAMPLE_DSN "Driver={SQLite3 ODBC Driver (CIS 2000)};Database=" EXAMPLE_FILE ";"
 #elif defined(CIS_XP)
-#define EXAMPLE_DSN "Driver={SQLite3 ODBC Driver (CIS XP experimental)};Database=C:\\DATA\\TEST.DB;"
+#define EXAMPLE_DSN "Driver={SQLite3 ODBC Driver (CIS XP experimental)};Database=" EXAMPLE_FILE ";"
 #else
-#define EXAMPLE_DSN "DSN=CISDemo;"
+#define EXAMPLE_DSN "DSN=" EXAMPLE_NAME ";"
 #endif
 
 static int checked(SQLRETURN rc, SQLSMALLINT type, SQLHANDLE handle, const char *operation)

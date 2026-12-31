@@ -7,7 +7,7 @@
 an executable [query](read.sql) and a wiring procedure. Build the VI with
 your installed toolkit. No version-specific binary VI or hardware is needed.
 
-1. Create [DemoMeter](../../industrial/README.md) for the LabVIEW process
+1. Create [the four-row DemoMeter fixture](../../industrial/README.md#four-row-fixture) for the LabVIEW process
    architecture. Confirm a matching ODBC client can read the two rows below.
 2. In a blank VI open the block diagram. Place **DB Tools Open Connection**.
    Wire the string `DemoMeter` to the connection information input.
@@ -24,3 +24,5 @@ your installed toolkit. No version-specific binary VI or hardware is needed.
 5. Run once. Expect sequence numbers 1 and 4 with `2499800` and `2500200`
    microvolts. Save as `ReadDemo.vi` in your test project and repeat.
    A gap in sequence numbers is intentional. No instrument is contacted.
+   If sequence 6 also appears with zero, your DSN points at the larger
+   [eight-row archive](../../industrial/README.md#check-the-batch).

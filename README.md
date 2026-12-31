@@ -29,7 +29,8 @@ and how to keep the earlier `SQL_DRIVER_VER` for older applications.
 | Use an existing Windows program on Linux | [Wine installation, test DSN and troubleshooting](examples/wine/README.md) |
 | Turn database rows into 3D parts | [FreeCAD model](examples/applications/freecad/README.md) · [Calc, AutoCAD, Inventor and SOLIDWORKS examples](examples/PLATES.md) |
 | Place two parts from an ODBC library | [KiCad project, screenshots and BOM](examples/applications/kicad/README.md) |
-| Try a database library or a measurement log | [Capture, Altium, LabVIEW and Excel](examples/README.md#applications) · [Industrial samples](examples/industrial/README.md) |
+| Collect, display and archive measurements | [Industrial examples](examples/industrial/README.md) · [OPC UA](examples/industrial/opc/README.md) · [SCADA](examples/industrial/scada/README.md) · [Legacy C89](examples/industrial/legacy/README.md) |
+| Try a database library or an instrument log | [Capture, Altium, LabVIEW and Excel](examples/README.md#applications) |
 | Read a database from Python, .NET, a spreadsheet or another ODBC client | [Create a read-only DSN and run a query](docs/GETTING-STARTED.md) |
 | Choose a DSN key, connection option or Windows checkbox | [Settings by task and tab](docs/SETTINGS.md) · [Windows screenshots](docs/WINDOWS-GUI.md) |
 | Load data in batches, bind Unicode, stream BLOBs or handle errors | [Programming with ODBC](cis-fork/ODBC_API.md) |

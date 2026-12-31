@@ -107,6 +107,26 @@ class ExampleTests(unittest.TestCase):
             self.assertEqual(db.execute(
                 'SELECT Seq FROM Reading WHERE Microvolts IS NULL').fetchall(), [(2,)])
 
+    def test_meter_replay(self):
+        samples = csv.reader(script('industrial/samples.csv').splitlines())
+        self.assertEqual(next(samples), ['Seq', 'RecordedUTC', 'Channel', 'Microvolts', 'Quality'])
+        rows = [(int(n), t, c, int(v) if v else None, q) for n, t, c, v, q in samples]
+        self.assertEqual(len(rows), 8)
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript(script('industrial/measurements.sql'))
+            self.assertEqual(db.execute('SELECT * FROM Reading ORDER BY Seq').fetchall(), rows[:4])
+            db.executemany('INSERT INTO Reading VALUES (?, ?, ?, ?, ?)', rows[4:])
+            self.assertEqual(db.execute(script('industrial/scada/latest.sql')).fetchall(),
+                             [('CH1', 6, rows[5][1], 0, 'OK'),
+                              ('CH2', 8, rows[7][1], None, 'MISSING')])
+            self.assertEqual(db.execute(script('industrial/archive/window.sql')).fetchall(), rows[1:4])
+            self.assertEqual(db.execute(script('industrial/archive/page.sql'), ('CH1', 2)).fetchall(),
+                             [rows[3], rows[5]])
+            self.assertEqual(db.execute(script('industrial/summary.sql')).fetchall(),
+                             [('CH1', 4, 3, 5 / 3), ('CH2', 4, 3, 3.3)])
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE Reading SET Microvolts=0 WHERE Quality='MISSING'")
+
     def test_readers(self):
         if not LIBRARY:
             self.skipTest('supply --library for unixODBC, pyodbc and C/C++')

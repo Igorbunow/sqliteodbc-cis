@@ -86,6 +86,10 @@ in the test prefix. Do not rerun against a production prefix.
 sh examples/wine/demo-dsn.sh
 ~~~
 
+For a measurement log the same helper accepts `meter` to create
+`DemoMeter` for `C:\DemoMeter\meter.db`. Follow the [meter commands](../industrial/legacy/README.md#wine-on-linux)
+and check the [Wine ADO limitation](../industrial/scada/README.md#windows-script-host-and-wincc).
+
 Expect `Database`, `ReadOnly=1` and `NoCreat=1`. Restart the client after
 registration. Choose `CISDemo` or enter `DSN=CISDemo;`. Leave credentials
 empty. If your application needs a **specific schema**, create a separate

@@ -12,6 +12,8 @@ Choose [native and managed languages](../examples/README.md#languages),
 [Visual Studio and Mono](../examples/MANAGED.md), [legacy Windows](../examples/LEGACY.md)
 or [run an existing EXE in Wine](../examples/wine/README.md).
 For design tools and measurements see the [application files](../examples/README.md#applications).
+[Industrial examples](../examples/industrial/README.md) cover synthetic acquisition,
+OPC UA, SCADA displays, old Windows readers and archive verification.
 [One mechanical catalog](../examples/PLATES.md) feeds a FreeCAD model, a
 LibreOffice spreadsheet and Windows CAD lookups.
 

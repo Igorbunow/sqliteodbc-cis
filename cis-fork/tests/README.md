@@ -55,6 +55,59 @@ intended manager. Expect a PASS for each selected client and an unchanged
 database. A confined office process needs permission to load the driver
 and manager from their location. See [Calc troubleshooting](../../examples/applications/libreoffice/README.md#if-isql-works-but-libreoffice-cannot-load-the-driver).
 
+### Industrial examples
+
+From the repository root choose a [private Python environment](../../examples/industrial/README.md#first-run)
+with pyodbc. Set `py` to its interpreter and `driver` to the absolute Linux
+driver path. Install a C compiler and unixODBC headers. For `--opcua`
+[install asyncua](../../examples/industrial/opc/README.md#local-opc-ua-test)
+and reserve `127.0.0.1:48490` on a private test machine. Omit that flag
+for a file-only run. Omit `--snapshot` if the utility is unavailable.
+
+~~~sh
+pkg=$(dirname "$driver")
+"$py" -B cis-fork/tests/test_industrial.py --library "$driver" --opcua --snapshot "$pkg/cis-snapshot"
+CC=clang "$pkg/cis-odbc" "$py" -B cis-fork/tests/test_industrial.py --library "$driver" --opcua --snapshot "$pkg/cis-snapshot"
+~~~
+
+Expect `PASS industrial examples`. Check the printed manager path for
+each run. The test compares ODBC with independent SQLite and CSV reads.
+It checks missing and zero values, the latest row, interval endpoints,
+paging, malformed inputs, duplicate-key rollback, read-only rejection,
+the C89 reader and refusal to replace existing output. The optional runs
+check OPC UA replay and verified snapshot readback. The test creates
+temporary files only. [Manual display check](../../examples/industrial/scada/README.md)
+and [Wine commands](../../examples/industrial/legacy/README.md#wine-on-linux)
+are separate.
+
+**Recorded results.** On Debian 13 amd64 with the Alpha.8 driver
+(`e9902ed`), Python 3.13, pyodbc 5.5.0 and asyncua 3.0.1 the local
+client and server exchanged eight samples including two BadNoData
+events. A separate batch started with a missing value and preserved
+equal timestamps and both signed 32-bit limits. Both system unixODBC
+2.3.12 and packaged 2.3.12-cis5 passed. The failed second insert left
+no partial table. The read-only update returned SQLSTATE `25006`. Firefox ESR rendered
+the [reference panel](../../docs/images/industrial/meter.png) offline.
+
+In fresh isolated Wine 11 win64 prefixes, MinGW-w64 x86 and x64 readers
+produced identical output for the regular Alpha.8 package. The helper
+registered both sample names and refused a repeat. Windows Python x64
+also collected the CSV batch and reopened the original and a verified
+Windows snapshot. The exports matched the input. Separately, the
+experimental 98 and 2000 x86 and XP x86/x64 DLLs from Alpha.2 (`d07d6a5`)
+were loaded by name in temporary Wine registry views. All four
+DSN-free readers matched the regular output. This tested DLL and query
+behavior only. Native guests, their registration utilities, classic
+compilers, macOS and vendor applications remain unverified.
+
+**Wine ADO failure.** The regular driver through MSDASQL opened with
+`Data Source=DemoMeter` in both script hosts. ADO reported five fields.
+The first recordset EOF check reached `msdasql_rowset_GetNextRows` in
+the trace and failed with 445. Client/server cursors and both forward-only
+and static recordsets did not yield a row. The [VBScript](../../examples/industrial/scada/ReadMeter.vbs)
+reports the failure with exit 1. Native ODBC and Python read the same
+dataset. Do not count the ADO route as passing.
+
 ### Recorded runs
 
 Debian 13 amd64, SQLite 3.55.0 from the Alpha.8 package built at `e9902ed`.

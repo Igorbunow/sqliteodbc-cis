@@ -8,6 +8,7 @@ CREATE TABLE Reading (
     CHECK ((Quality = 'OK' AND Microvolts IS NOT NULL) OR
            (Quality = 'MISSING' AND Microvolts IS NULL))
 );
+-- Fixture rows
 INSERT INTO Reading VALUES
     (1, '2025-01-01T00:00:00Z', 'CH1', 2499800, 'OK'),
     (2, '2025-01-01T00:00:01Z', 'CH1', NULL, 'MISSING'),
