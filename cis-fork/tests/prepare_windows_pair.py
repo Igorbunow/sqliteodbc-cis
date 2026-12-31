@@ -199,13 +199,21 @@ def stage_pair(args, previous, old, candidate, new):
     print('Transition SHA256', pin)
 
 
+def valid_test_changes(paths):
+    def is_test(name):
+        return name.startswith('cis-fork/tests/') or name == 'cis-fork/tools/odbc_probe.py'
+
+    return any(is_test(p) for p in paths) and all(is_test(p) or p.endswith('.md') for p in paths)
+
+
 def resume(source, pin, output):
     """Rebuild only the tests in a fresh tree. Keep the original station and logs intact.
 
     Use a clean, signed test revision descended from the pinned candidate.
     Transfer the new tree as a unit and check both printed digests independently.
     In tests/cis-<driver> run windows_pair.py check, resume-international and
-    identifier-control separately. Use -I -B and the new plan digest every time.
+    identifier-control separately. For a diagnostic-only run use check and
+    capabilities. Use -I -B and the new plan digest every time.
     """
     plan, _ = pair.verify(source, pin)
     pair.require(plan['schema'] == 1, 'Start with the original transition plan')
@@ -218,9 +226,8 @@ def resume(source, pin, output):
         ['git', 'diff', '--no-renames', '--name-only', '-z', candidate, revision], cwd=ROOT, text=True
     ).strip('\0').split('\0')
     pair.require(
-        any(p.startswith('cis-fork/tests/') for p in paths)
-        and all(p.startswith('cis-fork/tests/') or p.endswith('.md') for p in paths),
-        'Resume requires test-only changes and optional documentation',
+        valid_test_changes(paths),
+        'Resume permits only tests, odbc_probe.py and optional Markdown changes',
     )
     output.mkdir()
     for item in (plan['previous'], plan['candidate']):

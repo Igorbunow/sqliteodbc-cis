@@ -246,10 +246,12 @@ def transition(action, root, log, pin, plan, files):
     )
 
 
-def diagnostic(t, root, log, pin):
+def diagnostic(t, root, log, pin, *, capabilities=False):
     t.state(root, NEW)
+    kinds = ('_caps', '_caps_step') if capabilities else ('_memory', '_file', '_step')
+    failures = []
     with tempfile.TemporaryDirectory(prefix='cis-probe-') as folder:
-        for kind in ('_memory', '_file', '_step'):
+        for kind in kinds:
             job = Path(folder) / kind
             job.mkdir()
             # Release pyodbc.pyd in the child before cleaning its private directory.
@@ -259,11 +261,18 @@ def diagnostic(t, root, log, pin):
                 timeout=90,
                 capture_output=True,
             )
+            if result.returncode and capabilities:
+                print('Check child station.log for', kind, 'exit', result.returncode)
+                failures.append(kind)
+                continue
             check(result.returncode == 0, 'Check child station.log for ' + kind)
             record = json.loads(result.stdout.decode('utf-8').splitlines()[-1])
             print('REPORT', kind, json.dumps(record, sort_keys=True))
             required = ['ok', 'revision_matches', 'identity_functions', 'connected']
-            if kind != '_memory':
+            if capabilities:
+                if not check_capabilities(record, kind == '_caps_step'):
+                    failures.append(kind)
+            elif kind != '_memory':
                 required += ['bigint_exact', 'catalog', 'unicode', 'commit', 'rollback', 'cleanup']
             check(all(record.get(k) is True for k in required), 'Probe failed ' + kind)
             check(
@@ -274,10 +283,27 @@ def diagnostic(t, root, log, pin):
                 'Mismatched probe identity',
             )
     t.state(root, NEW)
-    print('PASS', VERSION, 'diagnostic memory and file StepAPI=0/1')
+    check(not failures, 'Inspect capability reports for ' + ', '.join(failures))
+    print('PASS', VERSION, 'capabilities StepAPI=0/1' if capabilities else 'diagnostic memory and file StepAPI=0/1')
 
 
-def child_report(action):
+def check_capabilities(record, step):
+    routes = record.get('capabilities', {})
+    if record.get('step_api_requested') is not step or set(routes) != {'manager_a', 'manager_w', 'direct_w'}:
+        return False
+    for route, result in routes.items():
+        if (result.get('status') not in ('supported', 'different')
+                or result.get('revision_matches') is not True
+                or result.get('completion') != 'HY008' or result.get('reuse') is not True
+                or result.get('connection_cancel') != 'not_tested'
+                or any(result.get(k) != 0 for k in ('table_limit', 'column_limit', 'identifier_limit'))):
+            return False
+        if route == 'direct_w' and result['status'] != 'supported':
+            return False
+    return True
+
+
+def child_report(action, root):
     import test_pyodbc
     import odbc_probe
 
@@ -296,9 +322,12 @@ def child_report(action):
 
     check(Path(pyodbc.__file__).resolve().parent == work, 'Expected verified private provider')
     args = ['--expect-revision', REV]
-    if action != '_memory':
+    if action in ('_caps', '_caps_step'):
+        # The controller verified both installed images and the pinned package.
+        args.extend(['--capabilities', '--direct-library', str(root / 'x64' / t.abi.DLL)])
+    elif action != '_memory':
         args.append('--self-test')
-    if action == '_step':
+    if action in ('_step', '_caps_step'):
         args.append('--step-api')
     check(odbc_probe.main(args) == 0, 'ODBC report failure')
 
@@ -384,11 +413,13 @@ def execute(action, pin, log, plan, files):
         ui.main()
     elif action == 'diagnostic':
         diagnostic(t, root, log, pin)
-    elif action in ('_memory', '_file', '_step'):
-        child_report(action)
+    elif action == 'capabilities':
+        diagnostic(t, root, log, pin, capabilities=True)
+    elif action in ('_memory', '_file', '_step', '_caps', '_caps_step'):
+        child_report(action, root)
     else:
         raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity, '
-                         'identifiers, identifier-control, diagnostic, capture, derive or altium.')
+                         'identifiers, identifier-control, diagnostic, capabilities, capture, derive or altium.')
 
 
 def main(action, pin, plan, files):

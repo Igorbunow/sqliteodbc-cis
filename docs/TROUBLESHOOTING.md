@@ -8,6 +8,7 @@ file can behave differently through a different manager or binding.
 
 | Symptom | First check | Next step |
 | --- | --- | --- |
+| A feature is missing, a name is twice as long or cancellation is ambiguous | Run the probe with `--capabilities`. | [Compare the manager and driver](#compare-the-manager-and-driver) |
 | Linux finds `./sqlite3` but reports `required file not found` | Run `python3 ./deploy-linux.py check` in the extracted package. Verify the client bitness and glibc or musl. | [Check the ELF loader and select the archive](../cis-fork/packaging/LINUX.md#diagnose-a-missing-loader) |
 | Linux reports a missing `libodbcinst.so.2`, `libltdl.so.7` or `GLIBC_*` | Match the runtime libraries and their architecture to the client and archive. | [Packages by distribution](../cis-fork/packaging/LINUX.md#install-linux-runtime-packages) |
 | macOS cannot open the driver or list a DSN | Check the Homebrew prefix, process CPU, manager and the profile visible to the application. | [macOS checks](../cis-fork/packaging/MACOS.md#troubleshooting) |
@@ -186,6 +187,89 @@ process. The command below assumes a single-line path.
     .venv/bin/python -I -B cis-fork/tools/odbc_probe.py --driver CISProbe --self-test
 )
 ~~~
+
+## Compare the manager and driver
+
+Use a probe with `--capabilities` in its help (introduced during
+0.14.0 Alpha.2). The probe is a standalone Python file. Updating it
+does not require installing a new driver. Complete the
+[ordinary connection check](#check-a-connection-without-a-dsn) first.
+Use the same Python, bitness, driver and environment as for that check.
+The additional calls support Windows ODBC and Linux unixODBC with
+two-byte SQLWCHAR. On other platforms the native comparison reports
+`unavailable`. The original pyodbc checks remain available.
+
+On Windows the following command compares the installed driver's W and
+ANSI paths through the manager. Use PowerShell in the repository root.
+
+~~~powershell
+.venv\Scripts\python.exe -I -B cis-fork\tools\odbc_probe.py --capabilities
+~~~
+
+The optional direct comparison loads native code into a child process
+with your account's privileges. Use only a trusted, verified driver of
+matching bitness. Never use a library from an issue attachment. Supply
+its absolute path explicitly. For the standard combined x64 installation
+with x64 Python use the following command.
+
+~~~powershell
+.venv\Scripts\python.exe -I -B cis-fork\tools\odbc_probe.py --capabilities --direct-library "$env:ProgramFiles\SQLiteODBC-CIS\x64\sqlite3odbc-cis.dll"
+~~~
+
+On Linux use the same extracted package and virtual environment as
+above. The first invocation uses the system search path. Start in a
+clean shell without a manager override. The second uses the private
+manager. Compare the reports from separate processes.
+
+~~~bash
+driver=$(realpath "$package"/sqlite3odbc-cis-*.so)
+.venv/bin/python -I -B cis-fork/tools/odbc_probe.py --driver "$driver" --capabilities --direct-library "$driver"
+"$package/cis-odbc" .venv/bin/python -I -B cis-fork/tools/odbc_probe.py --driver "$driver" --capabilities --direct-library "$driver"
+~~~
+
+For a registered driver use its name with `--driver`. Passing a path
+to `--driver` alone never enables direct calls. When both Linux paths
+are present they must identify the same file. If the driver supplies
+its revision, each native route must read back that revision. The
+revision does not authenticate a file. Verify its origin before use.
+
+### Read the capability report
+
+1. Check `connected` at the top level. A provider, connection or
+   revision failure stops before the optional comparison. With a
+   successful inventory, `capabilities` contains `manager_w` and
+   `manager_a`, plus `direct_w` only when requested. Each route uses
+   a fresh ODBC 3.8 connection in an isolated process with a 15-second
+   deadline. The route's own `connected` field describes that connection.
+2. Check `status` and then the fields below. `supported` means that the
+   experiment passed, `unsupported` records an explicit negative answer,
+   `unavailable` means this route cannot perform a check, and `not_tested`
+   means no conclusion was drawn. `different` preserves a recognized
+   discrepancy. A failed operation, unexpected response, timeout or
+   worker crash gives `failed` and a nonzero exit. A recognized difference
+   or missing optional capability by itself does not set `ok=false`.
+3. Compare the routes before attributing an error to the driver. For
+   example a 12-byte ASCII name can produce `name_null=24`,
+   `name_short=24` and `name_full=12` through ANSI. Use a complete
+   [Unicode retry](../cis-fork/ODBC_API.md#read-a-complete-column-name).
+   A successful retry does not make the short count correct.
+
+| Report field | What was measured |
+| --- | --- |
+| `function_N` and `bitmap_N` | Individual SQLGetFunctions request and ODBC 3 bitmap for SQLCancel (5), SQLColAttribute (6), SQLGetInfo (45), SQLGetDiagField (1010) and SQLCancelHandle (1022, also 1550 on Windows). HY095 is a lookup result. |
+| `info`, `async_mode`, `*_limit`, `manager_version_state` | SQLGetInfo values and optional manager version lookup. A zero name limit means unknown. The direct route does not request a manager version. |
+| `name_*` and `diag_*` | Expected and observed bytes for SQLColAttribute and SQLGetDiagField, respectively. The ANSI route first checks W on the same handle. `wide_length` indicates a retained wide count. `wide_length_missing_nul` also records a missing short-buffer terminator. No message text is saved. |
+| `cancel_handle_export`, `statement_cancel`, `completion`, `reuse` | Availability of the entry point, a real statement experiment, completion SQLSTATE and verification on the same handle. Look for HY008 and successful reuse even if discovery reported HY095. |
+| `connection_cancel` | Always `not_tested` here. A canceled statement does not establish connection cancellation. |
+
+The cancellation experiment uses a finite recursive calculation and a
+temporary table on an in-memory connection. Forcing evaluation during
+execution also covers StepAPI without depending on when a SELECT first
+fetches data. Reuse checks that the canceled operation added no row.
+Repeat with `--step-api` for the second mode. Add `--self-test` for
+the separate disposable file test. With `--issue-zip` the same filtered
+report is included in the [optional attachment](#prepare-an-issue-attachment).
+See the [Linux and Wine comparison](../cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#alpha2-odbc-capabilities).
 
 ## Prepare an issue attachment
 

@@ -4,7 +4,7 @@
 
 ## Current scope
 
-**0.14.0 Alpha.1 qualification recorded.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
+**0.14.0 Alpha.2 diagnostics are in testing.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
 the [driver comparison](AUDIT-0.13.0.md#comparison-with-current-odbc-drivers)
 and the [first reproducible discrepancy](AUDIT-0.13.0.md#identifier-length-reproduction).
 The reference is the [published 0.13.0 release](#public-verification-of-0130).
@@ -81,6 +81,12 @@ Keep ordinary short labels, SQLSTATEs and exact values unchanged.
 Use the [column name retry example](ODBC_API.md#read-a-complete-column-name).
 
 ### Alpha.2 Driver and manager diagnostics
+
+**Status.** The [optional capability probe](../docs/TROUBLESHOOTING.md#compare-the-manager-and-driver)
+has [Debian and Wine results](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha2-odbc-capabilities).
+It uses the existing Alpha.1 driver without a binary version change.
+[Native Windows verification](tests/WINDOWS-TRANSITIONS.md#check-capabilities-on-an-installed-candidate)
+is pending.
 
 - Extend the [local probe](tools/odbc_probe.py) with an optional
   capability report. Preserve existing invocations and JSON fields.

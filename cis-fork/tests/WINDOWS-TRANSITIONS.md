@@ -303,7 +303,7 @@ see [recovery](#recovery). This uses the `resume` subcommand introduced
 during 0.14.0 Alpha.1. Check `prepare_windows_pair.py resume --help` first.
 
 On Debian, start from a clean signed test commit descended from the
-signed candidate with only test and Markdown changes. Use the original
+signed candidate. Only tests, `cis-fork/tools/odbc_probe.py` and Markdown may differ. Use the original
 verified tree including both packages. Set `original` to its
 `tests/cis-<driver revision>` directory, `pin` to the independently trusted
 original plan SHA-256 and `output` to a new directory outside that tree.
@@ -334,6 +334,28 @@ isolates the ANSI length issue. A consistent count of 144 identifies the
 [observed Windows behavior](WINDOWS-ACCEPTANCE.md#native-alpha1-resumption).
 Zero means that the 144 lengths were correct. A partial pattern or a
 different error fails this control. Preserve the earlier strict result.
+
+## Check capabilities on an installed candidate
+
+Use a verified [resume-only kit](#resume-with-a-corrected-test-suite)
+with the Alpha.2 probe or later. With the matching candidate still
+installed, use PowerShell in the new launcher directory. Set `$pin`
+to the trusted digest of the new plan. Run each line separately.
+
+~~~powershell
+py -3-64 -I -B -X utf8 .\windows_pair.py check $pin
+py -3-64 -I -B -X utf8 .\windows_pair.py capabilities $pin
+~~~
+
+The second command explicitly authorizes the probe to load the verified
+x64 DLL directly as well as through the manager. It checks the installed
+pair and uses the pinned x64 Python wheel in a temporary folder. Each
+child records one [report](../../docs/TROUBLESHOOTING.md#read-the-capability-report)
+in `logs`. Keep the parent and both child logs. Expect HY008, statement
+reuse, a matching revision and zero name limits on all three routes
+with both StepAPI modes. A recognized ANSI difference stays in the
+report. These native calls cover x64 only. The architecture of the
+interpreter determines the route. No installer or CAD session is needed.
 
 ## Live CAD checks
 

@@ -407,6 +407,23 @@ distinguish a failed probe from an archive failure.
 See the [Linux probe results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe)
 and [Windows package checks](WINDOWS-ACCEPTANCE.md#windows-0130-alpha2-local-checks).
 
+### Capability regression
+
+Use the [capability commands](../../docs/TROUBLESHOOTING.md#compare-the-manager-and-driver)
+with each manager and a verified driver. Save the three routes separately
+from the general `connected` result. Compare both StepAPI settings and
+include one run without `--direct-library`. For the independent ODBC 3.8
+suite run the following on Linux with the absolute path in `driver`.
+
+~~~bash
+python3 -B cis-fork/tests/test_odbc38_compat.py "$driver"
+"$(dirname "$driver")/cis-odbc" python3 -B cis-fork/tests/test_odbc38_compat.py "$driver"
+~~~
+
+Check [observed results](DIAGNOSTIC-ACCEPTANCE.md#alpha2-odbc-capabilities)
+and use the [native Windows procedure](WINDOWS-TRANSITIONS.md#check-capabilities-on-an-installed-candidate)
+for the installed combined candidate.
+
 ## Identifier length checks
 
 From 0.14.0-alpha.1 use the [native probe](identifier_lengths.c) on a

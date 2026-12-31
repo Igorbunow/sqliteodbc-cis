@@ -13,6 +13,14 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+### 0.14.0 Alpha.2 diagnostics
+
+- The [optional ODBC capability comparison](docs/TROUBLESHOOTING.md#compare-the-manager-and-driver)
+  separates advertised functions from actual cancellation, identifier
+  lengths and diagnostic fields. Direct driver calls require explicit
+  selection. The Windows test kit can run it on the installed candidate.
+  This stage changes the probe and tests only.
+
 ### 0.14.0 Alpha.1
 
 - SQLGetInfo reports zero for the unknown table, column and general

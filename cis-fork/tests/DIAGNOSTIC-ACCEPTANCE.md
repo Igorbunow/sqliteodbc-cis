@@ -1,10 +1,44 @@
 # Linux packages and ODBC diagnostic evidence
 
-[Current test procedure](README.md#test-selection) · [Alpha.1 identifiers](#linux-0140-alpha1-identifiers) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0130-rc1-qualification) ·
+[Current test procedure](README.md#test-selection) · [Alpha.2 capabilities](#alpha2-odbc-capabilities) · [Alpha.1 identifiers](#linux-0140-alpha1-identifiers) · [Linux startup](#linux-0130-alpha21-package-startup) · [Linux full matrix](#linux-0130-rc1-qualification) ·
 [Bundled manager](#0120-bundled-unixodbc-cis4) · [Windows boundaries](#windows-manager-diagnostic-boundaries-on-030)
 
 **Recorded runs.** The commands and hashes below identify their original
 inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
+
+## Alpha.2 ODBC capabilities
+
+**31 December 2026.** The [new probe](../../docs/TROUBLESHOOTING.md#compare-the-manager-and-driver)
+used the unchanged [Alpha.1 binaries](#linux-0140-alpha1-identifiers)
+from `c2f6e4f1176a0a36295441d3d9e7485bc77392ec`. StepAPI off and on gave
+the same observations on Debian 13 amd64 with pyodbc 5.5.0. These are
+separate memory connections. All routes reported unknown table, column
+and identifier bounds and verified their revision.
+
+| Route | Function 1022 / bitmap | Name lengths, NULL / short / full | Diagnostic message field | Statement cancellation |
+| --- | --- | --- | --- | --- |
+| Direct W | Supported / supported | 24 / 24 / 24 | 76 bytes with correct short prefix | HY008, reused |
+| Manager W, system and private | HY095 / supported | 24 / 24 / 24 | Same W result | HY008, reused |
+| Manager ANSI, system 2.3.12 | HY095 / supported | 24 / 24 / 12 | Expected 38, NULL returned 76. Short read returned 38 without a terminator. | HY008, reused |
+| Manager ANSI, private cis6 | HY095 / supported | 12 / 12 / 12 | 38 bytes with correct prefix and terminator | HY008, reused |
+
+Both [ODBC 3.8 regression](test_odbc38_compat.py) runs passed direct,
+manager 3.0 and manager 3.8. The optional report does not claim DBC
+cancellation. The four existing file-test invocations retained the same
+JSON. Eight additional comparisons with and without the local archive
+agreed, with manager-only and explicit direct routes. The eight positive
+and two negative ZIPs contained only the generated summary and matching
+JSON. The negative cases used a missing driver and a mismatched revision.
+
+**Wine 11.0, Windows x64 Python 3.14.** Both modes connected to the
+verified package. Direct W confirmed HY008 and reuse. The Wine manager
+advertised 1022 and 1550 but lacked the SQLCancelHandle export. Its
+version lookup returned HYC00. The ANSI name length-only check and
+short diagnostic field check failed. Both reports correctly returned
+exit 1 while preserving `connected=true` and the independent direct
+result. These observations do not describe native Windows. Repeat
+the [installed check](WINDOWS-TRANSITIONS.md#check-capabilities-on-an-installed-candidate)
+there before qualifying the Windows capability probe.
 
 ## Linux 0.14.0 Alpha.1 identifiers
 

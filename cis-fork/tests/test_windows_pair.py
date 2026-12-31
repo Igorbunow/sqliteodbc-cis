@@ -177,6 +177,28 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Invalid .*x86/unlisted.exe'):
             international.verify_files(pair.digest(index), self.here)
 
+    def test_probe_only_changes(self):
+        tool = 'cis-fork/tools/odbc_probe.py'
+        self.assertTrue(prepare.valid_test_changes([tool, 'docs/TROUBLESHOOTING.md']))
+        self.assertFalse(prepare.valid_test_changes([tool, 'cis-fork/VERSION']))
+        self.assertFalse(prepare.valid_test_changes([tool, 'cis-fork/tools/other.py']))
+        self.assertFalse(prepare.valid_test_changes([tool, 'sqliteodbc-0.99991/sqlite3odbc.c']))
+
+    def test_capability_reports(self):
+        result = dict(status='supported', revision_matches=True, completion='HY008', reuse=True,
+                      connection_cancel='not_tested', table_limit=0, column_limit=0, identifier_limit=0)
+        routes = {key: dict(result) for key in ('manager_a', 'manager_w', 'direct_w')}
+        record = dict(step_api_requested=True, capabilities=routes)
+        routes['manager_a']['status'] = 'different'
+        self.assertTrue(station.check_capabilities(record, True))
+        self.assertFalse(station.check_capabilities(record, False))
+        for key, value in [('completion', None), ('connection_cancel', 'supported'),
+                           ('revision_matches', False), ('column_limit', 255), ('status', 'failed')]:
+            with self.subTest(key=key), patch.dict(routes['manager_a'], {key: value}):
+                self.assertFalse(station.check_capabilities(record, True))
+        del routes['direct_w']
+        self.assertFalse(station.check_capabilities(record, True))
+
     def test_resume_plan(self):
         path = self.here / pair.PLAN
         for revision in ('invalid', self.plan['candidate']['commit'], '3' * 40):
@@ -187,6 +209,7 @@ class ReleaseTests(unittest.TestCase):
                 continue
             plan, _ = pair.verify(self.here, pair.digest(path))
             for action in ('verify', 'check', 'resume-international', 'identifier-control',
+                           'capabilities', '_caps', '_caps_step',
                            'metadata', '_intl', '_ui', '_memory', '_file', '_step'):
                 pair.check_action(plan, action)
             for action in ('cycle', 'upgrade', 'rollback', 'capture', 'derive', 'altium', 'unknown'):

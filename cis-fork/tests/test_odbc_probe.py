@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -66,7 +67,10 @@ class ProbeTests(unittest.TestCase):
                 self.assertFalse(info.extra or info.comment)
                 self.assertEqual(info.date_time, (1980, 1, 1, 0, 0, 0))
             summary = archive.read("summary.txt").decode()
-        self.assertIn("PASS" if code == 0 else "FAIL", summary)
+        if code == 0 and any(v["status"] != "supported" for v in json.loads(out).get("capabilities", {}).values()):
+            self.assertIn("COMPLETED WITH DIFFERENCES", summary)
+        else:
+            self.assertIn("PASS" if code == 0 else "FAIL", summary)
         self.assertNotRegex(summary, r"Private|secret|SELECT|PWD|DSN|Traceback")
         return json.loads(out), summary
 
@@ -186,6 +190,97 @@ class ProbeTests(unittest.TestCase):
             self.assertTrue(report["cleanup"])
             self.assertEqual(len(files), 1)
             self.assertEqual(list(Path(folder).iterdir()), [])
+
+
+    def test_explicit_library_only(self):
+        with patch("subprocess.run") as child:
+            for argv in (["--direct-library", str(PROBE)],
+                         ["--capabilities", "--direct-library", "relative.dll"],
+                         ["--capabilities", "--direct-library", str(PROBE.with_suffix(".absent"))]):
+                self.invoke(*argv, code=2)
+            if sys.platform != "win32":
+                self.invoke("--capabilities", "--driver", str(Path(__file__).absolute()),
+                            "--direct-library", str(PROBE), code=2)
+            self.odbc.connect.assert_not_called()
+            self.assertNotIn("capabilities", self.invoke(code=0))
+            child.assert_not_called()
+
+    @staticmethod
+    def sample(**extra):
+        result = dict.fromkeys(probe["CASES"], "supported")
+        result.update(status="supported", connected=True, connection_cancel="not_tested",
+                      statement_cancel="supported", completion="HY008", reuse=True)
+        result.update(extra)
+        return result
+
+    @staticmethod
+    def outcome(value):
+        return subprocess.CompletedProcess([], 0, json.dumps(value).encode("ascii"))
+
+    def test_separate_routes_and_private_zip(self):
+        folder = self.workspace()
+        different = self.sample(status="different", functions="different", function_1022="HY095",
+                                bitmap_1022="supported", name="wide_length", name_null=24, name_full=12)
+        with patch("subprocess.run", side_effect=[self.outcome(r) for r in
+                   (self.sample(), different, self.sample())]) as child:
+            report, summary = self.archive(folder, "--capabilities", "--direct-library", str(PROBE),
+                                           "--driver", "secret", code=0)
+        self.assertNotIn(str(PROBE), summary)
+        self.assertNotIn(str(PROBE), json.dumps(report))
+        calls = child.call_args_list
+        self.assertEqual(len(calls), 3)
+        for route, call in zip(probe["ROUTES"], calls):
+            self.assertNotIn("secret", call.args[0])
+            self.assertEqual(call.kwargs["stderr"], subprocess.DEVNULL)
+            request = json.loads(call.kwargs["input"])
+            self.assertEqual(request["route"], route)
+            self.assertEqual(request["library"], str(PROBE) if route == "direct_w" else None)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["capabilities"]["manager_a"], different)
+        self.assertIn("COMPLETED WITH DIFFERENCES", summary)
+        self.assertIn("HY095", summary)
+        self.assertIn("HY008", summary)
+
+    def test_worker_timeout_and_crash_do_not_hide_connection(self):
+        with patch("subprocess.run", side_effect=[subprocess.TimeoutExpired(PRIVATE, 15),
+                   subprocess.CompletedProcess([], -11, b"secret")]):
+            report = self.invoke("--capabilities")
+        self.assertTrue(report["connected"])
+        self.assertEqual(report["capabilities"]["manager_a"]["reason"], "worker_exit")
+        self.assertEqual(report["capabilities"]["manager_w"]["reason"], "timeout")
+        self.assertNotIn("direct_w", report["capabilities"])
+
+    def test_no_worker_after_failed_inventory(self):
+        self.odbc.connect.side_effect = OdbcError("IM002", PRIVATE)
+        with patch("subprocess.run") as child:
+            report = self.invoke("--capabilities", "--direct-library", str(PROBE))
+            child.assert_not_called()
+        self.assertFalse(report["connected"])
+        self.assertNotIn("capabilities", report)
+
+    def test_reject_unexpected_capability_output(self):
+        results = [self.sample(unknown=PRIVATE), self.sample(diag=PRIVATE), self.sample(name_short=True),
+                   self.sample(name_short=-1), self.sample(completion=PRIVATE),
+                   self.sample(statement_cancel="failed"), self.sample(connection_cancel="supported"),
+                   self.sample(manager_version=PRIVATE), {"status": "supported"}, None]
+        for r in results:
+            with self.subTest(r=r), self.assertRaises(ValueError):
+                probe["checked_capabilities"]("manager_a", r)
+        with patch("subprocess.run", side_effect=[self.outcome(results[0]), self.outcome(self.sample())]):
+            report, summary = self.archive(self.workspace(), "--capabilities")
+        self.assertEqual(report["capabilities"]["manager_w"]["reason"], "bad_result")
+        self.assertEqual(report["capabilities"]["manager_a"]["status"], "supported")
+        self.assertIn("Check native ODBC capabilities", summary)
+
+    def test_not_supported_and_not_exported_are_distinct(self):
+        unavailable = self.sample(status="unavailable", statement_cancel="unavailable",
+                                  cancel_handle_export=False)
+        unsupported = self.sample(status="unsupported", statement_cancel="unsupported", async_mode=0)
+        for row in (unavailable, unsupported):
+            del row["completion"], row["reuse"]
+        with patch("subprocess.run", side_effect=[self.outcome(unavailable), self.outcome(unsupported)]):
+            report = self.invoke("--capabilities", code=0)
+        self.assertEqual(report["capabilities"], {"manager_w": unavailable, "manager_a": unsupported})
 
 
 if __name__ == "__main__":
