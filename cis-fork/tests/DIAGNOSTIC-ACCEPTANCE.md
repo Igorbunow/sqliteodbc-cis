@@ -14,11 +14,11 @@ Python 3.14.11 x64 on Debian 13 amd64 with fresh win64 prefixes for WineHQ
 byte for byte, with no DLL overrides. We repeated the matrix on each manager
 with the installed Alpha.3 build from the [primary key comparison](#wine-primary-key-lookup)
 and the public 0.12.0 x64 DLL. The four combinations produced the same results.
-These are Wine runs. Native Windows has so far verified only the
-[four pyodbc primary key cases](WINDOWS-ACCEPTANCE.md#alpha6-native-issue-attachments)
-from this investigation.
+The [native Windows x64 run](WINDOWS-ACCEPTANCE.md#alpha7-native-catalog-matrix)
+passed all 384 lookups with the same Alpha.3 DLL, including both ANSI
+routes. The public release was tested only on Wine in this comparison.
 
-Each cell below counts matching lookups for **one** StepAPI mode.
+Each cell below counts matching Wine lookups for **one** StepAPI mode.
 Modes 0 and 1 agreed. A match requires the expected rows and cleanup.
 
 | Function | Direct W | Manager W | Manager ANSI without suffix | Data checked |
@@ -37,7 +37,10 @@ All controls with non-NULL pointers passed. The Alpha.3 trace repeats
 with `WINEDEBUG=+odbc` confirmed 42 errors in StepAPI 0 with SQL_NTS and
 84 across both modes when the lengths of NULL arguments were set to 0.
 These observations extend the [WineHQ #61162 comparison](#winehq-bug-61162)
-to five other functions. The upstream report covers SQLPrimaryKeys.
+to five other functions. [Comment 1](https://bugs.winehq.org/show_bug.cgi?id=61162#c1)
+records these six comparisons. [Attachment 83295](https://bugs.winehq.org/attachment.cgi?id=83295)
+matched the original ZIP of client results and trace excerpts (12,759 bytes,
+SHA-256 `954eebc8a60533afb7f85b289ee565fb6b1feedca7cb8903769648e396535030`).
 
 The explicit A exports are a separate case. Wine reported each function
 as unimplemented and terminated its child process at the first call
@@ -45,6 +48,22 @@ as unimplemented and terminated its child process at the first call
 incomplete. The final count per DLL and Wine version was 204 matches,
 84 returned errors and 96 unverified lookups. No change to the driver
 or application metadata arguments was made.
+
+### Explicit A without NULL arguments
+
+To separate the explicit A failure from [WineHQ #61162](#winehq-bug-61162),
+repeat the non-NULL control from each function with StepAPI 0. Keep all
+string pointers non-NULL, including the terminated empty catalog and schema
+buffers. Pass SQL_NTS for all string lengths. Use one process per function
+and fresh in-memory connections for manager W, unsuffixed ANSI and explicit
+A in that order. Select the exact export name for each call.
+
+On both Wine versions with both driver DLLs, all 24 processes returned
+the expected rows and completed cleanup on the first two routes. Each
+then stopped with an unimplemented-function message on the named A export
+and exception `0xC0000409`. The inspected [Wine export list](https://gitlab.winehq.org/wine/wine/-/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/odbc32/odbc32.spec#L142-156)
+marks all six A exports as stubs. The native matrix includes these inputs.
+Track process termination separately from an ODBC error return.
 
 ## Alpha.6 issue attachments
 

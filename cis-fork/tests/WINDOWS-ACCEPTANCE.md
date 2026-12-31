@@ -7,8 +7,37 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Alpha.7 native catalog matrix
+
+Run `20261231T004022.069090Z` used the [catalog comparison](README.md#windows-catalog-comparison)
+from `6d56401` on Windows build 22622 with x64 Python 3.14.11.
+The installed Alpha.3 driver from `1cdb48d` matched the
+[DLL used under Wine](DIAGNOSTIC-ACCEPTANCE.md#wine-primary-key-lookup).
+Both x86 and x64 registrations and DLL hashes matched before and after.
+Only the x64 client ran. The session was elevated, so standard-user access
+remains untested.
+
+| Route | StepAPI 0 | StepAPI 1 |
+| --- | --- | --- |
+| Direct driver W | 48/48 | 48/48 |
+| Manager W | 48/48 | 48/48 |
+| Manager ANSI without suffix | 48/48 | 48/48 |
+| Manager explicit A | 48/48 | 48/48 |
+
+The [native control for WineHQ #61162](https://bugs.winehq.org/show_bug.cgi?id=61162#c1)
+matched the expected arguments and projected rows on all 384
+calls. All 48 child groups completed cleanup. The six explicit A exports
+returned the expected rows even for the inputs that stopped the
+[Wine controls](DIAGNOSTIC-ACCEPTANCE.md#explicit-a-without-null-arguments).
+The comparison selected each entry point by name using ctypes.
+
+The separate [seven probe checks](#alpha6-native-issue-attachments)
+passed with pyodbc 5.5.0 and manager `03.81.22621.0000`. All four
+diagnostic ZIPs passed integrity and content checks, including the
+expected revision mismatch. Each primary key control returned only `id`.
 
 ## Alpha.6 native issue attachments
 
