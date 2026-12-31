@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import prepare_windows_pair as prepare
+import test_windows_international as international
 import transition_windows as t
 import windows_pair as pair
 import windows_station as station
@@ -165,6 +166,42 @@ class ReleaseTests(unittest.TestCase):
             reject('extra', 'inventory')
             self.assertEqual(run.call_count, 4)
 
+    def test_international_kit_inventory(self):
+        with redirect_stdout(StringIO()):
+            international.verify_files(self.plan['tests'], self.here)
+        (self.here / 'x86/identifiers.exe').write_bytes(b'changed')
+        with self.assertRaisesRegex(RuntimeError, 'Changed x86/identifiers.exe'):
+            international.verify_files(self.plan['tests'], self.here)
+        index = self.here / pair.SUMS
+        index.write_text(index.read_text().replace('x86/identifiers.exe', 'x86/unlisted.exe'))
+        with self.assertRaisesRegex(RuntimeError, 'Invalid .*x86/unlisted.exe'):
+            international.verify_files(pair.digest(index), self.here)
+
+    def test_resume_plan(self):
+        path = self.here / pair.PLAN
+        for revision in ('invalid', self.plan['candidate']['commit'], '3' * 40):
+            path.write_bytes(pair.encode(dict(self.plan, schema=2, test_commit=revision)))
+            if revision != '3' * 40:
+                with self.assertRaisesRegex(ValueError, 'test revision'):
+                    pair.verify(self.here, pair.digest(path))
+                continue
+            plan, _ = pair.verify(self.here, pair.digest(path))
+            for action in ('verify', 'check', 'resume-international', 'identifier-control',
+                           'metadata', '_intl', '_ui', '_memory', '_file', '_step'):
+                pair.check_action(plan, action)
+            for action in ('cycle', 'upgrade', 'rollback', 'capture', 'derive', 'altium', 'unknown'):
+                with self.assertRaisesRegex(ValueError, 'Resume kit only'):
+                    pair.check_action(plan, action)
+            binary(self.here / 'x86/identifiers.exe', 'x64')
+            index = self.here / pair.SUMS
+            index.write_text(''.join(
+                f'{pair.digest(self.here / name)}  {name}\n'
+                for name in (line.split('  ')[1] for line in index.read_text().splitlines())
+            ))
+            path.write_bytes(pair.encode(dict(plan, tests=pair.digest(index))))
+            with self.assertRaisesRegex(ValueError, 'Expected x86'):
+                pair.verify(self.here, pair.digest(path))
+
     def test_identifiers_for_installed_versions(self):
         files = pair.index(self.here, pair.SUMS, self.plan['tests'])
         root = self.trials[0]
@@ -174,6 +211,9 @@ class ReleaseTests(unittest.TestCase):
                 redirect_stdout(StringIO()):
             station.identifiers(root, self.base, root, files)
             self.assertEqual([c.args[0][-1] for c in probe.call_args_list], ['baseline'] * 6)
+            probe.reset_mock()
+            station.identifiers(root, self.base, root, files, control=True)
+            self.assertEqual([c.args[0][-2] for c in probe.call_args_list], ['managerPair'] * 2)
             t.LABEL[root] = '0.14.0-alpha.1'
             probe.reset_mock()
             probe.side_effect = [False] + [True]*5
@@ -453,6 +493,11 @@ class PairTests(unittest.TestCase):
                 self.assertEqual('WARNING Administrator' in output.getvalue(), admin)
 
     def test_live_clients_without_wizards(self):
+        if self.plan['schema'] == 2:
+            for action in t.LIVE_CLIENTS:
+                with self.assertRaisesRegex(ValueError, 'Resume kit only'):
+                    self.replay(True, self.new, action)
+            return
         original = sys.argv
         for action, (script, *args) in t.LIVE_CLIENTS.items():
             with self.subTest(action=action), patch('runpy.run_path') as run:
@@ -477,6 +522,14 @@ class PairTests(unittest.TestCase):
             self.replay(admin, self.new, 'resume-international', 'dll')
 
     def test_transition(self):
+        if self.plan['schema'] == 2:
+            for admin in (False, True):
+                for action in ('cycle', 'upgrade', 'rollback'):
+                    with self.assertRaisesRegex(ValueError, 'Resume kit only'):
+                        self.replay(admin, self.new, action)
+                for fault in ('missing', 'extra', 'mask', 'dll', 'uninstall'):
+                    self.replay(admin, self.new, 'resume-international', fault)
+            return
         for admin in (False, True):
             for start in (self.old, self.new, None):
                 for action in ('upgrade', 'rollback', 'cycle'):

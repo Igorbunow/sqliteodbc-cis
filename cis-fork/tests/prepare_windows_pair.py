@@ -57,14 +57,14 @@ def manifest(folder):
 
 
 def stage_tests(tests, ui, fixtures, commit):
-    """Use only files from the candidate checkout. Compile fresh x86 and x64 clients."""
+    """Use only files from the specified checkout. Compile fresh x86 and x64 clients."""
 
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
 
     pair.require(
         git('rev-parse', 'HEAD') == commit and not git('status', '--porcelain', '--untracked-files=no'),
-        'Use a clean checkout at the candidate commit',
+        'Use a clean checkout at the requested test commit',
     )
     return compile_suite(tests, ui, fixtures)
 
@@ -96,7 +96,12 @@ def compile_suite(tests, ui, fixtures):
             ('windows_installed.c', ['-municode', '-lodbc32'], ui / f'installed-{arch}.exe'),
         ):
             subprocess.run([*cc, name, *flags, '-o', out], cwd=ROOT / 'cis-fork/tests', check=True)
-    return manifest(tests), manifest(ui)
+    # Run the nested suite's own inventory check before handing off a kit.
+    from test_windows_international import verify_files
+
+    pin = manifest(tests)
+    verify_files(pin, tests)
+    return pin, manifest(ui)
 
 
 def release_input(folder, receipt, work):
@@ -194,8 +199,59 @@ def stage_pair(args, previous, old, candidate, new):
     print('Transition SHA256', pin)
 
 
+def resume(source, pin, output):
+    """Rebuild only the tests in a fresh tree. Keep the original station and logs intact.
+
+    Use a clean, signed test revision descended from the pinned candidate.
+    Transfer the new tree as a unit and check both printed digests independently.
+    In tests/cis-<driver> run windows_pair.py check, resume-international and
+    identifier-control separately. Use -I -B and the new plan digest every time.
+    """
+    plan, _ = pair.verify(source, pin)
+    pair.require(plan['schema'] == 1, 'Start with the original transition plan')
+    candidate = plan['candidate']['commit']
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    for commit in (candidate, revision):
+        subprocess.run(['git', 'verify-commit', commit], cwd=ROOT, check=True)
+    subprocess.run(['git', 'merge-base', '--is-ancestor', candidate, revision], cwd=ROOT, check=True)
+    paths = subprocess.check_output(
+        ['git', 'diff', '--no-renames', '--name-only', '-z', candidate, revision], cwd=ROOT, text=True
+    ).strip('\0').split('\0')
+    pair.require(
+        any(p.startswith('cis-fork/tests/') for p in paths)
+        and all(p.startswith('cis-fork/tests/') or p.endswith('.md') for p in paths),
+        'Resume requires test-only changes and optional documentation',
+    )
+    output.mkdir()
+    for item in (plan['previous'], plan['candidate']):
+        package = source.parents[1] / 'packs' / pair.tag(item)
+        target = output / 'packs' / package.name
+        copy_inputs(package, target, 'SHA256SUMS', item['manifest'])
+        if 'receipt' in item:
+            shutil.copyfile(package / pair.RECEIPT, target / pair.RECEIPT)
+    data = output / 'acceptance' / source.name
+    copy_inputs(source.parents[1] / 'acceptance' / source.name, data, pair.FIXTURES, plan['fixtures'])
+    tests = output / 'tests' / source.name
+    ui = tests.parent / ('ui-icu-' + candidate[:7])
+    suite, dialogs = stage_tests(tests, ui, data, revision)
+    plan.update(schema=2, test_commit=revision, tests=suite, ui=dialogs)
+    (tests / pair.PLAN).write_bytes(pair.encode(plan))
+    digest = pair.digest(tests / pair.PLAN)
+    pair.verify(tests, digest)
+    print('Resume only. Driver', candidate, 'tests', revision)
+    print('Launcher SHA256', pair.digest(tests / 'windows_pair.py'))
+    print('Transition SHA256', digest)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['resume']:
+        parser.add_argument('original', type=Path, help='Original verified tests/cis-COMMIT directory')
+        parser.add_argument('pin', help='Trusted SHA-256 of the original transition.json')
+        parser.add_argument('output', type=Path, help='New, separate resume-only tree')
+        args = parser.parse_args(sys.argv[2:])
+        resume(args.original.absolute(), args.pin, args.output.absolute())
+        sys.exit(0)
     if sys.argv[1:2] == ['verify-release']:
         parser.add_argument('directory', type=Path, help='Complete download with sibling DIR.publ')
         parser.add_argument('receipt_sha256', help='Trusted digest of DIR.publ')
@@ -206,7 +262,8 @@ if __name__ == '__main__':
             print('PASS release', record['version'], record['commit'])
             print(record['installer'], record['installer_sha256'])
         sys.exit(0)
-    parser.epilog = 'To check a release before trial installation, use verify-release DIR RECEIPT_SHA256.'
+    parser.epilog = ('Use verify-release DIR RECEIPT_SHA256 before trial installation. '
+                     'To rebuild only the tests use resume ORIGINAL_TESTS_DIR TRANSITION_SHA256 NEW_DIR.')
     for role in ('previous', 'candidate'):
         parser.add_argument('--' + role, required=True, type=Path, help='Local package or complete release download')
         pins = parser.add_mutually_exclusive_group(required=True)

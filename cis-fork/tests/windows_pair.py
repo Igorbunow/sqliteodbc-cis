@@ -230,10 +230,16 @@ def verify(here, pin):
     data = read(here / PLAN)
     require(valid_hash(pin) and hashlib.sha256(data).hexdigest() == pin, 'Wrong transition digest')
     plan = json.loads(data)
+    fields = {'schema', 'profile', 'previous', 'candidate', 'tests', 'ui', 'fixtures'}
+    if plan.get('schema') == 2:
+        fields.add('test_commit')
+        revision = plan.get('test_commit')
+        require(isinstance(revision, str) and re.fullmatch('[0-9a-f]{40}', revision)
+                and revision != plan['candidate']['commit'], 'Invalid resume test revision')
     require(
         data == encode(plan)
-        and set(plan) == {'schema', 'profile', 'previous', 'candidate', 'tests', 'ui', 'fixtures'}
-        and plan['schema'] == 1
+        and set(plan) == fields
+        and plan['schema'] in (1, 2)
         and plan['profile'] == PROFILE,
         'Unsupported plan or component selection',
     )
@@ -263,6 +269,10 @@ def verify(here, pin):
     ui_files = index(ui, SUMS, plan['ui'])
     check_modules(ui, ui_files)
     for arch in PROFILE['architectures']:
+        if plan['schema'] == 2 or any(key.endswith('/identifiers.exe') for key in files):
+            name = f'{arch}/identifiers.exe'
+            require(name in files, f'Missing client {name}')
+            check_pe(here / name, arch)
         for folder, entries, name in [
             (here, files, f'{arch}/win32-abi.exe'),
             (here, files, f'{arch}/version.exe'),
@@ -273,12 +283,20 @@ def verify(here, pin):
     return plan, files
 
 
+def check_action(plan, action):
+    if plan['schema'] == 2:
+        require(action in ('verify', 'check', 'resume-international', 'identifier-control',
+                           'metadata', '_intl', '_ui', '_memory', '_file', '_step'),
+                'Resume kit only. No install, removal or live CAD actions are allowed.')
+
+
 def main():
     if len(sys.argv) != 3 or not sys.flags.isolated or not sys.dont_write_bytecode:
         sys.exit('Use Python with -I -B windows_pair.py ACTION TRANSITION-SHA256')
     action, pin = sys.argv[1:]
     try:
         plan, files = verify(HERE, pin)
+        check_action(plan, action)
     except Exception as exc:
         print('STOP before setup. Check both packages and the trusted digest.', exc, file=sys.stderr)
         if getattr(exc, 'winerror', None) in (32, 33, 170, 1224):

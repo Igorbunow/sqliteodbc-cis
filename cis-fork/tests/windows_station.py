@@ -102,7 +102,7 @@ def compare(t, root, log, package):
     return issues
 
 
-def identifiers(root, log, package, files):
+def identifiers(root, log, package, files, control=False):
     """Compare installed binaries without touching the upgrade or recovery state."""
     t.state(root, package)
     # Select by the actual package, including a rollback or a later pair.
@@ -113,15 +113,17 @@ def identifiers(root, log, package, files):
         dll = root / arch / t.abi.DLL
         exe = HERE / arch / 'identifiers.exe'
         check(t.digest(exe) == files[arch + '/identifiers.exe'], 'Changed identifier client')
-        for mode in ('directW', 'managerW', 'managerA'):
+        modes = ('managerPair',) if control else ('directW', 'managerW', 'managerA')
+        for mode in modes:
             label = ' '.join((t.LABEL[package], arch, mode, contract))
             print('TEST identifiers', label, flush=True)
             count = 30 if mode == 'managerA' else 48
-            if not probe([exe, dll, mode, contract], log, f'PASS identifier lengths {count} cases', 90):
+            token = 'PASS paired attributes 30 cases' if control else f'PASS identifier lengths {count} cases'
+            if not probe([exe, dll, mode, contract], log, token, 90):
                 failures.append(label)
     t.state(root, package)
     check(not failures, 'Identifier checks failed. Keep station.log for ' + ', '.join(failures))
-    print('PASS identifiers', t.LABEL[package], 'x86 and x64')
+    print('PASS paired control' if control else 'PASS identifiers', t.LABEL[package], 'x86 and x64')
 
 
 def subtest(action, log, pin, marker):
@@ -329,6 +331,11 @@ def execute(action, pin, log, plan, files):
     register(plan)
     print('Action', action, 'Windows', sys.getwindowsversion().build, 'Python', sys.version.split()[0])
     print('Pair', t.LABEL[PREV], VERSION, pin)
+    if plan['schema'] == 2:
+        pair.check_action(plan, action)
+        print('Resume only. Driver', REV, 'tests', plan['test_commit'])
+        if action != 'resume-international':
+            t.state(root, NEW)  # The resume path checks this before running any tests.
     if action in ('cycle', 'upgrade', 'rollback', 'resume-international'):
         transition(action, root, log, pin, plan, files)
         return
@@ -336,10 +343,10 @@ def execute(action, pin, log, plan, files):
         package = installed(t, root)
         print('PASS verified packages. Installed', t.LABEL.get(package, 'none'))
         return
-    if action == 'identifiers':
+    if action in ('identifiers', 'identifier-control'):
         package = installed(t, root)
         check(package is not None, 'Neither build installed')
-        identifiers(root, log, package, files)
+        identifiers(root, log, package, files, control=action == 'identifier-control')
         return
     if action == 'identity':
         package = installed(t, root)
@@ -380,8 +387,8 @@ def execute(action, pin, log, plan, files):
     elif action in ('_memory', '_file', '_step'):
         child_report(action)
     else:
-        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity, identifiers, '
-                         'diagnostic, capture, derive or altium.')
+        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity, '
+                         'identifiers, identifier-control, diagnostic, capture, derive or altium.')
 
 
 def main(action, pin, plan, files):

@@ -11,22 +11,24 @@ import traceback
 ROOT = Path(__file__).resolve().parent
 
 
-def verify_files(pin):
-    data = (ROOT / 'TEST-SHA256SUMS').read_bytes()
+def verify_files(pin, root=ROOT):
+    data = (root / 'TEST-SHA256SUMS').read_bytes()
     if sha256(data).hexdigest() != pin:
         raise RuntimeError('Test manifest mismatch')
     names = set()
     for line in data.decode('ascii').splitlines():
         digest, name = line.split('  ', 1)
-        auxiliary = name in {'FIXTURE-SHA256SUMS', 'x86/win32-abi.exe', 'x64/win32-abi.exe',
-                             'x86/version.exe', 'x64/version.exe'}
+        auxiliary = name == 'FIXTURE-SHA256SUMS' or name in {
+            f'{arch}/{tool}' for arch in ('x86', 'x64')
+            for tool in ('win32-abi.exe', 'version.exe', 'identifiers.exe')
+        }
         script = Path(name).name == name and name.endswith(('.py', '.ps1'))
         if not (auxiliary or script) or name in names:
-            raise RuntimeError('Invalid kit entry')
-        if sha256((ROOT / name).read_bytes()).hexdigest() != digest:
+            raise RuntimeError(f'Invalid or duplicate kit entry: {name!r}')
+        if sha256((root / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError(f'Changed {name}')
         names.add(name)
-    if {name for name in names if name.endswith('.py')} != {path.name for path in ROOT.glob('*.py')}:
+    if {name for name in names if name.endswith('.py')} != {path.name for path in root.glob('*.py')}:
         raise RuntimeError('Test inventory mismatch')
     print('PASS kit', pin, len(names), 'files')
 

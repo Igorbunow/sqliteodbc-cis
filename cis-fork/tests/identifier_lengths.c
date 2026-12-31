@@ -42,7 +42,8 @@ TEXT_API(BOTH)
 
 static int wide, version, step, expected_limit;
 static SQLHDBC db;
-static unsigned cases, mismatches;
+static unsigned cases, mismatches, pairs, retained;
+static int paired;
 #ifndef _WIN32
 static int allow_unix_length;
 static unsigned exceptions;
@@ -120,6 +121,24 @@ static void check_name(SQLHSTMT st, SQLUSMALLINT col, int attr, const char *want
         SQLLEN num = 0;
         SQLRETURN rc;
         memset(buf, 0xa5, sizeof(buf));
+        if (paired) {
+            /* Same statement and character capacity, W length in bytes.
+             * The separate strict managerA route never accepts this difference. */
+            SQLWCHAR wbuf[520];
+            SQLSMALLINT wlen = -1;
+            int used = cut ? cap - 1 : n;
+            CHECK(attr && !wide);
+            memset(wbuf, 0xa5, sizeof(wbuf));
+            rc = pSQLColAttributeW(st, col, attr, cap ? wbuf : NULL, cap * 2, &wlen, &num);
+            CHECK(rc == (cut ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS) && wlen == 2 * n);
+            if (cut) truncated(st);
+            if (cap) {
+                CHECK(!memcmp(wbuf, full, used * sizeof(*wbuf)) && !wbuf[used]);
+                for (size_t k = cap; k < sizeof(wbuf)/sizeof(*wbuf); ++k)
+                    CHECK(wbuf[k] == 0xa5a5);
+            }
+            ++pairs;
+        }
         if (attr) {
             rc = wide ? pSQLColAttributeW(st, col, attr, dest, cap * scale, &len, &num)
                       : pSQLColAttribute(st, col, attr, dest, cap, &len, &num);
@@ -135,8 +154,12 @@ static void check_name(SQLHSTMT st, SQLUSMALLINT col, int attr, const char *want
             expected = 2 * n;
         }
 #endif
+        if (paired && (!cap || cut) && len == 2 * n) {
+            ++retained;
+            expected = 2 * n;
+        }
         if (rc != (cut ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS) || len != expected) {
-            fprintf(stderr, "col=%u attr=%d cap=%d rc=%d len=%d expected=%d\n",
+            printf("col=%u attr=%d cap=%d rc=%d len=%d expected=%d\n",
                     col, attr, cap, rc, len, expected);
             /* Keep collecting other buffer sizes. Never accept this route. */
             ++mismatches;
@@ -228,7 +251,7 @@ static void exercise(int n, const char *suffix)
     execute(st, sql);
     for (int i = 1; i <= 2; ++i) {
         const char *want = i == 1 ? col : alias;
-        check_name(st, i, 0, want);
+        if (!paired) check_name(st, i, 0, want);
         check_name(st, i, version == 2 ? SQL_COLUMN_NAME : SQL_DESC_NAME, want);
     }
     CHECK(pSQLFetch(st) == SQL_SUCCESS);
@@ -236,7 +259,7 @@ static void exercise(int n, const char *suffix)
     read_field(st, 2, "43");
     CHECK(pSQLFetch(st) == SQL_NO_DATA);
     OK(pSQLFreeHandle(SQL_HANDLE_STMT, st));
-    for (int kind = 0; kind < 3; ++kind) catalog(kind, table, col);
+    if (!paired) for (int kind = 0; kind < 3; ++kind) catalog(kind, table, col);
     ++cases;
 }
 
@@ -246,7 +269,8 @@ int wmain(int argc, wchar_t **argv)
     CHECK(argc == 4);
     int direct = !wcscmp(argv[2], L"directW");
     wide = direct || !wcscmp(argv[2], L"managerW");
-    CHECK(wide || !wcscmp(argv[2], L"managerA"));
+    paired = !wcscmp(argv[2], L"managerPair");
+    CHECK(wide || paired || !wcscmp(argv[2], L"managerA"));
     expected_limit = !wcscmp(argv[3], L"baseline") ? 255 : 0;
     CHECK(expected_limit || !wcscmp(argv[3], L"current"));
     HMODULE module = LoadLibraryW(direct ? argv[1] : L"odbc32.dll");
@@ -257,9 +281,10 @@ int main(int argc, char **argv)
     CHECK(argc == 4 || argc == 5);
     int direct = !strcmp(argv[2], "directW");
     wide = direct || !strcmp(argv[2], "managerW");
-    CHECK(wide || !strcmp(argv[2], "managerA"));
+    paired = !strcmp(argv[2], "managerPair");
+    CHECK(wide || paired || !strcmp(argv[2], "managerA"));
     if (argc == 5) {
-        CHECK(!wide && !strcmp(argv[4], "--allow-unixodbc-ansi-length"));
+        CHECK(!wide && !paired && !strcmp(argv[4], "--allow-unixodbc-ansi-length"));
         allow_unix_length = 1;
     }
     expected_limit = !strcmp(argv[3], "baseline") ? 255 : 0;
@@ -272,6 +297,7 @@ int main(int argc, char **argv)
     CHECK(module);
     COMMON(LOAD)
     TEXT_API(LOAD_TEXT)
+    if (paired) { LOAD(SQLColAttributeW) }
     const int versions[] = {2, 3, 380};
     for (int i = 0; i < 3; ++i) for (step = 0; step <= 1; ++step) {
         SQLHENV env = SQL_NULL_HENV;
@@ -312,6 +338,13 @@ int main(int argc, char **argv)
 #ifndef _WIN32
     if (allow_unix_length) printf("unixODBC ANSI attribute length XFAIL %u\n", exceptions);
 #endif
+    if (paired) {
+        printf("Compared %u W/ANSI pairs. ANSI retained the W byte count on %u of 144 short or NULL reads.\n",
+               pairs, retained);
+        CHECK(!mismatches && pairs == 300 && (retained == 0 || retained == 144));
+        printf("PASS paired attributes %u cases. Control only, see strict managerA separately.\n", cases);
+        return 0;
+    }
     CHECK(!mismatches);
     printf("PASS identifier lengths %u cases\n", cases);
     return 0;
