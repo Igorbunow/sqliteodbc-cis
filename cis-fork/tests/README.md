@@ -557,6 +557,8 @@ controller without Office. The process handle test runs on Windows only.
 
 ## Installed Windows clients
 
+[Recorded x86 and x64 results](WINDOWS-ACCEPTANCE.md#alpha10-installed-windows-clients)
+
 Use [windows_clients.py](windows_clients.py) on a Windows x64 test PC
 with a verified combined local installation (metadata controls from
 0.13.0-alpha.8 or later), both registered clients and the original

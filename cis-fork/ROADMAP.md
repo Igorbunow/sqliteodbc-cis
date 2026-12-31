@@ -4,8 +4,8 @@
 
 ## Current scope
 
-**0.13.0 is in client qualification.** The last driver build is Alpha.8.
-Alpha.9 measured that build. Alpha.10 tests its installed x86 and x64
+**0.13.0 is in release preparation.** The last driver build is Alpha.8.
+Alpha.9 measured that build. Alpha.10 verified its installed x86 and x64
 clients. These milestones do not require a version bump. See the
 [remaining work](#remaining-work-for-0130) and the
 [release checks](#release-checks). The table below summarizes the
@@ -51,6 +51,7 @@ applications and industrial data collection, reporting and recovery.
 | Alpha.7, catalog compatibility | [Repeatable metadata checks](tests/README.md#windows-catalog-comparison) on temporary data. [Wine results](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix) cover six functions in [#61162](https://bugs.winehq.org/show_bug.cgi?id=61162#c1). | [Native Windows x64](tests/WINDOWS-ACCEPTANCE.md#alpha7-native-catalog-matrix) passed 384/384 lookups and 7/7 probe checks. Only the elevated x64 client ran on Alpha.3. Retest both ANSI routes after Wine updates. |
 | Alpha.8, metadata policy | [Metadata options](../docs/SETTINGS.md#metadata), [connection preview and network preset](../docs/WINDOWS-GUI.md#connection-string) on shared driver sources. | [Windows upgrade and metadata](tests/WINDOWS-ACCEPTANCE.md#alpha8-upgrade-and-metadata) passed 3/3 x64 routes and all 38 runtime stages. [Repeat the checks](tests/README.md#metadata-options). See the Alpha.9 Linux SMB measurements below. |
 | Alpha.9, metadata measurements | [Repeatable local and SMB comparison](tests/README.md#metadata-cache-on-linux-and-smb) using the unchanged Alpha.8 driver. | [Debian SMB results](tests/ODBC-ACCEPTANCE.md#alpha9-local-and-smb-metadata) matched the local reference. Keep Off as the default. Windows clients and concurrent writers need separate evidence. |
+| Alpha.10, installed Windows clients | [Native Windows results](tests/WINDOWS-ACCEPTANCE.md#alpha10-installed-windows-clients) on the unchanged Alpha.8 package. | Each client passed 384/384 catalog calls, 7/7 probes and 3/3 metadata routes. Both clients retained ReadOnly after the preset change. The known ANSI deviations matched case by case. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
 left a DSN list mismatch with no confirmed cause. Keep it separate from
@@ -67,17 +68,7 @@ Keep driver changes focused on confirmed regressions. Record the client
 test revision separately from the installed driver version, revision and
 hashes. Retain the following order.
 
-1. **Alpha.10, installed clients.** Run the [offline client kit](tests/README.md#installed-windows-clients)
-   on the existing Alpha.8 installation. For **each** of x64 and x86
-   check 384 catalog calls in 48 processes, seven diagnostics and key
-   checks, direct W and manager W/A metadata policies and the setup and
-   connection dialogs. Verify the Network preset preserves ReadOnly
-   after saving. Test clipboard copying with synthetic data by explicit
-   opt-in. Compare each ANSI field-length exception with the x64 reference
-   (6, 9 and 42). Report differences individually, including improvements.
-   The earlier 384/384 and 7/7 results used the x64 client on Alpha.3.
-   Keep the native Alpha.10 result pending until the logs are reviewed.
-2. **Alpha.11, release preparation.** Extend verified Windows transitions
+1. **Alpha.11, release preparation.** Extend verified Windows transitions
    and CAD launchers to release assets. The [local pair](tests/WINDOWS-TRANSITIONS.md)
    expects unsigned local builds and the historical live launcher is
    pinned to the 0.12.0 draft. Preserve those checks and validate release
@@ -86,7 +77,7 @@ hashes. Retain the following order.
    [testing release layouts](tests/test_release_assets.py) with 0.13.0 as
    the baseline. Review compatibility decisions, instructions, examples,
    minimum versions, experimental labels and [release notes](../CHANGELOG.md).
-3. **RC1, complete qualification.** Use the [release matrix](tests/README.md#test-selection).
+2. **RC1, complete qualification.** Use the [release matrix](tests/README.md#test-selection).
    Exercise the Windows upgrade, rollback and return with one temporary
    DSN and four reads of the unchanged marker. Repeat x86/x64 installation,
    CLI, GUI, recovery and all 38 x64 stages. Run all 15 Linux suites
@@ -94,7 +85,7 @@ hashes. Retain the following order.
    Distinguish native, emulated and static coverage. Review ARM64, macOS
    and legacy Windows separately. Run a full test build before a draft.
    Rebuild and requalify all targets after changes to candidate code.
-4. **Stable draft.** Verify the [version-derived layout](packaging/release-assets.py)
+3. **Stable draft.** Verify the [version-derived layout](packaging/release-assets.py)
    and provenance of all 18 expected assets. The current plan includes
    ten Linux archives, the Windows installer and ZIP, experimental XP
    installer and ZIP, experimental 98/2000 ZIP, experimental Universal 2

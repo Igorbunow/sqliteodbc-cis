@@ -7,8 +7,57 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Alpha.10 installed Windows clients
+
+**Pass on Windows x64 with both client architectures.** Run
+`20261231T062101.960777Z` used the [offline kit](README.md#installed-windows-clients)
+from `0c5f935a3d003f81ad3ed8f9e4c7e4d6947dc1a1` with `--copy`. The
+installed [Alpha.8 package](#alpha8-upgrade-and-metadata) from `e9902ed`
+remained in place. Build 22622, ACP 1251, Windows ODBC Manager
+03.81.22621.0000, SQLite 3.55.0, embedded Python 3.12.10 and pyodbc 5.5.0.
+The elevated session ran all checks. No installer ran.
+
+| Check | x64 | x86 on x64 |
+| --- | ---: | ---: |
+| Direct W, StepAPI 0 and 1 | 96/96 | 96/96 |
+| Manager W | 96/96 | 96/96 |
+| Manager ANSI, unsuffixed | 96/96 | 96/96 |
+| Manager explicit A | 96/96 | 96/96 |
+| Catalog total and child cleanup | 384/384, 48/48 | 384/384, 48/48 |
+| Probe cases including primary keys | 7/7 | 7/7 |
+| Filtered ZIPs matched JSON and summary verdict | 4/4 | 4/4 |
+| Metadata options, direct W and manager W/A | 3/3 | 3/3 |
+| Known ANSI length exceptions, basic / retry / SQLite errors | 6 / 9 / 42 | 6 / 9 / 42 |
+
+Review replayed the expected arguments and rows for every child. The
+catalog results matched across architectures. Both clients returned
+`id` for all four NULL and empty catalog/schema combinations. Both file
+modes verified Unicode, exact BIGINT, commit, update, rollback and
+cleanup. Wrong revision and invalid input deliberately exited with 1
+and 2 respectively. The revision ZIP correctly reports a failed probe.
+All three ANSI logs were byte-identical across clients and matched the
+per-case [reference](#alpha8-upgrade-and-metadata). These length
+discrepancies remain known XFAILs.
+
+Both clients passed the Custom and StrictOEMCP dialog scenarios, checked
+Unicode clipboard text against the preview and retained ReadOnly after
+saving and reopening the Network preset on a local fixture. All six
+random User DSNs had matching removal records. Both registration views
+and the 17 installed files passed verification before testing and after
+each client. The 28 transferred files matched their original checksums.
+
+- Client manifest SHA-256 `e7209bcabad59b09768f7a87710b0bb303af3cf6f5fb0e7ef74c8599d06ad4bd`
+- x64 DLL SHA-256 `6ab527c9ec528d54408fe3f6ea9b1eb8e2f1f84cf8e364409a53ba51f03a8bd4`
+- x86 DLL SHA-256 `5a907f1c61fdd17cf33b85cda764b451f166637ae5fdd5e49cca9801676e6ec4`
+
+This covers installed clients on one 64-bit Windows host. A native
+32-bit OS, non-elevated access and Windows SMB are outside this run.
+The separate Wine 11 control on ACP 1251 passed direct W (96/96 each)
+and the dialogs. Each full Wine matrix recorded 204 passes, 84 open
+and 96 incomplete calls. See the [Wine catalog comparison](DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix).
 
 ## Alpha.8 upgrade and metadata
 
