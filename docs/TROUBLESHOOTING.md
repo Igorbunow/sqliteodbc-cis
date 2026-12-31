@@ -269,7 +269,11 @@ fetches data. Reuse checks that the canceled operation added no row.
 Repeat with `--step-api` for the second mode. Add `--self-test` for
 the separate disposable file test. With `--issue-zip` the same filtered
 report is included in the [optional attachment](#prepare-an-issue-attachment).
-See the [Linux and Wine comparison](../cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#alpha2-odbc-capabilities).
+Compare [Windows](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#native-alpha2-capabilities)
+with [Linux and Wine](../cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#alpha2-odbc-capabilities).
+In the recorded Windows run, lookup 1022 returned HY095 but 1550
+was supported and cancellation worked. Check completion and reuse
+before deciding whether a client can cancel a statement.
 
 ## Prepare an issue attachment
 

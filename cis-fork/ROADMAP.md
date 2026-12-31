@@ -4,7 +4,7 @@
 
 ## Current scope
 
-**0.14.0 Alpha.2 diagnostics are in testing.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
+**0.14.0 Alpha.2 diagnostics qualified. Alpha.3 numeric checks are next.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
 the [driver comparison](AUDIT-0.13.0.md#comparison-with-current-odbc-drivers)
 and the [first reproducible discrepancy](AUDIT-0.13.0.md#identifier-length-reproduction).
 The reference is the [published 0.13.0 release](#public-verification-of-0130).
@@ -54,8 +54,8 @@ Both Windows widths confirmed the new bounds and passed the Unicode
 checks. Upgrade, rollback and return preserved the temporary DSN and
 database. The [resumed run](tests/WINDOWS-ACCEPTANCE.md#native-alpha1-resumption)
 passed all 38 runtime stages. The strict ANSI mismatch on both versions
-remains visible. Alpha.2 must show the Windows manager's 144 retained
-wide byte counts separately from diagnostic fields and Wine failures.
+remains visible. The [Alpha.2 probe](#alpha2-driver-and-manager-diagnostics)
+isolates the retained wide byte counts from diagnostic fields and Wine failures.
 
 1. Extend the [inventory](tests/test_odbc_inventory.py) or add a focused
    companion. First demonstrate the three 255 reports and successful
@@ -85,8 +85,10 @@ Use the [column name retry example](ODBC_API.md#read-a-complete-column-name).
 **Status.** The [optional capability probe](../docs/TROUBLESHOOTING.md#compare-the-manager-and-driver)
 has [Debian and Wine results](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha2-odbc-capabilities).
 It uses the existing Alpha.1 driver without a binary version change.
-[Native Windows verification](tests/WINDOWS-TRANSITIONS.md#check-capabilities-on-an-installed-candidate)
-is pending.
+[Windows x64](tests/WINDOWS-ACCEPTANCE.md#native-alpha2-capabilities)
+passed both StepAPI modes. The manager retained wide byte counts for
+short and length-only ANSI reads of both names and diagnostic messages.
+All six statement cancellations and reuse checks passed.
 
 - Extend the [local probe](tools/odbc_probe.py) with an optional
   capability report. Preserve existing invocations and JSON fields.

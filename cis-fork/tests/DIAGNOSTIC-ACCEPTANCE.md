@@ -36,9 +36,9 @@ advertised 1022 and 1550 but lacked the SQLCancelHandle export. Its
 version lookup returned HYC00. The ANSI name length-only check and
 short diagnostic field check failed. Both reports correctly returned
 exit 1 while preserving `connected=true` and the independent direct
-result. These observations do not describe native Windows. Repeat
-the [installed check](WINDOWS-TRANSITIONS.md#check-capabilities-on-an-installed-candidate)
-there before qualifying the Windows capability probe.
+result. These observations do not describe native Windows. The
+[native Windows run](WINDOWS-ACCEPTANCE.md#native-alpha2-capabilities)
+confirmed cancellation through its manager in both modes.
 
 ## Linux 0.14.0 Alpha.1 identifiers
 

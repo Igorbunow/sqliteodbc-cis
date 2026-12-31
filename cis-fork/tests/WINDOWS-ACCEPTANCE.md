@@ -7,9 +7,45 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.1 Windows](#native-alpha1-identifiers) · [Wine](#windows-0140-alpha1-staging) · [0.13.0 draft](#windows-0130-draft-acceptance) · [Capture and Altium](#live-cad-on-the-0130-draft) ·
+[Alpha.2 diagnostics](#native-alpha2-capabilities) · [Alpha.1 Windows](#native-alpha1-identifiers) · [Wine](#windows-0140-alpha1-staging) · [0.13.0 draft](#windows-0130-draft-acceptance) · [Capture and Altium](#live-cad-on-the-0130-draft) ·
 [GitHub RC1](#rc1-github-binaries-on-windows) · [Native RC1](#native-windows-0130-rc1) · [RC1 local qualification](#windows-0130-rc1-local-qualification) · [Alpha.11 release rehearsal](#alpha11-release-rehearsal) · [Alpha.10 x86 and x64](#alpha10-installed-windows-clients) · [Alpha.8 upgrade and metadata](#alpha8-upgrade-and-metadata) · [Alpha.7 catalogs](#alpha7-native-catalog-matrix) · [Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Native Alpha.2 capabilities
+
+**31 December 2026.** The [installed check](WINDOWS-TRANSITIONS.md#check-capabilities-on-an-installed-candidate)
+and both StepAPI modes passed on Windows build 22622, manager
+`03.81.22621.0000`, x64 Python 3.14.11 and pyodbc 5.5.0. The elevated
+session retained the [Alpha.1 installation](#windows-0140-alpha1-staging).
+The x86 and x64 DLL hashes, both registry views and 17 installed files
+matched. The capability calls ran in x64 processes only.
+
+- Driver `c2f6e4f1176a0a36295441d3d9e7485bc77392ec`, tests `4c6709edbfac1e126531ff22a055aa00c58c7dbc`.
+- Transition SHA-256 `842609043ecb56a06c5b88addf1e80aae32a77b1af1e3b5b0fd6fb7a889ae81a`.
+- Four logs matched this pair. Both child reports matched the parent
+  and reproduced the same measurements with StepAPI off and on.
+
+| Route | SQLColAttribute name, bytes | SQLGetDiagField message, bytes | SQLGetFunctions 1022 / bitmap |
+| --- | --- | --- | --- |
+| Direct W | 24 / 24 / 24 | 76 / 76 / 76 | Supported / set |
+| Manager W | 24 / 24 / 24 | 76 / 76 / 76 | HY095 / clear |
+| Manager ANSI | 24 / 24 / 12 | 76 / 76 / 38 | HY095 / clear |
+
+The three counts are length-only, short buffer and full buffer.
+Both ANSI probes retained the W byte count on the first two calls.
+The short prefixes and terminators were correct. Full reads returned
+the expected text and length. The report flags both cases as
+`wide_length`. This reproduces the [identifier control](#native-alpha1-resumption)
+and separates it from the diagnostic field result.
+
+All six connections matched the revision and returned zero (unknown)
+for table, column and identifier limits. All routes reported support
+for ID 1550 individually and in the bitmap. Despite HY095 for 1022
+through the manager, SQLCancelHandle canceled the statement on every
+route. HY008 was followed by successful reuse of the same handle and
+zero inserted rows. Connection cancellation was not tested.
+Compare the [Linux and Wine results](DIAGNOSTIC-ACCEPTANCE.md#alpha2-odbc-capabilities)
+before applying these observations to another manager.
 
 ## Windows 0.14.0 Alpha.1 staging
 
