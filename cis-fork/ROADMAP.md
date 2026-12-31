@@ -4,7 +4,7 @@
 
 ## Current scope
 
-**0.14.0 Alpha.1 is in testing.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
+**0.14.0 Alpha.1 qualification recorded.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
 the [driver comparison](AUDIT-0.13.0.md#comparison-with-current-odbc-drivers)
 and the [first reproducible discrepancy](AUDIT-0.13.0.md#identifier-length-reproduction).
 The reference is the [published 0.13.0 release](#public-verification-of-0130).
@@ -52,8 +52,10 @@ change and private unixODBC cis6 are implemented. See the
 and [native Windows results](tests/WINDOWS-ACCEPTANCE.md#native-alpha1-identifiers).
 Both Windows widths confirmed the new bounds and passed the Unicode
 checks. Upgrade, rollback and return preserved the temporary DSN and
-database. Keep the ANSI length discrepancy open on both versions.
-The full regression needs to resume at the international suite.
+database. The [resumed run](tests/WINDOWS-ACCEPTANCE.md#native-alpha1-resumption)
+passed all 38 runtime stages. The strict ANSI mismatch on both versions
+remains visible. Alpha.2 must show the Windows manager's 144 retained
+wide byte counts separately from diagnostic fields and Wine failures.
 
 1. Extend the [inventory](tests/test_odbc_inventory.py) or add a focused
    companion. First demonstrate the three 255 reports and successful

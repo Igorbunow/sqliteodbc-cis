@@ -76,8 +76,36 @@ runs, and all three metadata routes passed.
 at `Invalid kit entry` before exercising the driver. Its file list
 omitted the new `x64/identifiers.exe` and `x86/identifiers.exe` probes.
 The first rejection was reproduced offline with the verified kit.
-Resume the remaining regression without another installation. Standard
-user access was not assessed. [Live CAD is scheduled after Alpha.5](../ROADMAP.md#application-checks-after-alpha5).
+The [separate resumption](#native-alpha1-resumption) below completed
+the remaining checks. The original log and failure stand.
+
+### Native Alpha.1 resumption
+
+**31 December 2026.** The same Windows station, elevated session and
+installed Alpha.1 binaries were used. The [resume-only kit](WINDOWS-TRANSITIONS.md#resume-with-a-corrected-test-suite)
+verified driver commit `c2f6e4f1176a0a36295441d3d9e7485bc77392ec` and
+test commit `48457021c5ad8c159d22e704f3aa51c028d1c4a7`. Its plan SHA-256
+was `bd848c119e0691d30315f9ad717f03010d2253ca89e4f91728813f1eaa0db3e9`.
+All 85 test files passed the international inventory check. The three
+commands completed without setup or removal.
+
+| Check | Observed |
+| --- | --- |
+| `check` | Both installed driver hashes matched. All five components and both registry views were intact. |
+| `resume-international` | Direct W, manager W and manager ANSI passed 70 samples and 33 comparison pairs each with StepAPI off and on. The installed x86 and x64 A/W probes and both DBC converters passed. |
+| x64 runtime | All 38 stages passed, including 42 recovery scenarios, 1,728 deferred transfers and incremental BLOB reads and writes. The documented ANSI diagnostic-field exceptions remained 6, 9 and 42 in the respective suites. |
+| UI and tools | The language setting was restored. Enlarged scale passed. Both CLI widths passed. The memory and both file reports matched the installed revision. Both file tests confirmed exact integers and cleanup. |
+| `identifier-control` | Each architecture compared 300 W/ANSI pairs. All 144 short or length-only ANSI reads retained the W byte count. Prefixes, terminators, guard bytes, 01004 on short reads and full reads passed. |
+
+The paired test compares SQLColAttributeW and SQLColAttribute on the
+same statement with the same capacity in characters. Its result explains
+the [strict failure](#native-alpha1-identifiers) without treating the
+ANSI byte count as correct. The Debian system manager reproduced 144/144,
+private cis6 returned 0/144 and Wine failed the paired control with
+other mismatches. These are separate from SQLGetDiagField results.
+
+Standard-user operation and fallback on an unsupported Windows display
+language remain unverified. [Live CAD is scheduled after Alpha.5](../ROADMAP.md#application-checks-after-alpha5).
 
 ## Windows 0.13.0 draft acceptance
 

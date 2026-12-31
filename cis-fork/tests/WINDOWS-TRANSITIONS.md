@@ -15,6 +15,7 @@ across three changes. A full run ends on the candidate.
 | Check a release before trial setup | [Signed release inputs](#signed-release-inputs) |
 | Run Capture or Altium after setup | [Live CAD checks](#live-cad-checks) |
 | Prepare another pair on Debian | [Prepare the inputs](#prepare-the-inputs) |
+| Continue with a signed test correction | [Resume-only kit](#resume-with-a-corrected-test-suite) |
 | Recover from an interrupted run | [Recovery](#recovery) |
 
 The generator is available from 0.13.0-alpha.3. The previous package can
@@ -292,6 +293,47 @@ from the candidate suite on each installed DLL. Keep both timestamped
 Verify each direct W, manager W and manager ANSI result separately.
 Keep a strict failure even if the lengths agree with the
 [known Windows ANSI pattern](WINDOWS-ACCEPTANCE.md#native-alpha1-identifiers).
+
+## Resume with a corrected test suite
+
+Use this procedure only if the installation transitions and temporary
+DSN checks completed, the verified candidate remains installed and the
+failure is in the test suite. Keep the first logs. For other interruptions
+see [recovery](#recovery). This uses the `resume` subcommand introduced
+during 0.14.0 Alpha.1. Check `prepare_windows_pair.py resume --help` first.
+
+On Debian, start from a clean signed test commit descended from the
+signed candidate with only test and Markdown changes. Use the original
+verified tree including both packages. Set `original` to its
+`tests/cis-<driver revision>` directory, `pin` to the independently trusted
+original plan SHA-256 and `output` to a new directory outside that tree.
+
+~~~sh
+python3 -B cis-fork/tests/prepare_windows_pair.py resume "$original" "$pin" "$output"
+~~~
+
+The generator checks the two commits and previous plan, copies the
+verified inputs, recompiles the tests and checks the nested file list.
+Repeat the [offline replay](#offline-tests) with the new tree and new
+plan digest. Transfer this tree separately and provide both new digests
+through a trusted channel. Never overwrite the original kit.
+
+On Windows, compare the launcher hash as in [the station instructions](#on-the-windows-station).
+In the new `tests\cis-<driver revision>` directory use the new digest
+in `$pin`. Run each command separately. Stop on a failed check.
+
+~~~powershell
+py -3-64 -I -B -X utf8 .\windows_pair.py check $pin
+py -3-64 -I -B -X utf8 .\windows_pair.py resume-international $pin
+py -3-64 -I -B -X utf8 .\windows_pair.py identifier-control $pin
+~~~
+
+The restricted plan accepts neither installer actions nor live CAD.
+Keep the new timestamped logs beside the test launcher. The last command
+isolates the ANSI length issue. A consistent count of 144 identifies the
+[observed Windows behavior](WINDOWS-ACCEPTANCE.md#native-alpha1-resumption).
+Zero means that the 144 lengths were correct. A partial pattern or a
+different error fails this control. Preserve the earlier strict result.
 
 ## Live CAD checks
 
