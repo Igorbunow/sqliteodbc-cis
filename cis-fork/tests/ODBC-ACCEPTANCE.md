@@ -4,9 +4,53 @@
 
 **Historical evidence.** Identifiers, paths, tool versions and commands below describe the recorded runs. For a new run use the [test selection guide](README.md#test-selection) and the package under test.
 
+[Local and SMB metadata](#alpha9-local-and-smb-metadata) ·
 [Baseline](#030-baseline-audit) · [Interface inventory](#interface-inventory) ·
 [Client checks](#alpha356-manager-and-client-checks) · [Known limits](#remaining-work) ·
 [Earlier priorities](#historical-priorities) · [Async](#asynchronous-connections--alpha348)
+
+## Alpha.9 local and SMB metadata
+
+**All listings matched.** This test milestone reused the signed Alpha.8
+source `e9902ed` and the existing Linux amd64 glibc package with SQLite
+3.55.0. Driver SHA-256 was
+`35eaa7c2d5d284c32ddb6076d8bf4c43800104030558fd3c8ec8ca30334f21dd`.
+[Repeat the comparison](README.md#metadata-cache-on-linux-and-smb) on
+Debian 13 with system unixODBC 2.3.12 and bundled 2.3.12-cis5 in separate
+processes. Python SQLite 3.46.1 created each fixture on Btrfs. The CIFS
+client used SMB 3.1.1 with `cache=strict`. Only the temporary copy went
+to the share.
+
+Each row gives milliseconds for a complete `SQLTablesW` and `SQLColumnsW`
+pair, using the median of eight round medians. Each round included seven
+timed pairs per mode after warm-up. Wins count rounds in which Auto had
+the lower median. Connection setup and tracing were outside the timings.
+
+| Manager | Visible tables | Storage | Off (ms) | Auto (ms) | Auto wins |
+| --- | ---: | --- | ---: | ---: | ---: |
+| System | 16 | Btrfs | 2.440 | 2.237 | 6/8 |
+| System | 16 | SMB | 2.399 | 2.277 | 4/8 |
+| System | 80 | Btrfs | 10.938 | 9.888 | 6/8 |
+| System | 80 | SMB | 11.051 | 9.959 | 7/8 |
+| Bundled | 16 | Btrfs | 2.503 | 2.085 | 8/8 |
+| Bundled | 16 | SMB | 2.627 | 2.434 | 6/8 |
+| Bundled | 80 | Btrfs | 12.564 | 11.540 | 5/8 |
+| Bundled | 80 | SMB | 11.439 | 10.848 | 5/8 |
+
+All 896 timed pairs returned the expected metadata. Each fixture exposed
+24 or 120 columns. Internal FTS5 tables and planner statistics stayed
+hidden. Both file hashes were unchanged in each run. Every separate
+six-call trace showed six classifications with Off and two with Auto,
+including reclassification after application SQL. The existing
+[metadata regression](README.md#metadata-options) also passed direct W
+and both manager routes with each manager configuration.
+
+The four SMB medians fell by about 5–10% with Auto. The small system
+manager case split the rounds evenly. Keep `Off` as the default and
+measure a representative workload before opting in. These results cover
+one Linux client browsing warm synthetic catalogs, without simultaneous
+writers. They establish neither a network traffic reduction nor locking
+safety, cold-start performance or Windows SMB behavior.
 
 ## Alpha.8 metadata options
 

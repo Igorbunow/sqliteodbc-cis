@@ -146,6 +146,8 @@ attachments, access rules or active transactions. Older SQLite builds
 (before 3.39), dynamic loading, oversized lists or failed checks fall back
 to ordinary classification. Rows, SQL, privileges and write decisions are
 never cached. Test using the [metadata checks](../cis-fork/tests/README.md#metadata-options).
+On Linux, [compare Off and Auto locally or over SMB](../cis-fork/tests/README.md#metadata-cache-on-linux-and-smb)
+with disposable catalogs before changing a working DSN.
 
 ## Advanced
 

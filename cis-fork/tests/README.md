@@ -25,6 +25,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | Build identification | [Linux results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows procedure](WINDOWS-ACCEPTANCE.md#windows-0130-alpha1-driver-identity) |
 | Independent ODBC driver and Wine regression | [Reproduce allocation, compare modules and check DuckDB](wine-ard/README.md) and [review the results](WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks) |
 | [Desktop Excel shutdown](#desktop-excel-shutdown) | Separate workbook and COM cleanup from process exit and check the imported Unicode cells. |
+| [Local and SMB metadata](#metadata-cache-on-linux-and-smb) | Measure repeated catalog scans on disposable databases with the cache off and on. |
 | [Metadata settings](#metadata-options) | Check catalog visibility, cache reuse, schema refresh and DSN replay on temporary data. |
 | Windows catalog metadata | [Compare six functions](#windows-catalog-comparison) and [review Wine results](DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix) |
 | Windows manager vs direct DLL | [Run isolated comparisons](#windows-manager-comparison) and [review the results](WINDOWS-ACCEPTANCE.md#alpha4-manager-comparison) |
@@ -95,6 +96,55 @@ with Off and two with Auto. Windows checks the saved options and both
 previews without touching the clipboard. The verified Windows pair includes
 `metadata` for a repeat after installation. The standard international
 checks visit the dialogs.
+
+## Metadata cache on Linux and SMB
+
+Use [test_metadata_cache.py](test_metadata_cache.py) to compare repeated
+catalog browsing with `MetadataCache=Off` and `Auto`. The only database
+input is a new synthetic fixture. Start with the local test.
+
+1. Use Linux, Python 3 with SQLite 3.37 or later and FTS5, `findmnt`
+   (util-linux), unixODBC and a packaged driver with the
+   [metadata controls](../../docs/SETTINGS.md#metadata) and tracing
+   (0.13.0-alpha.8 or later). Run from the checkout root. Set `DRIVER`
+   to the absolute path of the unpacked driver library and `LOCAL` to
+   an existing writable directory on a local disk.
+2. Check the reference and trace counts without network access.
+
+   ~~~sh
+   python3 -B cis-fork/tests/test_metadata_cache.py --library "$DRIVER" --local-root "$LOCAL"
+   ~~~
+
+3. For a network comparison set `SMB` to an existing writable **directory**
+   on a Linux CIFS or SMB3 mount reserved for testing. Do not point it at
+   a database. The script checks the mount type, creates a unique directory,
+   copies the closed fixture there, then removes its own copy and directory.
+   The traces stay local. No mount, credentials or DSN are configured.
+   Run both commands with `--groups 8` and again with `--groups 40`.
+
+   ~~~sh
+   env -u LD_LIBRARY_PATH python3 -B cis-fork/tests/test_metadata_cache.py --library "$DRIVER" --local-root "$LOCAL" --smb-root "$SMB" --groups 8 --rounds 8 --repeats 7
+   LD_LIBRARY_PATH="$(dirname "$DRIVER")" python3 -B cis-fork/tests/test_metadata_cache.py --library "$DRIVER" --local-root "$LOCAL" --smb-root "$SMB" --groups 8 --rounds 8 --repeats 7
+   ~~~
+
+Each group adds one ordinary table, one FTS5 table and five internal
+tables. Expect two visible tables and three visible columns per group.
+The driver opens the files with `ReadOnly=1` and `NoCreat=1`. Filtered
+visibility and Prepare refresh stay fixed. All fields and row order
+must match the local Off results. The script also checks the file hashes.
+
+One scan pair fetches all rows from `SQLTablesW` and `SQLColumnsW`.
+A separate traced run checks three pairs with `SELECT 1` before the last
+pair. Expect six internal `table_list` classifications with Off and two
+with Auto. These counts do not measure SMB requests.
+
+Timed rounds alternate which mode goes first. Each mode opens a fresh
+connection and warms it with one unmeasured pair. Times include statement
+setup, fetching and Python conversion. Compare the median of per-round
+medians along with the number of rounds won. A slower Auto run can still
+pass correctness. Expect `PASS metadata cache local and SMB` for the
+network run. See the [measurements and limits](ODBC-ACCEPTANCE.md#alpha9-local-and-smb-metadata)
+before changing a DSN.
 
 ## Desktop Excel shutdown
 
