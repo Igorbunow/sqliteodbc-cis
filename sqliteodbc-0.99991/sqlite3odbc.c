@@ -5564,10 +5564,41 @@ getbool(char *string)
     }
     return 0;
 }
+enum MetadataField { META_PARAM, META_REFRESH, META_OBJECTS, META_CACHE, META_COUNT };
+static const struct {
+    const char *key;
+    const char *values[2];
+} metadata_fields[META_COUNT] = {
+    { "ParameterMetadata", { "Auto", "Legacy" } },
+    { "SchemaRefresh", { "Prepare", "Legacy" } },
+    { "CatalogObjects", { "Filtered", "All" } },
+    { "MetadataCache", { "Off", "Auto" } }
+};
+
+/* As for ParameterMetadata, only an exact, case-insensitive opt-in
+ * changes behavior. Unknown and empty values use the first choice. */
 static int
-legacy_metadata(const char *value)
+metadata_choice(int field, const char *text)
 {
-    return !strcasecmp(value, "Legacy");
+    return !strcasecmp(text, metadata_fields[field].values[1]);
+}
+
+static void
+metadata_options(DBC *d, const char *const values[META_COUNT])
+{
+    d->legacy_params = metadata_choice(META_PARAM, values[META_PARAM]);
+    d->legacy_schema = metadata_choice(META_REFRESH, values[META_REFRESH]);
+    d->all_objects = metadata_choice(META_OBJECTS, values[META_OBJECTS]);
+    d->cache_metadata = metadata_choice(META_CACHE, values[META_CACHE]);
+}
+
+static void
+metadata_clear(DBC *d)
+{
+    if (d->shadow_cache) {
+        xfree(d->shadow_cache);
+        d->shadow_cache = NULL;
+    }
 }
 
 static int
@@ -7882,6 +7913,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
         setstatd(d, -1, "NoTXN disables manual commit", *d->ov3 ? "HYC00" : "S1C00");
         return SQL_ERROR;
     }
+    metadata_clear(d);
     d->poolable = 0;
     d->pool_sync = pool_sync_mode(spflag);
     d->pool_journal = journalModes[0];
@@ -12346,6 +12378,61 @@ ac_visible(DBC *d, const char *schema, const char *table, const char *privilege)
     return 1;
 }
 
+/* A bounded, per-connection copy of sorted main shadow names only.
+ * Never cache privileges, key visibility or cursor write decisions. */
+typedef struct ShadowCache {
+    int cookie, count;
+    unsigned int data_version;
+    const char *names[256];
+    char storage[8192];
+} ShadowCache;
+
+static int
+metadata_cookie(DBC *d, int *cookie, unsigned int *version)
+{
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3039000
+    sqlite3_stmt *q = NULL;
+    int ok = 0;
+    if (d->access || !d->autocommit || !sqlite3_get_autocommit(d->sqlite) ||
+        sqlite3_txn_state(d->sqlite, NULL) != SQLITE_TXN_NONE ||
+        sqlite3_db_name(d->sqlite, 2)) return 0;
+    if (sqlite3_prepare_v2(d->sqlite, "PRAGMA main.schema_version", -1, &q, NULL) == SQLITE_OK &&
+        q && sqlite3_step(q) == SQLITE_ROW && sqlite3_column_type(q, 0) == SQLITE_INTEGER) {
+        *cookie = sqlite3_column_int(q, 0);
+        ok = sqlite3_file_control(d->sqlite, "main", SQLITE_FCNTL_DATA_VERSION, version) == SQLITE_OK;
+    }
+    return sqlite3_finalize(q) == SQLITE_OK && ok;
+#else
+    return 0;
+#endif
+}
+
+static void
+remember_shadows(DBC *d, int cookie, unsigned int version, char **names, int count)
+{
+    ShadowCache *cache;
+    int i, after;
+    size_t used = 0;
+    unsigned int current;
+    if (count > (int)array_size(cache->names) || !metadata_cookie(d, &after, &current) ||
+        cookie != after || current != version) return;
+    cache = xmalloc(sizeof(*cache));
+    if (!cache) return;
+    cache->cookie = cookie;
+    cache->data_version = version;
+    cache->count = count;
+    for (i = 0; i < count; ++i) {
+        size_t len = strlen(names[i]) + 1;
+        if (len > sizeof(cache->storage) - used) {
+            xfree(cache);
+            return;
+        }
+        cache->names[i] = memcpy(cache->storage + used, names[i], len);
+        used += len;
+    }
+    d->shadow_cache = cache;
+}
+
 /* Classify a schema once per listing. The option applies to the table
  * argument only. Privilege rows can retain SELECT on an exact match. */
 static SQLRETURN
@@ -12355,7 +12442,10 @@ filter_shadows(STMT *s, const char *schema, char **rows, int *count, int width,
     DBC *d = (DBC *)s->dbc;
     char **info = NULL, **names = NULL, *sql;
     int rc, n, cols, i, kept = 0, shadows = 0;
-    int allow = exact && d->exact_shadow;
+    int cacheable = 0, cookie = 0;
+    unsigned int version = 0;
+    const void *sorted = NULL;
+    int allow = d->all_objects || (exact && d->exact_shadow);
 
     if (d->access) {
         for (i = 1; i <= *count; ++i) {
@@ -12378,6 +12468,17 @@ filter_shadows(STMT *s, const char *schema, char **rows, int *count, int width,
     }
     if (!*count || d->version < verinfo(3,37,0) || (allow && !privileges))
         return SQL_SUCCESS;
+    if (d->cache_metadata && !exact && !privileges &&
+        (!schema || !strcasecmp(schema, "main"))) {
+        cacheable = metadata_cookie(d, &cookie, &version);
+        if (cacheable && d->shadow_cache && cookie == d->shadow_cache->cookie &&
+            version == d->shadow_cache->data_version) {
+            sorted = d->shadow_cache->names;
+            shadows = d->shadow_cache->count;
+            goto filter;
+        }
+        metadata_clear(d);
+    }
     sql = shadow_query(schema ? schema : "main", exact ? rows[width + column] : NULL);
     if (!sql) return nomem(s);
     rc = sqlite3_get_table(d->sqlite, sql, &info, &n, &cols, NULL);
@@ -12396,16 +12497,19 @@ filter_shadows(STMT *s, const char *schema, char **rows, int *count, int width,
         }
         names[shadows++] = info[i * cols + 1];
     }
+    if (shadows) qsort(names, shadows, sizeof(*names), shadow_name_compare);
+    if (cacheable) remember_shadows(d, cookie, version, names, shadows);
+    sorted = names;
+filter:
     if (shadows) {
-        qsort(names, shadows, sizeof(*names), shadow_name_compare);
         for (i = 1; i <= *count; ++i) {
             char **row = rows + i * width;
-            if (row[column] && bsearch(row + column, names, shadows, sizeof(*names), shadow_name_compare)
+            if (row[column] && bsearch(row + column, sorted, shadows, sizeof(*names), shadow_name_compare)
                 && (!allow || strcmp(row[width - 2], "SELECT"))) continue;
             if (++kept != i) swap_catalog_rows(rows + kept * width, row, width);
         }
         *count = kept;
-        xfree(names);
+        if (names) xfree(names);
     }
     sqlite3_free_table(info);
     return SQL_SUCCESS;
@@ -17177,7 +17281,7 @@ key_visibility(STMT *s, const char *schema, const char *table)
     DBC *d = (DBC *)s->dbc;
     int shadow;
     if (!ac_visible(d, schema, table, NULL)) return SQL_NO_DATA;
-    shadow = d->exact_shadow ? 0 : shadow_table(d, schema, table);
+    shadow = (d->all_objects || d->exact_shadow) ? 0 : shadow_table(d, schema, table);
     if (shadow < 0) {
         setstat(s, -1, "cannot classify key table", "HY000");
         return SQL_ERROR;
@@ -18944,6 +19048,7 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
 	setstatd(d, -1, "not connected", (*d->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
+    metadata_clear(d);
     sync_transaction_state(d);
     if ((!force && d->autocommit) || !d->intrans) {
 	return SQL_SUCCESS;
@@ -23821,6 +23926,7 @@ drvfreeconnect(SQLHDBC dbc)
 	}
     }
     drvrelgpps(d);
+    metadata_clear(d);
     mf_clear_views(d);
     metrics_close(d);
     d->magic = DEAD_MAGIC;
@@ -24192,6 +24298,7 @@ reset_connection(DBC *d, SQLULEN value)
             }
             /* The connection lock excludes other DBC operations. Keep the
              * original open until the replacement is completely configured. */
+            metadata_clear(d);
             d->sqlite = fresh;
             if (configure_session(d, d->pool_sync, d->pool_journal, 1) != SQL_SUCCESS)
                 goto restore;
@@ -24776,6 +24883,29 @@ getdsnattr(char *dsn, char *attr, char *out, int outLen)
 }
 #endif
 
+/* Return only explicitly supplied fields for a named DSN. A client may
+ * reuse the completed string after the profile has been edited. */
+static void
+read_metadata(DBC *d, char *input, const char *dsn, const char **completed)
+{
+    int i;
+    const char *values[META_COUNT];
+    for (i = 0; i < META_COUNT; ++i) {
+        char text[32] = "";
+        int supplied = 0;
+#if defined(WITHOUT_DRIVERMGR) || (!defined(_WIN32) && !defined(_WIN64))
+        if (input) supplied = getdsnattr(input, (char *)metadata_fields[i].key, text, sizeof(text));
+#endif
+#ifndef WITHOUT_DRIVERMGR
+        if (!supplied && dsn && *dsn)
+            SQLGetPrivateProfileString(dsn, metadata_fields[i].key, "", text, sizeof(text), ODBC_INI);
+#endif
+        values[i] = metadata_fields[i].values[metadata_choice(i, text)];
+        if (completed) completed[i] = supplied || !dsn || !*dsn ? values[i] : NULL;
+    }
+    metadata_options(d, values);
+}
+
 /* An unavailable optional sink must never turn a successful connect
  * into a failure or redirect the report to another location. */
 static SQLRETURN
@@ -24941,7 +25071,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char trunc_ts[32] = "";
     char strict_len[32] = "";
     char legacy_time[32] = "";
-    char metadata_mode[32] = "";
+
     char multi[32] = "";
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
     char loadext[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
@@ -25023,7 +25153,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
     getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
     getdsnattr(buf, "LegacyTimeText", legacy_time, sizeof(legacy_time));
-    getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
+    read_metadata(d, buf, NULL, NULL);
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
     spflag[0] = '\0';
     getdsnattr(buf, "syncpragma", spflag, sizeof (spflag));
@@ -25096,7 +25226,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
     SQLGetPrivateProfileString(buf, "StrictDataLength", "0", strict_len, sizeof(strict_len), ODBC_INI);
     SQLGetPrivateProfileString(buf, "LegacyTimeText", "0", legacy_time, sizeof(legacy_time), ODBC_INI);
-    SQLGetPrivateProfileString(buf, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
+    read_metadata(d, NULL, buf, NULL);
     SQLGetPrivateProfileString(buf, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
     SQLGetPrivateProfileString(buf, "stepapi", "",
 			       sflag, sizeof (sflag), ODBC_INI);
@@ -25180,7 +25310,6 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->truncate_timestamp = multi_enabled(trunc_ts);
     d->strict_data_length = multi_enabled(strict_len);
     d->legacy_time_text = multi_enabled(legacy_time);
-    d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
     d->nowchar = getbool(nwflag);
     d->shortnames = getbool(snflag);
@@ -25359,6 +25488,7 @@ drvdisconnect(SQLHDBC dbc)
 	d->sqlite = NULL;
         d->intrans = d->commit_interrupted = 0;
     }
+    metadata_clear(d);
     mf_clear_views(d);
     desc_clear(d);
     SetTraceFile(d, NULL);
@@ -25424,6 +25554,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     char metrics[32] = "", metrics_dir[sizeof(buf)] = "";
     int checkvalues_supplied;
     int exact_shadow_supplied;
+    const char *completed_metadata[META_COUNT];
     int incremental_blob_supplied;
     int metrics_supplied, metrics_dir_supplied;
     char trunc_ts[32] = "";
@@ -25432,7 +25563,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     int strict_len_supplied;
     char legacy_time[32] = "";
     int legacy_time_supplied;
-    char metadata_mode[32] = "";
+
     char multi[32] = "";
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
     char tracef[SQL_MAX_MESSAGE_LENGTH], loadext[SQL_MAX_MESSAGE_LENGTH];
@@ -25527,7 +25658,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     trunc_ts_supplied = getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
     strict_len_supplied = getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
     legacy_time_supplied = getdsnattr(buf, "LegacyTimeText", legacy_time, sizeof(legacy_time));
-    getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
+    read_metadata(d, buf, dsn, completed_metadata);
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !exactdec[0])
@@ -25554,8 +25685,6 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         SQLGetPrivateProfileString(dsn, "StrictDataLength", "0", strict_len, sizeof(strict_len), ODBC_INI);
     if (dsn[0] && !legacy_time_supplied)
         SQLGetPrivateProfileString(dsn, "LegacyTimeText", "0", legacy_time, sizeof(legacy_time), ODBC_INI);
-    if (dsn[0] && !metadata_mode[0])
-        SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     if (dsn[0] && !multi[0])
         SQLGetPrivateProfileString(dsn, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
 #endif
@@ -25569,7 +25698,6 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->truncate_timestamp = multi_enabled(trunc_ts);
     d->strict_data_length = multi_enabled(strict_len);
     d->legacy_time_text = multi_enabled(legacy_time);
-    d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !sflag[0]) {
@@ -25763,7 +25891,10 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"TruncateTimestamp", trunc_ts_supplied ? (d->truncate_timestamp ? "1" : "0") : NULL},
             {"StrictDataLength", strict_len_supplied ? (d->strict_data_length ? "1" : "0") : NULL},
             {"LegacyTimeText", legacy_time_supplied ? (d->legacy_time_text ? "1" : "0") : NULL},
-            {"ParameterMetadata", d->legacy_params ? "Legacy" : "Auto"},
+            {metadata_fields[META_PARAM].key, completed_metadata[META_PARAM]},
+            {metadata_fields[META_REFRESH].key, completed_metadata[META_REFRESH]},
+            {metadata_fields[META_OBJECTS].key, completed_metadata[META_OBJECTS]},
+            {metadata_fields[META_CACHE].key, completed_metadata[META_CACHE]},
             {"Timeout", busy},
             {"QueryTimeout", timeout},
             {"SyncPragma", spflag},
@@ -31529,7 +31660,7 @@ noconn:
     errp = NULL;
     if (s->isselect == 0 && prepare_has_clause((char *)s->query, 0))
         s->isselect = 1;
-    if (!executing && prepare_reads_table(s)) {
+    if (!executing && !d->legacy_schema && prepare_reads_table(s)) {
         /* SQLite can defer noticing external DDL until sqlite3_step().
          * Step only a fixed, unqualified schema query so SQLite checks
          * attached schemas too. Do this before a new deferred BEGIN to
@@ -32634,6 +32765,9 @@ noconn:
 	return SQL_ERROR;
     }
     s->row_count_result = 0;
+    /* Any application SQL may change the schema or attachment list.
+     * Cache only across consecutive driver catalog calls. */
+    metadata_clear(d);
     if (initial) s->changed_rows = 0;
     if (s->batch_values) {
         s->paramset_count = s->paramset_nrows = 0;
@@ -33698,7 +33832,14 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_STRICT_OEMCP       42
 #define KEY_UNICODESEARCH_NFC  43
 #define KEY_LEGACY_VER         44
-#define NUMOFKEYS              45
+#define KEY_SCHEMA_REFRESH     45
+#define KEY_CATALOG_OBJECTS    46
+#define KEY_METADATA_CACHE     47
+#define NUMOFKEYS              48
+
+static const int metadata_keys[META_COUNT] = {
+    KEY_PARAM_METADATA, KEY_SCHEMA_REFRESH, KEY_CATALOG_OBJECTS, KEY_METADATA_CACHE
+};
 
 typedef struct {
     BOOL supplied;
@@ -33754,6 +33895,9 @@ static struct {
     { "StrictDataLength", KEY_STRICT_LENGTH },
     { "LegacyTimeText", KEY_LEGACY_TIME_TEXT },
     { "ParameterMetadata", KEY_PARAM_METADATA },
+    { "SchemaRefresh", KEY_SCHEMA_REFRESH },
+    { "CatalogObjects", KEY_CATALOG_OBJECTS },
+    { "MetadataCache", KEY_METADATA_CACHE },
     { "MultiStatements", KEY_MULTI_SQL },
     { "SyncPragma", KEY_SYNCP },
     { "NoTXN", KEY_NOTXN },
@@ -34202,9 +34346,14 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_LEGACY_TIME_TEXT].supplied) &&
         !WriteVerifiedOption(parent, dsn, "LegacyTimeText",
                              multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr) ? "1" : "0")) return FALSE;
-    if ((parent || setupdlg->attr[KEY_PARAM_METADATA].supplied) &&
-        !WriteVerifiedOption(parent, dsn, "ParameterMetadata",
-                             legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto")) return FALSE;
+    {
+        int field;
+        for (field = 0; field < META_COUNT; ++field) {
+            ATTR *a = &setupdlg->attr[metadata_keys[field]];
+            if ((parent || a->supplied) && !WriteVerifiedOption(parent, dsn, metadata_fields[field].key,
+                    metadata_fields[field].values[metadata_choice(field, a->attr)])) return FALSE;
+        }
+    }
     if ((parent || setupdlg->attr[KEY_MULTI_SQL].supplied) &&
         !WriteVerifiedOption(parent, dsn, "MultiStatements",
                              multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr) ? "1" : "0")) return FALSE;
@@ -34413,9 +34562,15 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_LEGACY_TIME_TEXT].supplied)
         SQLGetPrivateProfileString(dsn, "LegacyTimeText", "0", setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr,
                                    sizeof(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr), ODBC_INI);
-    if (!setupdlg->attr[KEY_PARAM_METADATA].supplied)
-        SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", setupdlg->attr[KEY_PARAM_METADATA].attr,
-                                   sizeof(setupdlg->attr[KEY_PARAM_METADATA].attr), ODBC_INI);
+    {
+        int field;
+        for (field = 0; field < META_COUNT; ++field) {
+            ATTR *a = &setupdlg->attr[metadata_keys[field]];
+            if (!a->supplied)
+                SQLGetPrivateProfileString(dsn, metadata_fields[field].key,
+                    metadata_fields[field].values[0], a->attr, sizeof(a->attr), ODBC_INI);
+        }
+    }
     if (!setupdlg->attr[KEY_MULTI_SQL].supplied)
         SQLGetPrivateProfileString(dsn, "MultiStatements", "0", setupdlg->attr[KEY_MULTI_SQL].attr,
                                    sizeof(setupdlg->attr[KEY_MULTI_SQL].attr), ODBC_INI);
@@ -34817,8 +34972,59 @@ static const struct {
     { "Standard Unicode", 0, 0, 0, 0, 0 },
     { "Legacy ANSI", 1, 0, 1, 0, 0 },
     { "OrCAD CIS", 1, 1, 1, 1, 0 },
-    { "Altium Designer (DbLib)", 0, 0, 0, 0, 1 }
+    { "Altium Designer (DbLib)", 0, 0, 0, 0, 1 },
+    { "Network database", 0, 0, 0, 0, 0 }
 };
+
+enum { PRESET_NETWORK = array_size(presets) - 1 };
+
+static const int metadata_controls[META_COUNT] = {
+    IDC_PARAM_METADATA, IDC_SCHEMA_REFRESH, IDC_CATALOG_OBJECTS, IDC_METADATA_CACHE
+};
+
+static int
+MetadataSelection(HWND dlg, int i)
+{
+    return SendDlgItemMessageW(dlg, metadata_controls[i], CB_GETCURSEL, 0, 0) == 1;
+}
+
+static void
+InitMetadata(HWND dlg, SETUPDLG *setup)
+{
+    int i, j;
+    for (i = 0; i < META_COUNT; ++i) {
+        int id = metadata_controls[i];
+        for (j = 0; j < 2; ++j)
+            SendDlgItemMessageA(dlg, id, CB_ADDSTRING, 0, (LPARAM)metadata_fields[i].values[j]);
+        SendDlgItemMessageW(dlg, id, CB_SETCURSEL,
+                            metadata_choice(i, setup->attr[metadata_keys[i]].attr), 0);
+    }
+}
+
+static void
+ReadMetadata(HWND dlg, SETUPDLG *setup)
+{
+    int i;
+    ATTR *a = &setup->attr[KEY_EXACT_SHADOW];
+    int exact = IsDlgButtonChecked(dlg, IDC_EXACT_SHADOW) == BST_CHECKED;
+    if (exact != !!multi_enabled(a->attr)) a->supplied = TRUE;
+    strcpy(a->attr, exact ? "1" : "0");
+    for (i = 0; i < META_COUNT; ++i) {
+        int selected = MetadataSelection(dlg, i);
+        a = &setup->attr[metadata_keys[i]];
+        if (selected != metadata_choice(i, a->attr)) a->supplied = TRUE;
+        strcpy(a->attr, metadata_fields[i].values[selected]);
+    }
+}
+
+static void
+ResetMetadata(HWND dlg, int network)
+{
+    int i;
+    for (i = 0; i < META_COUNT; ++i)
+        SendDlgItemMessageW(dlg, metadata_controls[i], CB_SETCURSEL, network && i == META_CACHE, 0);
+    CheckDlgButton(dlg, IDC_EXACT_SHADOW, BST_UNCHECKED);
+}
 
 static void
 InitDsnChoices(HWND dlg, SETUPDLG *setup)
@@ -34902,6 +35108,17 @@ ChoosePreset(HWND dlg, SETUPDLG *setup)
         setup->preset = 0;
         return;
     }
+    if (i == PRESET_NETWORK) {
+        if (MessageBoxW(dlg, cisText(dlg, CIS_T_NETWORK_CONFIRM), cisText(dlg, CIS_T_PREVIEW_PRESET),
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
+            SendDlgItemMessageW(dlg, IDC_PRESET, CB_SETCURSEL, setup->preset, 0);
+            return;
+        }
+        setup->preset = i;
+        CheckDlgButton(dlg, IDC_NOCREAT, BST_CHECKED);
+        ResetMetadata(dlg, 1);
+        return;
+    }
     /* All substitutions below are fixed preset names and literals. */
     _snwprintf(msg, ARRAYSIZE(msg)-1, cisText(dlg, CIS_T_PRESET_PROMPT),
              presets[i].name, presets[i].oem, presets[i].force, presets[i].ansi,
@@ -34962,7 +35179,7 @@ ReadJournal(HWND dlg, SETUPDLG *setup)
 
 /* Keep all fields alive in their original dialog so switching pages never
  * commits values, resets edit flags or changes connection-string precedence. */
-enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_FILES, PAGE_ACCESS, PAGE_SETTINGS, PAGE_ABOUT, PAGE_COMMON };
+enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_FILES, PAGE_ACCESS, PAGE_METADATA, PAGE_STRING, PAGE_SETTINGS, PAGE_ABOUT, PAGE_COMMON };
 
 static const struct {
     int id;
@@ -35014,12 +35231,23 @@ static const struct {
     { IDC_JDCONV, PAGE_ADVANCED, CIS_T_HELP_JDCONV },
     { IDC_MULTI_SQL, PAGE_ADVANCED, CIS_T_HELP_MULTI_SQL },
     { IDC_CURSOR_VALUES, PAGE_ADVANCED, CIS_T_HELP_CURSOR_VALUES },
-    { IDC_EXACT_SHADOW, PAGE_ADVANCED, CIS_T_HELP_EXACT_SHADOW },
+    { IDC_EXACT_SHADOW, PAGE_METADATA, CIS_T_HELP_EXACT_SHADOW },
     { IDC_TRUNCATE_TS, PAGE_COMPAT, CIS_T_HELP_TRUNCATE_TS },
     { IDC_STRICT_LENGTH, PAGE_COMPAT, CIS_T_HELP_STRICT_LENGTH },
     { IDC_LEGACY_TIME_TEXT, PAGE_COMPAT, CIS_T_HELP_LEGACY_TIME_TEXT },
     { IDC_EXACT_DECIMAL, PAGE_ADVANCED, CIS_T_HELP_EXACT_DECIMAL },
-    { IDC_PARAM_METADATA, PAGE_COMPAT, CIS_T_HELP_PARAM_METADATA },
+    { IDC_PARAM_METADATA_LABEL, PAGE_METADATA, CIS_T_EMPTY },
+    { IDC_PARAM_METADATA, PAGE_METADATA, CIS_T_HELP_PARAM_METADATA },
+    { IDC_SCHEMA_REFRESH_LABEL, PAGE_METADATA, CIS_T_EMPTY },
+    { IDC_SCHEMA_REFRESH, PAGE_METADATA, CIS_T_HELP_SCHEMA_REFRESH },
+    { IDC_CATALOG_OBJECTS_LABEL, PAGE_METADATA, CIS_T_EMPTY },
+    { IDC_CATALOG_OBJECTS, PAGE_METADATA, CIS_T_HELP_CATALOG_OBJECTS },
+    { IDC_METADATA_CACHE_LABEL, PAGE_METADATA, CIS_T_EMPTY },
+    { IDC_METADATA_CACHE, PAGE_METADATA, CIS_T_HELP_METADATA_CACHE },
+    { IDC_META_DEFAULTS, PAGE_METADATA, CIS_T_EMPTY },
+    { IDC_STRING_NOTE, PAGE_STRING, CIS_T_EMPTY },
+    { IDC_STRING_TEXT, PAGE_STRING, CIS_T_EMPTY },
+    { IDC_STRING_COPY, PAGE_STRING, CIS_T_EMPTY },
     { IDC_STEPAPI, PAGE_ADVANCED, CIS_T_HELP_STEPAPI },
     { IDC_NOTXN, PAGE_ADVANCED, CIS_T_HELP_NOTXN },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, CIS_T_EMPTY },
@@ -35083,6 +35311,87 @@ static const struct {
     { IDC_TEST_CONNECTION, PAGE_COMMON, CIS_T_HELP_TEST_CONNECTION }
 };
 
+/* Generate a deliberate snapshot from an allow-list, never from the
+ * connection input. A named profile must keep its database and policies.
+ * Do not expose URI query parameters, extensions, tracing or access rules. */
+static void
+ShowConnectionString(HWND dlg)
+{
+    char dsn[MAXDSNAME * 4], path[4160], text[8192];
+    WCHAR file[1040], result[8192];
+    EngineOptions empty = {0};
+    int i, n = 0;
+    static const struct { int control; const char *name; } flags[] = {
+        { IDC_NOCREAT, "NoCreat" }, { IDC_FKSUPPORT, "FKSupport" },
+        { IDC_NOWCHAR, "NoWCHAR" }, { IDC_OEMCP, "OEMCP" },
+        { IDC_STRICT_OEMCP, "StrictOEMCP" }, { IDC_LEGACY_VER, "LegacyDriverVer" },
+        { IDC_EXACT_SHADOW, "ExactShadowTables" }
+    };
+    ConnectionOption fields[2 + 1 + ARRAYSIZE(flags) + META_COUNT + 1];
+    GetDlgItemTextA(dlg, IDC_DSNAME, dsn, sizeof(dsn));
+    if (dsn[0]) {
+        if (strpbrk(dsn, "=;\r\n")) goto invalid;
+        fields[n].key = "DSN";
+        fields[n++].value = dsn;
+    } else {
+        if (GetWindowTextLengthW(GetDlgItem(dlg, IDC_DBNAME)) >= (int)ARRAYSIZE(file) ||
+            !GetDlgItemTextW(dlg, IDC_DBNAME, file, ARRAYSIZE(file)) ||
+            wcspbrk(file, L"?@\r\n=") || !_wcsnicmp(file, L"file:", 5) ||
+            !WideCharToMultiByte(CP_UTF8, 0, file, -1, path, sizeof(path), NULL, NULL)) goto invalid;
+        fields[n].key = "Driver";
+        fields[n++].value = "SQLite3 ODBC Driver (CIS fork)";
+        fields[n].key = "Database";
+        fields[n++].value = path;
+    }
+    if (IsDlgButtonChecked(dlg, IDC_MAIN_RO) || IsDlgButtonChecked(dlg, IDC_UNICODESEARCH)) {
+        fields[n].key = "ReadOnly";
+        fields[n++].value = "1";
+    }
+    for (i = 0; i < (int)ARRAYSIZE(flags); ++i) {
+        fields[n].key = flags[i].name;
+        fields[n++].value = IsDlgButtonChecked(dlg, flags[i].control) ? "1" : "0";
+    }
+    for (i = 0; i < META_COUNT; ++i) {
+        fields[n].key = metadata_fields[i].key;
+        fields[n++].value = metadata_fields[i].values[MetadataSelection(dlg, i)];
+    }
+    fields[n].key = NULL;
+    if (connection_string(text, sizeof(text), fields, 1, &empty) &&
+        MultiByteToWideChar(CP_UTF8, 0, text, -1, result, ARRAYSIZE(result)) &&
+        SetDlgItemTextW(dlg, IDC_STRING_TEXT, result)) {
+        EnableWindow(GetDlgItem(dlg, IDC_STRING_COPY), TRUE);
+        return;
+    }
+invalid:
+    SetDlgItemTextW(dlg, IDC_STRING_TEXT, cisText(dlg, CIS_T_STRING_ERROR));
+    EnableWindow(GetDlgItem(dlg, IDC_STRING_COPY), FALSE);
+}
+
+static BOOL
+CopyConnectionString(HWND dlg)
+{
+    HWND field = GetDlgItem(dlg, IDC_STRING_TEXT);
+    int length = GetWindowTextLengthW(field);
+    HGLOBAL handle;
+    WCHAR *text;
+    BOOL ok = FALSE;
+    if (length <= 0 || length >= 8192 || !IsWindowEnabled(GetDlgItem(dlg, IDC_STRING_COPY))) return FALSE;
+    handle = GlobalAlloc(GMEM_MOVEABLE, (length + 1) * sizeof(WCHAR));
+    if (!handle) return FALSE;
+    text = GlobalLock(handle);
+    if (text) {
+        ok = GetWindowTextW(field, text, length + 1) == length;
+        GlobalUnlock(handle);
+    }
+    if (ok && OpenClipboard(dlg)) {
+        ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, handle);
+        CloseClipboard();
+        if (ok) return TRUE;
+    }
+    GlobalFree(handle);
+    return FALSE;
+}
+
 static void
 ShowSettingsPage(HWND dialog)
 {
@@ -35090,8 +35399,11 @@ ShowSettingsPage(HWND dialog)
     int page = TabCtrl_GetCurSel(tabs);
     size_t i;
 
-    if (page == TabCtrl_GetItemCount(tabs) - 1) page = PAGE_ABOUT;
-    else if (page == TabCtrl_GetItemCount(tabs) - 2) page = PAGE_SETTINGS;
+    TCITEMW item = {0};
+    item.mask = TCIF_PARAM;
+    if (page < 0 || !SendMessageW(tabs, TCM_GETITEMW, page, (LPARAM)&item)) return;
+    page = (int)item.lParam;
+    if (page == PAGE_STRING) ShowConnectionString(dialog);
     cisShowLanguage(dialog, page == PAGE_SETTINGS);
     cisShowAbout(dialog, page == PAGE_ABOUT);
 
@@ -35169,7 +35481,13 @@ LocalizeControls(HWND dialog)
         { IDC_ILIKE, CIS_T_LABEL_ILIKE },
         { IDC_UNICODESEARCH, CIS_T_LABEL_UNICODESEARCH },
         { IDC_UNICODESEARCH_NFC, CIS_T_LABEL_UNICODESEARCH_NFC },
-        { IDC_PARAM_METADATA, CIS_T_LABEL_PARAM_METADATA },
+        { IDC_PARAM_METADATA_LABEL, CIS_T_LABEL_PARAM_METADATA },
+        { IDC_SCHEMA_REFRESH_LABEL, CIS_T_LABEL_SCHEMA_REFRESH },
+        { IDC_CATALOG_OBJECTS_LABEL, CIS_T_LABEL_CATALOG_OBJECTS },
+        { IDC_METADATA_CACHE_LABEL, CIS_T_LABEL_METADATA_CACHE },
+        { IDC_META_DEFAULTS, CIS_T_META_DEFAULTS },
+        { IDC_STRING_NOTE, CIS_T_STRING_NOTE },
+        { IDC_STRING_COPY, CIS_T_STRING_COPY },
         { IDC_DSN_DATABASE, CIS_T_LABEL_DSN_DATABASE },
         { IDC_ADVISORY_RO, CIS_T_LABEL_ADVISORY_RO },
         { IDC_IGNORE_CONNECTION_RO, CIS_T_LABEL_IGNORE_CONNECTION_RO },
@@ -35275,6 +35593,8 @@ static const WCHAR *SettingsTitle(HWND dialog, int page)
         CIS_T_DIAGNOSTICS,
         CIS_T_FILES,
         CIS_T_ACCESS,
+        CIS_T_METADATA,
+        CIS_T_CONNECTION_STRING,
         CIS_T_SETTINGS,
         CIS_T_ABOUT
     };
@@ -35356,7 +35676,13 @@ LocalizeSettings(HWND dialog)
     }
     TranslateChoices(dialog, IDC_CATALOGMODE, catalogs, 3);
     if (configure) {
-        TranslateChoices(dialog, IDC_PRESET, choices, 3);
+        HWND box = GetDlgItem(dialog, IDC_PRESET);
+        int selected = (int)SendMessageW(box, CB_GETCURSEL, 0, 0);
+        TranslateChoices(dialog, IDC_PRESET, choices, ARRAYSIZE(choices));
+        if (SendMessageW(box, CB_INSERTSTRING, PRESET_NETWORK,
+                         (LPARAM)cisText(dialog, CIS_T_NETWORK)) == PRESET_NETWORK)
+            SendMessageW(box, CB_DELETESTRING, PRESET_NETWORK + 1, 0);
+        SendMessageW(box, CB_SETCURSEL, selected, 0);
         TranslateChoices(dialog, IDC_JOURNAL, journals, 1);
         UpdateConnectionReadOnlyControl(dialog);
         ShowBuildVersions(dialog);
@@ -35447,6 +35773,19 @@ SettingsMessage(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
 {
     size_t i;
 
+    if (message == WM_COMMAND) {
+        int id = LOWORD(wparam);
+        if (id == IDC_META_DEFAULTS) ResetMetadata(dialog, 0);
+        if (GetDlgItem(dialog, IDC_PRESET) &&
+            (id == IDC_META_DEFAULTS || (id == IDC_EXACT_SHADOW && HIWORD(wparam) == BN_CLICKED) ||
+             ((id == IDC_PARAM_METADATA || (id >= IDC_SCHEMA_REFRESH && id <= IDC_METADATA_CACHE)) &&
+              HIWORD(wparam) == CBN_SELCHANGE))) {
+            SETUPDLG *setup = (SETUPDLG *)GetWindowLongPtr(dialog, DWLP_USER);
+            setup->preset = 0;
+            SendDlgItemMessageW(dialog, IDC_PRESET, CB_SETCURSEL, 0, 0);
+        }
+        if (id == IDC_META_DEFAULTS) return TRUE;
+    }
     if (message == WM_NOTIFY) {
         NMHDR *notice = (NMHDR *) lparam;
         if (notice->code == TTN_GETDISPINFOW) {
@@ -35466,6 +35805,10 @@ SettingsMessage(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
         LocalizeSettings(dialog);
         return TRUE;
     } else if (message == WM_COMMAND && cisAboutCommand(dialog, wparam, lparam)) {
+        return TRUE;
+    } else if (message == WM_COMMAND && LOWORD(wparam) == IDC_STRING_COPY) {
+        if (!CopyConnectionString(dialog))
+            MessageBoxW(dialog, cisText(dialog, CIS_T_COPY_ERROR), cisText(dialog, CIS_T_CONNECTION_STRING), MB_ICONERROR);
         return TRUE;
     } else if (message == WM_COMMAND && LOWORD(wparam) == IDC_TIMEOUT_DEFAULT) {
         SetDlgItemTextA(dialog, IDC_TONAME, "100000");
@@ -36423,7 +36766,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
         CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
         CheckDlgButton(hdlg, IDC_LEGACY_TIME_TEXT, multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr));
-        CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
+        InitMetadata(hdlg, setupdlg);
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
 		       getbool(setupdlg->attr[KEY_STEPAPI].attr) ?
@@ -36539,6 +36882,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             } else if ((LOWORD(wparam) == IDC_CATALOGMODE && HIWORD(wparam) == CBN_SELCHANGE) ||
                        (LOWORD(wparam) != IDC_CATALOGMODE && HIWORD(wparam) == BN_CLICKED)) {
                 if (!presets[setupdlg->preset].dblib &&
+                    !(setupdlg->preset == PRESET_NETWORK && LOWORD(wparam) == IDC_NOCREAT) &&
                     (LOWORD(wparam) == IDC_NOCREAT || LOWORD(wparam) == IDC_BIGINT ||
                      LOWORD(wparam) == IDC_BIGINT_TEXT)) return TRUE;
                 if (LOWORD(wparam) == IDC_OEMCP) setupdlg->attr[KEY_OEMCP].supplied = TRUE;
@@ -36611,12 +36955,11 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_LEGACY_VER].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_VER) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
-            strcpy(setupdlg->attr[KEY_EXACT_SHADOW].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_SHADOW) == BST_CHECKED ? "1" : "0");
+            ReadMetadata(hdlg, setupdlg);
             strcpy(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr, IsDlgButtonChecked(hdlg, IDC_INCREMENTAL_BLOB) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_TIME_TEXT) == BST_CHECKED ? "1" : "0");
-            strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_STEPAPI) == BST_CHECKED) ?
@@ -36798,7 +37141,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
         CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
         CheckDlgButton(hdlg, IDC_LEGACY_TIME_TEXT, multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr));
-        CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
+        InitMetadata(hdlg, setupdlg);
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
 		       getbool(setupdlg->attr[KEY_STEPAPI].attr) ?
@@ -36899,12 +37242,11 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_LEGACY_VER].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_VER) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
-            strcpy(setupdlg->attr[KEY_EXACT_SHADOW].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_SHADOW) == BST_CHECKED ? "1" : "0");
+            ReadMetadata(hdlg, setupdlg);
             strcpy(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr, IsDlgButtonChecked(hdlg, IDC_INCREMENTAL_BLOB) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_TIME_TEXT) == BST_CHECKED ? "1" : "0");
-            strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_STEPAPI) == BST_CHECKED) ?
@@ -36975,6 +37317,7 @@ win_driver_connect(SQLHDBC dbc, SQLHWND hwnd,
 		 SQLCHAR *connOut, SQLSMALLINT connOutMax,
 		 SQLSMALLINT *connOutLen, SQLUSMALLINT drvcompl, int wide)
 {
+    const char *completed_metadata[META_COUNT];
     BOOL maybeprompt, prompt = FALSE, defaultdsn = FALSE;
     int stored_ro = 0, force_database = 0, advisory = 0;
     int option_ro, ignore_connection_ro;
@@ -37101,6 +37444,16 @@ retry:
         xfree(setupdlg);
         return SQL_ERROR;
     }
+    {
+        int field;
+        const char *values[META_COUNT];
+        for (field = 0; field < META_COUNT; ++field) {
+            ATTR *a = &setupdlg->attr[metadata_keys[field]];
+            values[field] = metadata_fields[field].values[metadata_choice(field, a->attr)];
+            completed_metadata[field] = a->supplied || defaultdsn || !dsn[0] ? values[field] : NULL;
+        }
+        metadata_options(d, values);
+    }
     if (connOut || connOutLen) {
         char buf[SQL_MAX_MESSAGE_LENGTH * 8];
         char timeout[32];
@@ -37124,7 +37477,7 @@ retry:
                 (multi_enabled(setupdlg->attr[KEY_METRICS].attr) ? "1" : "0") : NULL},
             {"QueryMetricsDir", prompt || setupdlg->attr[KEY_METRICS_DIR].supplied ?
                 setupdlg->attr[KEY_METRICS_DIR].attr : NULL},
-            {"ExactShadowTables", prompt || setupdlg->attr[KEY_EXACT_SHADOW].supplied ?
+            {"ExactShadowTables", setupdlg->attr[KEY_EXACT_SHADOW].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr) ? "1" : "0") : NULL},
             {"IncrementalBlob", prompt || setupdlg->attr[KEY_INCREMENTAL_BLOB].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr) ? "1" : "0") : NULL},
@@ -37134,7 +37487,10 @@ retry:
                 (multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr) ? "1" : "0") : NULL},
             {"LegacyTimeText", prompt || setupdlg->attr[KEY_LEGACY_TIME_TEXT].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr) ? "1" : "0") : NULL},
-            {"ParameterMetadata", legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto"},
+            {metadata_fields[META_PARAM].key, completed_metadata[META_PARAM]},
+            {metadata_fields[META_REFRESH].key, completed_metadata[META_REFRESH]},
+            {metadata_fields[META_OBJECTS].key, completed_metadata[META_OBJECTS]},
+            {metadata_fields[META_CACHE].key, completed_metadata[META_CACHE]},
             {"Timeout", setupdlg->attr[KEY_BUSY].attr},
             {"QueryTimeout", timeout},
             {"SyncPragma", setupdlg->attr[KEY_SYNCP].attr},
@@ -37198,7 +37554,6 @@ retry:
     d->truncate_timestamp = multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr);
     d->strict_data_length = multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr);
     d->legacy_time_text = multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr);
-    d->legacy_params = legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr);
     d->multi_sql = multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr);
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);
     d->shortnames = getbool(setupdlg->attr[KEY_SHORTNAM].attr);

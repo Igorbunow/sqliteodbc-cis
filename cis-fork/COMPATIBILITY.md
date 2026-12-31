@@ -58,7 +58,10 @@ See [minimum feature levels](../docs/PLATFORMS.md#feature-requirements) for olde
 | TruncateTimestamp | Off. Allow truncation of fractional seconds when writing [timestamp structures](#structured-timestamp-conversions) or checked text to TIMESTAMP. | Compatibility |
 | LegacyTimeText | Off. Pass [text for TIME and TIMESTAMP](#time-and-timestamp-text-input) through without checking the calendar, precision or offsets. | Compatibility |
 | StrictDataLength | Off. Enforce declared byte counts for [deferred input](#deferred-input-length-policy). | Compatibility |
-| ParameterMetadata | Auto. Legacy reports unbound parameters as long text. | Parameter metadata |
+| ParameterMetadata | Auto. Legacy reports unbound parameters as long text. | [Metadata](../docs/SETTINGS.md#metadata) |
+| SchemaRefresh | Prepare. Legacy skips the additional check for peer DDL at prepare time. | Metadata |
+| CatalogObjects | Filtered. All also lists internal objects within existing access rules. | Metadata |
+| MetadataCache | Off. Auto can reuse shadow classification between catalog requests. | Metadata |
 | MultiStatements | Off. SQLMoreResults advances to the next command and may perform writes. Use only with trusted SQL. | Execution |
 | CheckCursorValues | Off. Sets the default for [optimistic cursor writes](#concurrent-positioned-updates). Applications may override it. | Concurrency |
 | LegacyDriverVer | Off. Report the numeric package version by default. Enable only for clients expecting 0.99991. | [Advanced, DSN or string](ODBC_API.md#identify-a-loaded-driver) |

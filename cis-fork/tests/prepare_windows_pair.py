@@ -16,7 +16,7 @@ install_cis_acceptance.py international_data.py make_orcad_unicode_fixture.py
 probe_odbc_contracts.py test_altium_dblib.py test_altium_edit.py test_altium_plain.py
 test_blob_read.py test_blob_write.py test_capture_live.py test_capture_precision.py
 test_catalog_state.py test_cis_bigint.py test_cis_replay.py test_cli_prompt.py
-test_client_bindings.py test_client_regression.py test_cursor_close.py test_cursor_lifetime.py
+test_metadata_options.py test_client_bindings.py test_client_regression.py test_cursor_close.py test_cursor_lifetime.py
 test_cursor_limits.py test_cursor_replacement.py test_cursor_retrieval.py test_cursor_values.py
 test_dbc_bigint.py test_decimal_types.py test_default_reuse.py test_deferred_lengths.py
 test_diagnostics_ard.py test_engine_features.py test_engine_options.py test_engine_statistics.py

@@ -14,9 +14,11 @@ and [Altium DbLib panels](CAD.md#altium-designer).
 These are actual English dialogs from the x64 build under Wine at 96 DPI,
 using a disposable profile. The version, paths and code pages in the
 images describe that example. Use your own values. Tab layout and fonts
-may differ on Windows. The connection prompt omits persistent settings.
+may differ on Windows. The earlier screenshots predate the Metadata and
+Connection string tabs. In current builds NFC is next to Unicode search,
+and the two older metadata checkboxes have moved to Metadata. The connection prompt omits persistent settings.
 
-[General](#general) · [Compatibility](#compatibility) · [Advanced](#advanced) ·
+[General](#general) · [Compatibility](#compatibility) · [Metadata](#metadata) · [Connection string](#connection-string) · [Advanced](#advanced) ·
 [SQLite Engine](#sqlite-engine) · [Metrics](#metrics) · [Diagnostics](#diagnostics) ·
 [Files](#files) · [Access](#access) · [Settings](#settings) · [About](#about) · [DBC converter](#dbc-converter)
 
@@ -43,13 +45,46 @@ return to General before saving. Reopening shows **Custom**.
 | Legacy ANSI | On | Off | On | Off | Use for clients expecting the Windows code page. |
 | OrCAD CIS | On | On | On | On | Turns off DecimalTypes. Check the saved read-only setting. |
 | Altium Designer (DbLib) | Off | Off | Off | Off | Enables NoCreat and clears BigInt and BigIntAsText. |
+| Network database | Keep | Keep | Keep | Keep | NoCreat on, MetadataCache Auto, other Metadata defaults. |
 
-These presets select Standard catalog mode. Custom lets you set each
+The first four presets select Standard catalog mode. The network preset
+keeps catalog mode, journaling, locking and read-only policies unchanged.
+It is never selected automatically by path or application. Verify that
+the server and clients support reliable file locking before using a share.
+Compare timings for your actual catalog before keeping the cache enabled.
+
+Custom lets you set each
 option individually. **Legacy ANSI** controls text and metadata.
 The version switch on Advanced is independent. See the
 [policy matrix](SETTINGS.md#compatibility) before using the three Capture
 overrides. A client asking for read-only access can still write when
 those overrides are active and the profile permits writes.
+
+## Metadata
+
+On either dialog use the tab strip arrows to reach **Metadata**. Choose
+**Auto**, **Prepare**, **Filtered**, **Off** and leave exact shadow access
+unchecked for normal use. **Restore metadata defaults** resets only these
+five controls. The values match the [connection keywords](SETTINGS.md#metadata)
+in every interface language. To inspect internal table names for one
+connection, change **Catalog objects** to **All** in the prompt.
+
+## Connection string
+
+Enter a DSN name on General or, for a direct prompt, supply a plain
+database path. Open **Connection string** to refresh the preview. Use
+**Copy connection string** for a Unicode copy. Save the DSN before using
+a new name. Cancel leaves the profile untouched.
+
+The preview is a selected snapshot. It shows the name instead of a named
+profile's path. It includes the current metadata choices, NoCreat,
+FKSupport, NoWCHAR, OEMCP, StrictOEMCP, LegacyDriverVer and a checked
+read-only request. Saving and later reusing these explicit options overrides
+subsequent edits to those options in the profile. Use just `DSN=Components;`
+to inherit future changes. A DSN-less preview includes the local database
+path. The preview never copies the original input string, password,
+extension list, diagnostics, access rules or SQL. URI paths and ambiguous
+input disable copying. Review the name or path before sharing.
 
 ## Advanced
 

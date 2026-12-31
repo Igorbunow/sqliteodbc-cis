@@ -418,7 +418,11 @@ for a disposable table.
 
 SQLite 3.37 and newer classify objects with the schema-specific
 `PRAGMA table_list`. Older engines keep their legacy catalog behavior.
-The driver uses the SQLite classification, never a name suffix. SQLTables
+The driver uses the SQLite classification, never a name suffix.
+The matrix below describes the default [CatalogObjects=Filtered](../docs/SETTINGS.md#metadata).
+Selecting CatalogObjects=All also allows pattern discovery of shadow and
+planner tables. Access and column policies, cursor write restrictions
+and the SELECT-only privilege limit apply with either setting. SQLTables
 reports a user FTS5 object as TABLE. SQLColumns includes visible and
 generated columns and excludes hidden columns such as rank.
 
@@ -440,7 +444,7 @@ read-only and the driver rejects cursor mutations in both modes.
 The option governs ODBC discovery only. Direct SQL remains available
 and modifying internal tables can damage an index.
 
-In the Windows DSN editor and connection prompt, use **Advanced →
+In the Windows DSN editor and connection prompt, use **Metadata →
 Allow shadow metadata by exact name**. Only 1, yes and true enable the
 option, ignoring case. Explicit connection values take precedence over
 the saved DSN. A completed connection string omits an inherited value

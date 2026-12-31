@@ -160,6 +160,10 @@ typedef struct dbc {
     SQLUINTEGER pool_query_timeout; /**< Effective QueryTimeout at open, seconds */
     int multi_sql;             /**< Explicit SQLExecDirect batches enabled */
     int legacy_params; /**< Disable automatic parameter type inference */
+    int legacy_schema; /**< Skip only the extra SQLPrepare schema probe */
+    int all_objects; /**< Include shadow and planner tables in catalogs */
+    int cache_metadata; /**< Cache classification on eligible catalog scans */
+    struct ShadowCache *shadow_cache; /**< Owned by this connection */
     int exact_binary_decimal; /**< Use exact binary values for decimal targets */
     int legacy_driver_ver;   /**< Return upstream SQL_DRIVER_VER on this connection */
     int bigint_as_text;      /**< Report declared BIGINT columns as VARCHAR(20) */

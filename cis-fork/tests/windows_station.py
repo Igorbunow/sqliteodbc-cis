@@ -131,6 +131,7 @@ def regression(t, root, log, pin, files, plan):
 
 
 def remaining_checks(t, root, log, pin, files, plan):
+    subtest('metadata', log, pin, 'PASS metadata managerA')
     subtest('_intl', log, pin, 'PASS Windows international')
     t.run(root, log, plan['tests'], files, True, candidate=NEW)
     t.combined_x64(root, log, plan['tests'], files, candidate=NEW)
@@ -318,7 +319,12 @@ def execute(action, pin, log, plan, files):
         check(not compare(t, root, log, package), 'See identity details above')
         return
     t.state(root, NEW)
-    if action == '_intl':
+    if action == 'metadata':
+        import test_metadata_options
+
+        sys.argv = ['test_metadata_options.py', '--library', str(root / 'x64' / t.abi.DLL)]
+        test_metadata_options.main()
+    elif action == '_intl':
         import test_windows_international
 
         sys.argv = ['test_windows_international.py', plan['tests']]
@@ -339,7 +345,7 @@ def execute(action, pin, log, plan, files):
     elif action in ('_memory', '_file', '_step'):
         child_report(action)
     else:
-        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, identity or diagnostic.')
+        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity or diagnostic.')
 
 
 def main(action, pin, plan, files):

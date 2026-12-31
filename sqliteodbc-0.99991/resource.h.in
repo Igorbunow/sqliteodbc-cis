@@ -143,4 +143,15 @@
 #define IDC_AC_RESET                     547
 #define IDC_UNICODESEARCH_NFC            548
 #define IDC_LEGACY_VER                   549
+#define IDC_SCHEMA_REFRESH               550
+#define IDC_CATALOG_OBJECTS              551
+#define IDC_METADATA_CACHE               552
+#define IDC_PARAM_METADATA_LABEL         553
+#define IDC_SCHEMA_REFRESH_LABEL         554
+#define IDC_CATALOG_OBJECTS_LABEL        555
+#define IDC_METADATA_CACHE_LABEL         556
+#define IDC_META_DEFAULTS                557
+#define IDC_STRING_NOTE                  558
+#define IDC_STRING_TEXT                  559
+#define IDC_STRING_COPY                  560
 #define IDC_STATIC                      -1

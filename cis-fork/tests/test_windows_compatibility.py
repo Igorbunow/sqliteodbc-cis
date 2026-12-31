@@ -124,7 +124,7 @@ def exercise(folder, dll):
     driver.ConfigDSN.restype = W.BOOL
 
     def text(hwnd):
-        buf = C.create_unicode_buffer(256)
+        buf = C.create_unicode_buffer(4096)
         get(hwnd, buf, len(buf))
         return buf.value
 
@@ -171,6 +171,29 @@ def exercise(folder, dll):
                 expected = selected - 1 if selected else automatic(C.windll.kernel32.GetUserDefaultUILanguage())
                 require(text(hwnd) == titles[expected], 'UI language mismatch')
                 require(text(item(hwnd, 1732)) == APPLY_LANGUAGE[expected], 'Wrong language on Settings')
+                def page_from_end(offset):
+                    send(tabs, 0x130c, send(tabs, 0x1304, 0, 0)-offset, 0)
+                    send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))
+
+                page_from_end(4)
+                combos = [item(hwnd, field) for field in (460, 550, 551, 552)]
+                require(all(visible(box) and send(box, 0x146, 0, 0) == 2 for box in combos),
+                        'Metadata choices')
+                for box in combos:
+                    require(send(box, 0x147, 0, 0) == 0, 'Initial metadata setting')
+                    send(box, 0x14e, 1, 0)
+                page_from_end(3)
+                preview = text(item(hwnd, 559))
+                require(visible(item(hwnd, 559)) and enabled(item(hwnd, 560)), 'Connection preview')
+                for token in (f'DSN={name}', 'ParameterMetadata=Legacy', 'CatalogObjects=All',
+                              'SchemaRefresh=Legacy', 'MetadataCache=Auto'):
+                    require(token in preview.split(';'), f'Missing preview field {token}')
+                require(all(s not in preview.lower() for s in
+                            ('pwd=', 'tracefile=', 'loadext=', 'database=', 'private-marker')),
+                        'Restricted preview field')
+                page_from_end(4)
+                send(item(hwnd, 557), 0xf5, 0, 0)
+                require(all(send(box, 0x147, 0, 0) == 0 for box in combos), 'Reset metadata')
                 send(tabs, 0x130c, 1, 0)  # TCM_SETCURSEL
                 send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))  # TCN_SELCHANGE
                 if prompt:
@@ -257,12 +280,14 @@ def exercise(folder, dll):
             for initial in (0, 1):
                 with api.handle(2, env) as conn:
                     out, size = C.create_string_buffer(8192), S()
-                    source = api.inbuf(f'DSN={name};OEMCP=1;StrictOEMCP={initial};')
+                    source = api.inbuf(f'DSN={name};OEMCP=1;StrictOEMCP={initial};PWD=private-marker;')
                     with visit((initial,), [STRICT], (1-initial,), prompt=True):
                         rc = api.connect(conn, parent, source, -3, out, 4096, C.byref(size), 2)
                     api.ok(rc, 'SQL_DRIVER_PROMPT')
                     api.ok(api.disconnect(conn), 'Disconnect')
                     result = out.raw[:2*size.value].decode('utf-16-le')
+                    require(all(k + '=' not in result for k in ('ParameterMetadata', 'SchemaRefresh',
+                                'CatalogObjects', 'MetadataCache', 'ExactShadowTables')), 'Inherited metadata replay')
                     require(f'StrictOEMCP={1-initial};' in result, 'Prompt setting')
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as key:
                     require(winreg.QueryValueEx(key, 'StrictOEMCP')[0] == '0', 'Prompt changed the DSN')

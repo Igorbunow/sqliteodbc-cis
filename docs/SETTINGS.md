@@ -85,7 +85,6 @@ switches and leaves unrelated settings alone. Check General again before saving.
 | `TruncateTimestamp` | Yes | Yes | Compatibility | Yes | Off. Allow loss of fractional seconds beyond the destination precision. |
 | `LegacyTimeText` | Yes | Yes | Compatibility | Yes | Off. Pass TIME and TIMESTAMP text through without calendar and precision checks. [Risks](../cis-fork/COMPATIBILITY.md#time-and-timestamp-text-input) |
 | `StrictDataLength` | Yes | Yes | Compatibility | Yes | Off. Require the declared byte count for deferred data. [Rules](../cis-fork/COMPATIBILITY.md#deferred-input-length-policy) |
-| `ParameterMetadata` | Yes | Yes | Compatibility | Yes | Auto infers available metadata. Legacy reports unbound parameters as long text. |
 | `ILike` | Yes | Yes | Compatibility | Yes | Off. Translate ILIKE to LIKE. Unicode case folding is a separate choice. |
 | `UnicodeSearch` | Yes | — | Compatibility | — | Off. Experimental read-only LIKE, LOWER and UPPER behavior. Leave LoadExt, AttachAs and JournalMode empty. [Restrictions](../cis-fork/unicode/README.md#search-and-sorting-options) |
 | `UnicodeSearchNFC` | Yes | — | Compatibility | — | Off. With UnicodeSearch, normalize for LIKE. Stored values remain as supplied. |
@@ -98,6 +97,54 @@ Any client using this DSN can then write despite requesting read-only in
 a connection string. Keep **Open read-only** on the DSN for browsing.
 The editor permits saving an inactive override. Enabling its prerequisites
 later can activate it. [Review the policy](../cis-fork/COMPATIBILITY.md#windows-dsn-connection-policies).
+
+## Metadata
+
+Use the defaults for a new profile. These choices are independent of
+`CatalogMode` (how catalog names are reported). Set them per DSN in
+the Windows editor or in `odbc.ini` on Linux and macOS. The Windows
+prompt changes only this connection. See the [dialog guide](WINDOWS-GUI.md#metadata).
+
+| Key | DSN | String | Editor | Prompt | Default and use |
+| --- | --- | --- | --- | --- | --- |
+| `ParameterMetadata` | Yes | Yes | Metadata | Yes | Auto infers types for simple statements. Legacy describes unbound parameters as long text. Explicit bindings take precedence. |
+| `SchemaRefresh` | Yes | Yes | Metadata | Yes | Prepare checks for external schema changes when preparing table queries. Legacy skips the extra check. |
+| `CatalogObjects` | Yes | Yes | Metadata | Yes | Filtered hides FTS and R-Tree shadows and SQLite statistics. All includes internal objects in discovery. |
+| `MetadataCache` | Yes | Yes | Metadata | Yes | Off classifies each listing. Auto can reuse the list of internal names on this connection. |
+| `ExactShadowTables` | Yes | Yes | Metadata | Yes | Off. In Filtered mode, set 1 to inspect internal metadata by exact name. All already includes those names. |
+
+The three new choices and the grouped controls require 0.13.0-alpha.8 or
+later. Existing profiles require no migration. `SQLConnect` uses the saved
+profile. `SQLDriverConnect` overrides only the supplied keys. On a named DSN
+its completed string omits inherited metadata keys, so replay after a profile
+edit uses the new settings. A DSN-less connection starts with defaults.
+Values ignore case. An empty or unrecognized choice selects its default.
+Saved read-only and access policies still apply.
+
+For example, use an existing DSN and compare repeated catalog browsing
+with and without the optional cache. Reconnect between runs.
+
+~~~text
+DSN=Components;MetadataCache=Auto;
+DSN=Components;MetadataCache=Off;
+~~~
+
+Use `SchemaRefresh=Legacy` only if the schema is stable. Metadata seen
+before execution can be stale after another connection changes a table.
+SQLite's own automatic statement recompilation stays enabled. Use
+`CatalogObjects=All` for inspection. It grants no additional access.
+The [shadow rules](../cis-fork/ODBC_API.md#virtual-tables-and-exact-shadow-metadata)
+still prevent positioned cursor writes. Direct SQL is a separate operation.
+Never edit internal tables to repair an index.
+
+Auto stores up to 256 internal names in 8 KiB of string storage per
+connection. Only consecutive eligible main catalog scans can reuse them.
+The driver checks the schema and data versions, discards the list on application
+execution, transaction completion and disconnect, and bypasses reuse with
+attachments, access rules or active transactions. Older SQLite builds
+(before 3.39), dynamic loading, oversized lists or failed checks fall back
+to ordinary classification. Rows, SQL, privileges and write decisions are
+never cached. Test using the [metadata checks](../cis-fork/tests/README.md#metadata-options).
 
 ## Advanced
 
@@ -116,7 +163,6 @@ later can activate it. [Review the policy](../cis-fork/COMPATIBILITY.md#windows-
 | `ExactBinaryDecimal` | Yes | Yes | Advanced | Yes | Off. Use the exact binary input value for fractional decimal conversion. |
 | `LoadExt` | Yes | Yes | Advanced | Yes | Empty. Only load trusted local SQLite extensions. They execute code in the client process. |
 | `AttachAs` | Yes | Yes | Advanced | Yes | Empty. Attach the same file under another name. Use Files for distinct databases. |
-| `ExactShadowTables` | Yes | Yes | Advanced | Yes | Off. Allow metadata requests for virtual table shadow tables by exact name. Avoid editing them. |
 
 ## SQLite Engine
 

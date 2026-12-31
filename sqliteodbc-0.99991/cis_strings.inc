@@ -903,13 +903,13 @@ CIS_STRING(CIS_T_HELP_EXACT_DECIMAL,
     L"小數轉換關閉時使用最短十進位，開啓時使用精確二進位值（DOUBLE 1.15 保留兩位為 1.14）。整數始終保留全部數字。")
 
 CIS_STRING(CIS_T_HELP_PARAM_METADATA,
-    L"Unchecked: Auto infers parameter types from simple SQL. Checked: Legacy reports unbound parameters as long text. Explicit bindings take priority.",
-    L"Авто определяет типы по простым SQL. Прежний режим сообщает длинный текст для непривязанных параметров. Явная привязка имеет приоритет.",
-    L"Aus leitet Typen aus einfachem SQL ab. Ein meldet ungebundene Parameter als langen Text. Bindungen haben Vorrang.",
-    L"Desactivado deduce tipos de SQL simple. Activado informa texto largo para parámetros sin enlazar. Los enlaces explícitos tienen prioridad.",
-    L"オフは単純な SQL から型を推定。オンは未バインドのパラメーターを長いテキストとして通知。明示的なバインドが優先。",
-    L"关闭时从简单 SQL 推断类型。启用时将未绑定参数报告为长文本。显式绑定优先。",
-    L"關閉時從簡單 SQL 推斷類型。啟用時將未綁定參數報告為長文字。顯式綁定優先。")
+    L"Auto infers types from simple SQL. Legacy reports long text for unbound parameters. Explicit bindings take priority.",
+    L"Auto определяет типы по простым SQL. Legacy возвращает длинный текст для непривязанных параметров. Явная привязка имеет приоритет.",
+    L"Auto ermittelt Typen aus einfachem SQL. Legacy meldet Langtext für ungebundene Parameter. Bindungen haben Vorrang.",
+    L"Auto deduce tipos de SQL simple. Legacy informa texto largo para parámetros sin enlazar. Prevalecen los enlaces explícitos.",
+    L"Auto は単純な SQL から型を推定。Legacy は未バインドのパラメーターを長いテキストとして通知。明示的なバインドが優先。",
+    L"Auto 从简单 SQL 推断类型。Legacy 将未绑定参数报告为长文本。显式绑定优先。",
+    L"Auto 從簡單 SQL 推斷類型。Legacy 將未綁定參數報告為長文字。顯式綁定優先。")
 
 CIS_STRING(CIS_T_HELP_STEPAPI,
     L"Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ.",
@@ -1425,13 +1425,13 @@ CIS_STRING(CIS_T_LABEL_UNICODESEARCH,
     L"Unicode 搜索（唯讀）")
 
 CIS_STRING(CIS_T_LABEL_PARAM_METADATA,
-    L"Legacy parameter metadata",
-    L"Старые типы параметров",
-    L"Alte Parametermetadaten",
-    L"Metadatos heredados",
-    L"旧パラメーター情報",
-    L"旧版参数元数据",
-    L"舊版參數中繼資料")
+    L"Parameter metadata",
+    L"Типы параметров",
+    L"Parametertypen",
+    L"Tipos de parámetros",
+    L"パラメーター情報",
+    L"参数元数据",
+    L"參數中繼資料")
 
 CIS_STRING(CIS_T_LABEL_DSN_DATABASE,
     L"Use DSN database only",
@@ -2962,3 +2962,138 @@ CIS_STRING(CIS_T_CANNOT_LOAD_FILE_DEFINITIONS_CHECK,
     L"ファイル定義を読み込めません。DSN 設定を確認してください。",
     L"无法加载文件定义。请检查 DSN 配置。",
     L"無法載入檔案定義。請檢查 DSN 組態。")
+
+CIS_STRING(CIS_T_METADATA,
+    L"Metadata",
+    L"Метаданные",
+    L"Metadaten",
+    L"Metadatos",
+    L"メタデータ",
+    L"元数据",
+    L"中繼資料")
+
+CIS_STRING(CIS_T_CONNECTION_STRING,
+    L"Connection string",
+    L"Строка подключения",
+    L"Verbindungszeichenfolge",
+    L"Cadena de conexión",
+    L"接続文字列",
+    L"连接字符串",
+    L"連線字串")
+
+CIS_STRING(CIS_T_LABEL_SCHEMA_REFRESH,
+    L"Schema refresh",
+    L"Обновление схемы",
+    L"Schema aktualisieren",
+    L"Actualizar esquema",
+    L"スキーマ更新",
+    L"架构刷新",
+    L"結構描述重新整理")
+
+CIS_STRING(CIS_T_LABEL_CATALOG_OBJECTS,
+    L"Catalog objects",
+    L"Объекты каталога",
+    L"Katalogobjekte",
+    L"Objetos del catálogo",
+    L"カタログの対象",
+    L"目录对象",
+    L"目錄物件")
+
+CIS_STRING(CIS_T_LABEL_METADATA_CACHE,
+    L"Metadata cache",
+    L"Кэш метаданных",
+    L"Metadaten-Cache",
+    L"Caché de metadatos",
+    L"メタデータキャッシュ",
+    L"元数据缓存",
+    L"中繼資料快取")
+
+CIS_STRING(CIS_T_HELP_SCHEMA_REFRESH,
+    L"Prepare checks for external schema changes before preparing a query. Legacy skips this extra check and can return stale metadata.",
+    L"Prepare проверяет внешние изменения схемы при подготовке запроса. Legacy пропускает проверку и может вернуть устаревшие сведения.",
+    L"Prepare prüft Schemaänderungen. Legacy überspringt diese Prüfung und kann veraltete Daten liefern.",
+    L"Prepare comprueba el esquema. Legacy omite la comprobación y puede devolver datos obsoletos.",
+    L"Prepare は準備時に変更を確認。Legacy はチェックを省き、情報が古い場合があります。",
+    L"Prepare 检查架构更改。Legacy 跳过检查，可能返回过期信息。",
+    L"Prepare 檢查結構變更。Legacy 跳過檢查，可能傳回過期資訊。")
+
+CIS_STRING(CIS_T_HELP_CATALOG_OBJECTS,
+    L"Filtered hides internal tables. All includes them without granting write access.",
+    L"Filtered скрывает служебные таблицы. All показывает их без предоставления прав записи.",
+    L"Filtered blendet interne Tabellen aus. All zeigt sie ohne zusätzliche Schreibrechte.",
+    L"Filtered oculta tablas internas. All las muestra sin conceder permisos de escritura.",
+    L"Filtered は内部テーブルを非表示。All は書き込み権限を追加せず表示します。",
+    L"Filtered 隐藏内部表。All 显示内部表但不授予写入权限。",
+    L"Filtered 隱藏內部資料表。All 顯示內部資料表但不授予寫入權限。")
+
+CIS_STRING(CIS_T_HELP_METADATA_CACHE,
+    L"Off classifies each listing. Auto can reuse internal table names on this connection while the schema is unchanged.",
+    L"Off проверяет каждый список. Auto повторно использует имена служебных таблиц в этом соединении, пока схема не меняется.",
+    L"Off prüft jede Liste. Auto speichert interne Namen bei unverändertem Schema pro Verbindung.",
+    L"Off comprueba cada lista. Auto reutiliza nombres internos en esta conexión si el esquema no cambia.",
+    L"Off は毎回確認。Auto はスキーマ変更まで接続内で内部テーブル名を再利用します。",
+    L"Off 每次检查。Auto 在架构不变时在此连接中复用内部表名。",
+    L"Off 每次檢查。Auto 在結構不變時在此連線中重用內部資料表名稱。")
+
+CIS_STRING(CIS_T_META_DEFAULTS,
+    L"Restore metadata defaults",
+    L"Сбросить настройки метаданных",
+    L"Metadaten zurücksetzen",
+    L"Restablecer metadatos",
+    L"既定値に戻す",
+    L"还原元数据默认值",
+    L"還原中繼資料預設值")
+
+CIS_STRING(CIS_T_STRING_NOTE,
+    L"Save the DSN before use. This snapshot overrides the options shown. Without a DSN it includes the database path. Review before sharing.",
+    L"Сначала сохраните DSN. Указанные параметры заменят настройки DSN. Без DSN виден путь к базе. Проверьте строку перед отправкой.",
+    L"DSN zuerst speichern. Diese Werte überschreiben die Optionen. Ohne DSN ist der Pfad sichtbar. Vor Weitergabe prüfen.",
+    L"Guarde el DSN. Estos valores tienen prioridad. Sin DSN se incluye la ruta. Revise antes de compartir.",
+    L"先に DSN を保存してください。表示値が優先されます。DSN がない場合はパスを含みます。共有前に確認してください。",
+    L"请先保存 DSN。显示的选项将覆盖设置。无 DSN 时包含数据库路径。共享前请检查。",
+    L"請先儲存 DSN。顯示的選項將覆寫設定。無 DSN 時包含資料庫路徑。共用前請檢查。")
+
+CIS_STRING(CIS_T_STRING_COPY,
+    L"Copy connection string",
+    L"Копировать строку подключения",
+    L"Verbindungszeichenfolge kopieren",
+    L"Copiar cadena de conexión",
+    L"接続文字列をコピー",
+    L"复制连接字符串",
+    L"複製連線字串")
+
+CIS_STRING(CIS_T_STRING_ERROR,
+    L"Enter a DSN or a plain database path on General.",
+    L"Укажите DSN или обычный путь к базе на первой вкладке.",
+    L"DSN oder einfachen Datenbankpfad angeben.",
+    L"Especifique un DSN o una ruta sencilla.",
+    L"DSN またはデータベースのパスを指定してください。",
+    L"请指定 DSN 或普通数据库路径。",
+    L"請指定 DSN 或一般資料庫路徑。")
+
+CIS_STRING(CIS_T_COPY_ERROR,
+    L"Cannot copy. Select the text and press Ctrl+C.",
+    L"Не удалось скопировать. Выделите текст и нажмите Ctrl+C.",
+    L"Text markieren und Strg+C drücken.",
+    L"Seleccione el texto y pulse Ctrl+C.",
+    L"テキストを選択して Ctrl+C を押してください。",
+    L"请选择文本并按 Ctrl+C。",
+    L"請選取文字並按 Ctrl+C。")
+
+CIS_STRING(CIS_T_NETWORK,
+    L"Network database",
+    L"Сетевая база",
+    L"Netzwerkdatenbank",
+    L"Base de datos en red",
+    L"ネットワークデータベース",
+    L"网络数据库",
+    L"網路資料庫")
+
+CIS_STRING(CIS_T_NETWORK_CONFIRM,
+    L"Apply NoCreat=1 and MetadataCache=Auto with other metadata defaults? Access and journaling stay unchanged. Verify file locking on the share.",
+    L"Применить NoCreat=1, MetadataCache=Auto и остальные настройки метаданных по умолчанию? Права доступа и журнал не изменятся. Проверьте блокировку файлов на сервере.",
+    L"NoCreat=1, MetadataCache=Auto und sonstige Metadaten-Standardwerte anwenden? Zugriff und Journal bleiben gleich. Dateisperren prüfen.",
+    L"¿Aplicar NoCreat=1, MetadataCache=Auto y demás metadatos por defecto? No cambian permisos ni diario. Verifique el bloqueo de archivos.",
+    L"NoCreat=1、MetadataCache=Auto、他のメタデータは既定値にしますか？ 権限とジャーナルは変更されません。ファイルロックを確認してください。",
+    L"应用 NoCreat=1、MetadataCache=Auto 和其他默认元数据设置？权限和日志不变。请检查文件锁。",
+    L"套用 NoCreat=1、MetadataCache=Auto 和其他預設中繼資料設定？權限和日誌不變。請檢查檔案鎖定。")

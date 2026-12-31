@@ -58,6 +58,37 @@ distinguish a failed probe from an archive failure.
 See the [Linux probe results](DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe)
 and [Windows package checks](WINDOWS-ACCEPTANCE.md#windows-0130-alpha2-local-checks).
 
+## Metadata options
+
+Use a build with the [metadata settings](../../docs/SETTINGS.md#metadata)
+(0.13.0-alpha.8 or later). Run from the checkout root. On Linux set
+`DRIVER` to the absolute path of the unpacked driver. Run once with
+the system manager, then in a separate process with the bundled manager.
+
+~~~sh
+python3 -B cis-fork/tests/test_metadata_options.py --library "$DRIVER"
+LD_LIBRARY_PATH="$(dirname "$DRIVER")" python3 -B cis-fork/tests/test_metadata_options.py --library "$DRIVER"
+~~~
+
+On Windows install the matching combined package first. Close other setup
+dialogs. In a 64-bit PowerShell with 64-bit Python run the following command
+and let both dialogs close automatically.
+
+~~~powershell
+py -3-64 -B cis-fork/tests/test_metadata_options.py --library "$env:ProgramFiles\SQLiteODBC-CIS\x64\sqlite3odbc-cis.dll" --dialogs
+~~~
+
+Expect `PASS metadata` for direct W and manager W/A. `--direct-only`
+isolates the driver when investigating a manager. The test uses temporary
+FTS5 tables and a disposable profile. It checks DSN inheritance and replay,
+privileges, cursor restrictions, peer schema changes, rollback and attachments.
+Linux also counts internal queries in a temporary synthetic trace. Three
+listings separated by one application statement require three classifications
+with Off and two with Auto. Windows checks the saved options and both
+previews without touching the clipboard. The verified Windows pair includes
+`metadata` for a repeat after installation. The standard international
+checks visit the dialogs.
+
 ## Windows catalog comparison
 
 Run [windows_metadata.py](windows_metadata.py) from the repository root

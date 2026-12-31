@@ -13,6 +13,16 @@ test builds have different scopes. For exact test conditions use the
 
 ## Unreleased
 
+## 0.13.0-alpha.8
+
+- Add [per-connection metadata controls](docs/SETTINGS.md#metadata).
+  Existing DSNs keep their behavior. Replaying a completed named connection
+  picks up later edits to inherited metadata options.
+- Add Metadata and Connection string to the [Windows dialogs](docs/WINDOWS-GUI.md#metadata),
+  align NFC with Unicode search and add a confirmed Network database preset.
+- Exercise peer DDL, cache reuse, rollback, access rules, cursor protection
+  and the Windows dialogs on disposable data.
+
 ## 0.13.0-alpha.7
 
 - Add a [Windows catalog comparison](cis-fork/tests/README.md#windows-catalog-comparison)

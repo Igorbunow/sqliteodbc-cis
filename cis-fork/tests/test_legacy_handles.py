@@ -3496,8 +3496,11 @@ def exercise(lib, driver, version, log, masks_only=False):
                 ok(connect, db, None, wide(settings), -3, out, 4096, None, 0)
                 try:
                     result = out.raw.decode('utf-16le').split('\0', 1)[0]
-                    require('ParameterMetadata=' + ('Legacy' if legacy else 'Auto') + ';' in result,
-                            'Completed parameter metadata mode')
+                    if settings.startswith('DSN=') and 'ParameterMetadata=' not in settings:
+                        require('ParameterMetadata=' not in result, 'Replayed inherited parameter metadata')
+                    else:
+                        require('ParameterMetadata=' + ('Legacy' if legacy else 'Auto') + ';' in result,
+                                'Completed parameter metadata mode')
                     sql(db, 'CREATE TEMP TABLE "order lines"(id INTEGER NOT NULL, '
                             'price DECIMAL(10,2), "item name" VARCHAR(40))')
                     ok(alloc_st, db, C.byref(stmt))
