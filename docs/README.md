@@ -17,6 +17,9 @@ OPC UA, SCADA displays, old Windows readers and archive verification.
 Follow the [Modbus TCP and MQTT exercise](../examples/industrial/README.md#connect-the-stages)
 through [Node-RED](../examples/industrial/node-red/README.md) to
 [Grafana history](../examples/industrial/grafana/README.md).
+For a night shift follow the [historian exercise](../examples/industrial/historian/README.md),
+[lot traceability](../examples/industrial/mes/README.md), [offline report](../examples/industrial/reports/README.md)
+and [archive restoration](../examples/industrial/archive/ROTATION.md).
 For unattended input try the [disk queue](../examples/industrial/collector/README.md).
 Choose a [SCADA example](../examples/industrial/scada/README.md#choose-an-application)
 by runtime and connection method.

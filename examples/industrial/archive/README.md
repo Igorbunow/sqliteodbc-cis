@@ -8,6 +8,11 @@ on native Windows and macOS. The example is a small, append-ordered
 history table and a verified copy. OPC HDA, retention services and
 automatic failover are outside this exercise.
 
+For more than one closed acquisition start with the [night shift](../historian/README.md)
+and follow [daily rotation and recovery](ROTATION.md). A snapshot captures
+a consistent source database. Rotation extracts the five measurement fields
+from a completed acquisition and preserves independent daily segments.
+
 ## 1. Query the eight readings
 
 [Create meter-run](../README.md#first-run). Inspect `meter-run/meter.db`

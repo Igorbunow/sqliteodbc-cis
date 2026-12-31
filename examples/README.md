@@ -79,6 +79,10 @@ source time, channel, microvolts and quality. No hardware is required.
 | Read JSON in a Designer console | [Ignition](industrial/scada/ignition/README.md) | Jython and a local HTTP snapshot |
 | Decode the latest input registers | [CODESYS](industrial/scada/codesys/README.md) · [OpenSCADA](industrial/scada/openscada/README.md) | Structured Text and DAQ.ModBus configuration |
 | Reopen a consistent archive | [History and snapshots](industrial/archive/README.md) | UTC windows, paging, CSV and `cis-snapshot` |
+| Query a night shift | [Historian](industrial/historian/README.md) | Daily SQLite segments, time windows and hourly statistics |
+| Link measurements to work orders | [MES](industrial/mes/README.md) | Lot schedule and trace SQL for one simulated line |
+| Reconcile production and data quality | [Shift report](industrial/reports/README.md) | Offline HTML, CSV and queryable SQLite tables |
+| Verify and restore a year of history | [Daily rotation](industrial/archive/ROTATION.md) | SHA-256 receipts, integrity checks and a synthetic leap year |
 | Inspect an archive with an old toolchain | [C89 on legacy Windows and Wine](industrial/legacy/README.md) | ODBC 3 console reader for `DemoMeter` |
 
 Use the [settings table](../docs/SETTINGS.md) for other clients. For Windows

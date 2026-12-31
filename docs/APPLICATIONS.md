@@ -54,6 +54,16 @@ The [LabVIEW recipe](../examples/applications/labview/README.md) uses the
 four-row fixture. Vendor runtimes and native legacy systems need separate
 verification. The sample never contacts an instrument.
 
+### History, MES and production reports
+
+Start with the [simulated night shift](../examples/industrial/historian/README.md).
+The historian queries across UTC days. The [MES example](../examples/industrial/mes/README.md)
+matches source timestamps to work orders and lots. Compare the
+[HTML and CSV report](../examples/industrial/reports/README.md) with the
+underlying SQL tables. Then [restore the archive](../examples/industrial/archive/ROTATION.md)
+into another directory and compare results. These workflows use local files
+and a single simulated production line. Vendor runtimes remain unverified.
+
 ## Mechanical parts and stock
 
 Use the [two-plate catalog](../examples/PLATES.md) to compare two independent

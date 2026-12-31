@@ -24,6 +24,9 @@ without running the collector.
 | Use an existing OPC DA gateway | [Kepware and a local DA client](opc/README.md#classic-opc-da) | Verification pending |
 | Collect during an archive outage | [Autonomous collector](collector/README.md) | Two Linux managers and Windows Python x64 in Wine |
 | Inspect quality or try an HMI | [WinCC, InTouch, Ignition, CODESYS and OpenSCADA](scada/README.md#choose-an-application) | Local HTTP, Modbus, Jython, ST and VBScript checks. Vendor runtimes pending |
+| Query a shift across midnight | [Historian quick start](historian/README.md) | Both Linux managers and Windows Python in Wine |
+| Trace production lots and inspect totals | [MES](mes/README.md) and [shift reporting](reports/README.md) | ODBC, Firefox and Calc import. Vendor products pending |
+| Verify long-term copies | [Daily rotation and restore](archive/ROTATION.md) | 366 simulated days on Debian and in Wine |
 | Page through history, export or verify a snapshot | [Archive recipes](archive/README.md) | Debian, snapshot and readback also in Wine |
 | Use a native or legacy compiler | [C89 reader](legacy/README.md) | GCC, Clang and MinGW-w64 with Wine |
 | Use LabVIEW or the original exercise | [Four-row fixture](#four-row-fixture) | SQL and Python on Debian. LabVIEW pending |

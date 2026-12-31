@@ -1,0 +1,38 @@
+/* Embedded offline. Print layout and native Windows/macOS verification pending. */
+* { box-sizing: border-box }
+body { margin:0; color:#192f42; background:#edf2f5; font:15px/1.4 system-ui,sans-serif }
+main { max-width:1100px; padding:24px; margin:auto; font-variant-numeric:tabular-nums }
+header { background:#12354a; color:white; padding:20px 24px; border-radius:12px;
+  display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px }
+b { color:#93e3da; letter-spacing:.13em; font-size:12px }
+h1, p { margin:3px 0 0 }
+h1 { font-size:30px; letter-spacing:-.03em }
+h2 { font-size:18px; margin:0 0 9px }
+.cards, .key { display:flex; flex-wrap:wrap; gap:12px }
+.cards, section { margin-top:14px }
+article, section { background:white; border:1px solid #d7e0e6; border-radius:10px; padding:15px 19px }
+article { flex:1 0 145px; color:#455e70; font-weight:600; font-size:14px }
+strong { display:block; font-size:29px; color:#10364a; margin:1px 0 }
+small, .key, aside, footer { color:#466176; font-size:13px; font-weight:400 }
+.line { display:flex; gap:2px; border-radius:5px; overflow:hidden }
+.line span { color:white; font-weight:600; text-align:center; overflow:hidden; white-space:nowrap;
+  font-size:14px; line-height:35px; min-width:0 }
+.complete, .key span:first-child:before { background:#107767 }
+.partial, .key span:nth-child(2):before { background:#a45015 }
+.empty, .key span:nth-child(3):before { background:#536b89 }
+.line .gap, .key span:nth-child(4):before { background:repeating-linear-gradient(135deg,#cfd9e1 0 3px,#e5edf3 3px 7px);color:#213849 }
+.key { gap:8px 21px; margin-top:10px }
+.key span:before { display:inline-block; width:10px; height:10px; content:""; margin-right:6px; border-radius:2px }
+.scroll { overflow-x:auto }
+table { border-collapse:collapse; width:100%; white-space:nowrap; font-size:14px }
+th, td { padding:7px 9px; text-align:right; border-bottom:1px solid #e0e8ed }
+th { color:#4b6577; background:#f3f7f9; font-weight:600; font-size:13px }
+td:first-child, th:first-child { text-align:left; font-weight:600 }
+tr:last-child td { border:0 }
+aside, footer { margin:10px 3px; overflow-wrap:anywhere }
+aside b {color:#12354a}
+@media(max-width:600px) { main {padding:10px} article,section {padding:11px} .line span {font-size:11px} }
+@media print {
+  body {background:white} main {padding:0} header, .line, .key {print-color-adjust:exact}
+  section, .cards {break-inside:avoid} th, td {font-size:10px; padding:4px} .scroll {overflow:visible}
+}

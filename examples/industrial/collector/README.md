@@ -106,6 +106,10 @@ For the five [SCADA exercises](../scada/README.md) substitute the closed
 `meter-queue/meter.db` for `meter-run/meter.db`. Use only the public
 archive for display. Never bind the queue as an HMI data source.
 
+For a longer history [rotate a completed run](../archive/ROTATION.md#ingest-a-closed-run).
+Use a distinct run ID for each completed acquisition. After publication
+start a fresh collector directory before accepting more rows.
+
 ## 4. Reproduce an outage
 
 Use a **new** run. Keep all handles closed during the two renames.

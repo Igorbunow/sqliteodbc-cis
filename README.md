@@ -30,6 +30,7 @@ and how to keep the earlier `SQL_DRIVER_VER` for older applications.
 | Turn database rows into 3D parts | [FreeCAD model](examples/applications/freecad/README.md) · [Calc, AutoCAD, Inventor and SOLIDWORKS examples](examples/PLATES.md) |
 | Place two parts from an ODBC library | [KiCad project, screenshots and BOM](examples/applications/kicad/README.md) |
 | Collect, display and archive measurements | [Industrial examples](examples/industrial/README.md) · [OPC UA](examples/industrial/opc/README.md) · [SCADA](examples/industrial/scada/README.md) · [Legacy C89](examples/industrial/legacy/README.md) |
+| Trace a production shift across midnight | [Historian](examples/industrial/historian/README.md) · [MES](examples/industrial/mes/README.md) · [Shift report](examples/industrial/reports/README.md) · [Daily rotation and recovery](examples/industrial/archive/ROTATION.md) |
 | Queue readings and test SCADA clients | [Autonomous collector](examples/industrial/collector/README.md) · [WinCC, InTouch, Ignition, CODESYS and OpenSCADA](examples/industrial/scada/README.md#choose-an-application) |
 | Simulate a meter and plot history | [Modbus TCP](examples/industrial/modbus/README.md) · [MQTT](examples/industrial/mqtt/README.md) · [Node-RED](examples/industrial/node-red/README.md) · [Grafana](examples/industrial/grafana/README.md) |
 | Try a database library or an instrument log | [Capture, Altium, LabVIEW and Excel](examples/README.md#applications) |

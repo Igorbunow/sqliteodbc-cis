@@ -235,6 +235,65 @@ Expect `PASS DemoMeter ST vectors`. Cases cover zero, signed extrema,
 −1 microvolt, missing data after a good value, an unknown quality,
 a mismatched channel and a failed read.
 
+### Historian, MES and reports
+
+Complete the [historian setup](../../examples/industrial/historian/README.md)
+and run the following from the repository root. No broker or simulator
+is needed. Only temporary local files are created. The tests explicitly
+damage disposable copies. Omit `--year` for a shorter check.
+
+~~~sh
+"$py" -B cis-fork/tests/test_historian.py --driver "$driver" --year
+"$(dirname "$driver")/cis-odbc" "$py" -B cis-fork/tests/test_historian.py --driver "$driver" --year
+~~~
+
+For current Windows with the matching registered driver use
+
+~~~bat
+examples\.venv\Scripts\python.exe -B cis-fork\tests\test_historian.py --year
+~~~
+
+Expect `PASS historian`. The year case uses three closed acquisitions
+of 122 readings each, with independent sequence numbers and one sample
+per UTC day of 2024. It queries February 29 and compares all restored
+file digests. This tests calendar rotation and recovery, not elapsed
+retention time or disk durability.
+
+The Debian 13 amd64 runs passed through system unixODBC 2.3.12 and
+packaged 2.3.12-cis5. Windows Python x64 under Wine 11 passed the same
+suite with the regular driver. Both environments used pyodbc 5.5.0 and
+the local Alpha.8 package (`e9902ed`). Verified cases include
+
+- An exact retry, conflicting run ID, immutable previous segments, a new
+  run reusing sequence numbers, missing data and two records at midnight.
+- Four production lots, two missing readings, one observation between
+  lots, an empty lot, a real zero, 16 hourly rows and 97.30% output yield.
+- Rejection of overlapping lots, duplicate lots, invalid IDs, negative
+  counts, overwritten destinations and report output inside the archive.
+- A changed value that still passed SQLite integrity checks, a missing
+  file, stray WAL sidecar, changed manifest, broken previous digest and
+  a stale head. Restore and reporting both rejected the damaged data.
+
+Firefox ESR on Debian rendered the [reference report](../../docs/images/industrial/shift.png).
+LibreOffice Calc 26.8.3.1 converted temporary copies of the four CSV
+files to XLSX with UTF-8 and a comma delimiter. An independent check
+compared worksheet cells with the source fields, treating numeric values
+as decimals and empty cells as blanks. All 12 trace, 4 lot, 2 channel
+and 16 hourly rows matched. To repeat on Linux after creating `night-report`,
+use a separate user profile and a new output directory.
+
+~~~sh
+work=$(mktemp -d)
+mkdir "$work/xlsx"
+libreoffice "-env:UserInstallation=file://$work/profile" --headless --infilter="Text - txt - csv (StarCalc):44,34,76,1,,1033,false,false" --convert-to xlsx --outdir "$work/xlsx" night-report/*.csv
+~~~
+
+For a restricted office profile use permitted local copies of the CSV
+files. Check the timestamp strings, zero, blank voltage cells and yields
+against the [reconciliation table](../../examples/industrial/reports/README.md#reconcile-the-example).
+Native Windows, macOS, older guests, Excel, print layouts, storage faults,
+vendor MES and historian integration remain unverified.
+
 ### Recorded runs
 
 Debian 13 amd64, SQLite 3.55.0 from the Alpha.8 package built at `e9902ed`.
