@@ -7,8 +7,36 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Alpha.6 diagnostics](#alpha6-native-issue-attachments) · [Alpha.5 independent checks](#alpha5-independent-descriptor-checks) · [Alpha.4 comparison](#alpha4-manager-comparison) · [Alpha.3 results](#native-alpha3-acceptance-completed) · [Upgrade and rollback](#windows-0130-alpha3-package-pair) · [Installed console checks](#windows-0130-alpha21-combined-package) · [Alpha.2 local checks](#windows-0130-alpha2-local-checks) · [Driver identity](#windows-0130-alpha1-driver-identity) · [0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Alpha.6 native issue attachments
+
+On 2026-12-31 UTC the probe from `386bcc4` passed all seven checks on
+Windows build 22622 with the installed Alpha.3 drivers from `1cdb48d`.
+The x64 process used Python 3.14.11, pyodbc 5.5.0 and driver manager
+`03.81.22621.0000`. Both x86 and x64 registrations and DLL hashes matched
+before and after the run. No reinstall was needed. The session was
+elevated. Standard-user access and x86 execution remain untested here.
+
+The first launcher rejected all seven cases before ODBC because it
+compared a resolved module directory with an unresolved working directory.
+The repeat launcher checked the resolved paths, file identity, wheel hash
+and provider version. All seven processes confirmed that the original
+path comparison failed even though the files were identical.
+
+| Check | Observed result |
+| --- | --- |
+| Memory baseline and memory with `--issue-zip` (two checks) | Identical JSON. Only the second run wrote a ZIP. |
+| File `--self-test` with StepAPI off and on (two checks) | Both passed catalog, Unicode, exact BIGINT, update, commit, rollback and cleanup. |
+| Wrong `--expect-revision` | Expected exit 1 and a ZIP reporting the mismatch before the file test. |
+| Unknown option with a private marker | Expected exit 2 without a ZIP or a connection. |
+| [Primary key lookup](DIAGNOSTIC-ACCEPTANCE.md#wine-primary-key-lookup) | All four catalog and schema combinations returned only `id`. This is the native control for [WineHQ #61162](DIAGNOSTIC-ACCEPTANCE.md#winehq-bug-61162). |
+
+All four [issue ZIPs](DIAGNOSTIC-ACCEPTANCE.md#alpha6-issue-attachments)
+passed CRC checks. Each contained exactly `report.json`, matching stdout
+after newline normalization, and `summary.txt`. Neither member contained
+the private marker, a local path, raw SQL or a connection string.
 
 ## Alpha.5 independent descriptor checks
 

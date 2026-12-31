@@ -31,8 +31,11 @@ pyodbc 5.5.0. Both driver packages passed checksum verification for
 the tested files. The first Wine setup omitted the wheel's runtime
 DLL, so even the previous probe reported no provider. Replaying with
 both the DLL and the extension from that wheel produced the results
-above. All Wine tests used isolated win64 prefixes. Native Windows
-ZIP creation remains untested.
+above. All Wine tests used isolated win64 prefixes.
+The [native Windows x64 run](WINDOWS-ACCEPTANCE.md#alpha6-native-issue-attachments)
+verified four ZIPs and both StepAPI modes with the installed Alpha.3 DLL.
+Its negative controls covered a revision mismatch and an unknown option.
+The missing-driver column applies only to the four routes above.
 
 The memory output matched the previous JSON on all four routes. Each
 requested ZIP contained only `report.json` matching stdout after newline
@@ -56,15 +59,29 @@ To isolate the failure, use pyodbc with `Database=:memory:`, `NoWCHAR=0`,
 Use a new cursor per call and pass `table="Probe"` each time. Omit a
 keyword for NULL or pass an empty string for the corresponding control.
 
-| catalog | schema | Both Linux managers | Both Wine versions |
-| --- | --- | --- | --- |
-| NULL | NULL | id | HY000 |
-| NULL | Empty | id | HY000 |
-| Empty | NULL | id | HY000 |
-| Empty | Empty | id | id |
+For the four-case comparison, disable pyodbc pooling before connecting,
+use autocommit and close the table creation cursor before the first lookup.
+Read all `column_name` values and close each cursor on the same connection.
 
-The Wine ODBC traces show the ANSI call returning −1 whenever either
-optional name was NULL. The Windows DLL exports `SQLPrimaryKeysW`.
+| catalog | schema | Both Linux managers | Native Windows x64 | Wine 11.0 and 12.0-rc3 |
+| --- | --- | --- | --- | --- |
+| NULL | NULL | id | id | HY000 |
+| NULL | Empty | id | id | HY000 |
+| Empty | NULL | id | id | HY000 |
+| Empty | Empty | id | id | id |
+
+The [native run](WINDOWS-ACCEPTANCE.md#alpha6-native-issue-attachments)
+and both Wine repeats used the same four-case script, Windows Python
+3.14.11 x64, pyodbc 5.5.0 wheel and Alpha.3 DLL (SHA-256
+`985f0498f4a410c9ba4874499dc5092545567ed9aaa189510716124076c61eef`).
+The public 0.12.0 x64 DLL gave the same results on both Wine versions.
+Only Alpha.3 was tested on native Windows for this comparison.
+
+The Wine ODBC traces show ANSI `SQLPrimaryKeys` returning `SQL_ERROR`
+whenever either optional name was NULL. `SQLGetDiagRecW` returned
+`SQL_NO_DATA` for record 1. The table shows the `HY000` reported by
+pyodbc. Both Windows DLLs export only `SQLPrimaryKeysW` for this API.
+The native comparison recorded client results without a manager trace.
 At the inspected Wine revision the [ANSI conversion path](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/odbc32/proxyodbc.c#L5617-L5631)
 stops when the [conversion helper](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/odbc32/proxyodbc.c#L1127-L1142)
 returns NULL for an omitted name. See the [ODBC metadata identifier rules](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlprimarykeys-function).
@@ -74,6 +91,24 @@ In a separate control, changing only the call to
 Wine versions to complete catalog, Unicode, exact BIGINT, commit,
 rollback and cleanup checks in both StepAPI modes. Empty strings can
 change metadata selection. Keep the original call and its failure visible.
+
+### WineHQ bug 61162
+
+[WineHQ #61162](https://bugs.winehq.org/show_bug.cgi?id=61162) tracks the
+ANSI primary key lookup with an omitted catalog or schema. The
+[public attachment 83294](https://bugs.winehq.org/attachment.cgi?id=83294)
+matched the original ZIP (12,335 bytes, SHA-256
+`217a7eb86292c50d21b91f60df286353ba926680ceca655d0e46ef9391dd64ab`).
+It contains four console captures, four Wine ODBC traces and a native
+Windows log excerpt. In `wine-12.0-rc3-sqlite-0.12.0-odbc.txt`, compare
+lines 167, 180 and 193 with the successful call at line 206.
+
+After a Wine update, repeat the [four cases](#wine-primary-key-lookup)
+in a fresh win64 prefix with the built-in manager and no DLL overrides.
+Use the public x64 driver for reproduction. Capture a second run with
+`WINEDEBUG=+odbc`. All four calls must return the single column name
+`id`. Then rerun the unmodified file probe in both StepAPI modes and
+check cleanup. A successful connection alone does not test this path.
 
 ## Linux 0.13.0-alpha.2.1 package startup
 
