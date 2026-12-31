@@ -4,10 +4,10 @@
 
 ## Current scope
 
-**0.13.0 is in release preparation.** The last driver build is Alpha.8.
-Alpha.9 measured that build. Alpha.10 verified its installed x86 and x64
-clients. Alpha.11 rehearsed release recovery in Wine. These test
-milestones do not require a version bump. See the
+**0.13.0-rc.1 is in qualification.** Alpha.9 measured the Alpha.8 driver
+and Alpha.10 verified its installed x86 and x64 clients. Alpha.11
+rehearsed release recovery in Wine. RC1 needs its own package, upgrade
+and client results before a stable draft. See the
 [remaining work](#remaining-work-for-0130) and the
 [release checks](#release-checks). The table below summarizes the
 [0.12.0 release](#verified-draft) and the limits of the available evidence.

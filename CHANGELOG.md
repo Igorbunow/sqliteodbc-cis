@@ -8,10 +8,25 @@ test builds have different scopes. For exact test conditions use the
 [acceptance index](cis-fork/tests/README.md). For planned work see the
 [roadmap](cis-fork/ROADMAP.md).
 
-[Development](#unreleased) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
+[Development](#unreleased) · [0.13.0 RC1](#0130-rc1) · [0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
 
 ## Unreleased
+
+## 0.13.0-rc.1
+
+This candidate starts qualification of the changes since 0.12.0. It
+keeps the Alpha.8 driver behavior. Use the [platform table](docs/PLATFORMS.md)
+to select a package. Windows 98/2000, XP and macOS remain experimental.
+
+- Clients now see `00.13.0000` in SQL_DRIVER_VER. For clients requiring
+  the previous value, set [LegacyDriverVer](docs/SETTINGS.md) to `1`.
+  Use `cis_driver_version()` for the full version including the RC suffix.
+- Keep existing DSNs and database files. Review the [metadata controls](docs/SETTINGS.md#metadata)
+  before changing catalog visibility, refresh behavior or caching.
+- The [Windows console](docs/WINDOWS-CONSOLE.md) handles color and
+  interactive prompts. The [ODBC probe](docs/TROUBLESHOOTING.md#prepare-an-issue-attachment)
+  can produce a local report for review before sharing.
 
 - Expand the [examples catalog](examples/README.md) with language,
   desktop CAD, industrial collection and archive examples. Each guide
