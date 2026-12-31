@@ -11,9 +11,9 @@ binding, UI and caching decisions. Record each route separately.
 [Sources, compiler commands and examples](../../examples/README.md) ·
 [Wine walkthrough](../../examples/wine/README.md) · [Managed clients](../../examples/MANAGED.md)
 
-Run `python3 -B cis-fork/tests/test_examples.py` offline for the seven
-synthetic databases, overwrite refusal, KiCad fields, LabVIEW query and
-aggregate values. The ODBC test skips without `--library`. For the full
+Run `python3 -B cis-fork/tests/test_examples.py` offline for the eight
+synthetic databases, overwrite refusal, KiCad fields, plate dimensions,
+LabVIEW query and aggregate values. The ODBC test skips without `--library`. For the full
 Linux check use a trusted package, Python with pyodbc, C and C++ compilers
 and unixODBC headers. Start without a custom library search path. Set
 `driver` to the absolute path to the actual driver file.
@@ -30,11 +30,36 @@ Do not point tests at an existing catalog. Run
 `python3 -B cis-fork/tests/test_documentation.py` to check navigation and
 the manual CAD SQL against the files.
 
+### Plate macros on Linux
+
+Use the [mechanical catalog](../../examples/PLATES.md) for manual steps.
+For automation, start at the repository root on Linux with Python 3.
+No existing DSN or CAD file is needed. Set `driver` as above. Install
+the [Calc components](../../examples/applications/libreoffice/README.md#get-ready)
+and `python3-uno` for `--calc`. Use the distribution Python with UNO.
+For `--appimage` set `fc` to the FreeCAD AppImage or its extracted
+`AppRun`, and `binding` to the [matching pyodbc directory](../../examples/applications/freecad/README.md#match-the-python-binding).
+Omit `--binding` if the embedded Python already has pyodbc.
+Choose one client or combine them as below.
+
+~~~sh
+python3 -B cis-fork/tests/test_plate_clients.py --library "$driver" --calc
+python3 -B cis-fork/tests/test_plate_clients.py --library "$driver" --appimage "$fc" --binding "$binding"
+"$(dirname "$driver")/cis-odbc" python3 -B cis-fork/tests/test_plate_clients.py --library "$driver" --calc --appimage "$fc" --binding "$binding"
+~~~
+
+The runner creates a temporary home, profiles, DSN, database and test
+documents. It runs the example source, checks the mapped driver and prints
+the actual manager path for each client. Check the printed path against the
+intended manager. Expect a PASS for each selected client and an unchanged
+database. A confined office process needs permission to load the driver
+and manager from their location. See [Calc troubleshooting](../../examples/applications/libreoffice/README.md#if-isql-works-but-libreoffice-cannot-load-the-driver).
+
 ### Recorded runs
 
 Debian 13 amd64, SQLite 3.55.0 from the Alpha.8 package built at `e9902ed`.
 Both system unixODBC 2.3.12 and packaged 2.3.12-cis5 were exercised.
-The seven fixtures passed offline checks. The two-manager runs read
+The original seven fixtures passed offline checks. The two-manager runs read
 the expected data with GCC 14 and Clang 19 C/C++, Python 3.13 with
 pyodbc 5.2, Free Pascal 3.2.2, PowerShell 7.4, Rust 1.85, Go 1.27
 (both routes), OpenJDK 17 and 21 JNI, and C#, VB.NET and F# under
@@ -49,6 +74,19 @@ hashes matched the package. The shared test User DSN refused duplicate
 registration. MinGW-w64 C and C++ and Go with cgo read the expected data
 on both architectures. Windows Python 3.14 x64 with pyodbc 5.5 also passed
 the reader and transaction. The file matched its original bytes.
+
+The eighth fixture passed the plate query and integrity checks. With both
+managers the FreeCAD 26.3.0 AppImage contents used Python 3.13 and pyodbc
+5.2.0. FreeCADCmd reopened the temporary FCStd and verified one valid
+solid for each label, dimensions, diameters, pitches and volumes. We also
+ran the GUI under Xvfb and [exported the reopened view](../../docs/images/cad/freecad-plates.png).
+LibreOffice Calc 26.8.3.1 ran the Basic macro through UNO. The new sheet
+matched all seven headings and 14 values. The source sheet stayed blank.
+The AutoCAD SELECT returned the same data through SDBC. The database
+bytes were unchanged. Both clients loaded the requested driver and their
+respective managers. The Calc run used a read-only library directory
+under `/usr/lib` inside an isolated filesystem. No system installation changed.
+The Base wizard, Windows CAD hosts and macOS recipes await native testing.
 
 The [KiCad example](../../examples/applications/kicad/README.md) ran in the
 native 10.0.9 schematic editor under Xvfb with temporary user settings.

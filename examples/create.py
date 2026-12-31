@@ -8,6 +8,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 SCRIPTS = {
     "demo": ["data/demo.sql"],
+    "plates": ["data/plates.sql"],
     "capture": ["applications/orcad/capture.sql"],
     "capture-full": ["applications/orcad/capture.sql", "applications/orcad/add-model.sql"],
     "capture-ru": ["applications/orcad/capture-ru.sql"],

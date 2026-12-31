@@ -44,8 +44,16 @@ and terminal. Use a Unicode reader to test conversion across the ODBC boundary.
 
 ## Applications
 
+For mechanical design start with [one shared parts table](PLATES.md).
+Compare the model with the spreadsheet, or look up a part in a Windows CAD tool.
+
 | Task | Start here | Files and DSNs |
 | --- | --- | --- |
+| Build two solids from database dimensions | [FreeCAD](applications/freecad/README.md) | Python macro and model view for `DemoMechanical` |
+| Check dimensions and stock in a spreadsheet | [LibreOffice](applications/libreoffice/README.md) | Calc Basic macro, optional Base wizard for `DemoMechanical` |
+| Browse plate dimensions in a drawing session | [AutoCAD](applications/autocad/README.md) | dbConnect query for `DemoMechanical` |
+| Look up a plate by part number | [Inventor](applications/inventor/README.md) | VBA and ADO for `DemoMechanical` |
+| Check stock in CAD or map an ERP catalog | [SOLIDWORKS and Electrical](applications/solidworks/README.md) | Shared VBA module or ODBC mapping for `DemoMechanical` |
 | Place resistors from a database | [KiCad](applications/kicad/README.md) | SQL and `.kicad_dbl` for `DemoKiCad` |
 | Configure Capture CIS | [OrCAD](applications/orcad/README.md) | Base, model/document and Cyrillic SQL. `DemoCapture`, `DemoCaptureFull` or `DemoCaptureRU` |
 | Browse a DbLib | [Altium](applications/altium/README.md) | Two-row SQL for `DemoAltium` |
@@ -68,6 +76,7 @@ compiler, driver version and expected versus actual result. Use synthetic data.
 | --- | --- |
 | Debian 13 amd64 | GCC and Clang C/C++, Python, .NET and Mono C#/VB/F#, FPC, PowerShell, Rust, Go, Java JNI and measurement reads with both unixODBC managers. [Repeat the checks](../cis-fork/tests/README.md#example-catalog). |
 | [KiCad on Debian](applications/kicad/README.md) | Both resistor lookups, placement and saved BOM with system and bundled unixODBC. [Screenshots and expected CSV](applications/kicad/README.md#place-and-verify). |
+| [FreeCAD and LibreOffice on Debian](PLATES.md) | Both managers. Saved and reopened geometry, Calc header and 14 values. [Repeat the checks](../cis-fork/tests/README.md#plate-macros-on-linux). |
 | Wine on Debian | [Tested Windows client paths and limits](wine/README.md#what-to-expect) |
 | Windows desktop, Windows 98/2000/XP, macOS | **Verification pending** for new programs, GUI integrations, native compilers and toolchains. Cross-compilation or Wine alone cannot qualify a guest. |
 | Existing CAD workflows | [Capture and Altium](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#manual-cad-examples-on-alpha1), [full mapping](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#full-capture-configuration) and [Russian fields](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#russian-column-names-in-capture-cis) used the same SQL. New generator and application combinations still need native checks. |

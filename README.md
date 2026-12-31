@@ -27,6 +27,7 @@ and how to keep the earlier `SQL_DRIVER_VER` for older applications.
 | --- | --- |
 | Run or adapt a small client | [Language catalog](examples/README.md#languages) · [Visual Studio and Mono](examples/MANAGED.md) · [Older Windows](examples/LEGACY.md) |
 | Use an existing Windows program on Linux | [Wine installation, test DSN and troubleshooting](examples/wine/README.md) |
+| Turn database rows into 3D parts | [FreeCAD model](examples/applications/freecad/README.md) · [Calc, AutoCAD, Inventor and SOLIDWORKS examples](examples/PLATES.md) |
 | Place two parts from an ODBC library | [KiCad project, screenshots and BOM](examples/applications/kicad/README.md) |
 | Try a database library or a measurement log | [Capture, Altium, LabVIEW and Excel](examples/README.md#applications) · [Industrial samples](examples/industrial/README.md) |
 | Read a database from Python, .NET, a spreadsheet or another ODBC client | [Create a read-only DSN and run a query](docs/GETTING-STARTED.md) |

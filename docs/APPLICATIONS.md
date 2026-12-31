@@ -30,6 +30,19 @@ the application as well as through an independent SQLite connection.
   [application checks](../cis-fork/unicode/INTERNATIONAL.md#application-checks)
   to compare the same sample through multiple clients.
 
+## Mechanical parts and stock
+
+Use the [two-plate catalog](../examples/PLATES.md) to compare two independent
+ODBC clients on Debian. [FreeCAD](../examples/applications/freecad/README.md)
+builds geometry via Python. [Calc](../examples/applications/libreoffice/README.md)
+reads dimensions and stock via LibreOffice SDBC. Both read the same DSN.
+
+Windows recipes awaiting verification cover
+[AutoCAD dbConnect](../examples/applications/autocad/README.md),
+[Inventor VBA](../examples/applications/inventor/README.md),
+[SOLIDWORKS VBA and Electrical ERP](../examples/applications/solidworks/README.md).
+Check which host features are installed before preparing the DSN.
+
 ## KiCad database libraries
 
 [Use the project library](../examples/applications/kicad/README.md)

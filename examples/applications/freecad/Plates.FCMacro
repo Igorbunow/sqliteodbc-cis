@@ -1,0 +1,79 @@
+# FreeCAD Python macro. Native Windows and macOS verification pending.
+# Creates one unsaved document. The active drawing and database are never edited.
+from contextlib import closing
+import math
+
+import FreeCAD as App
+import Part
+
+try:
+    import pyodbc
+except ImportError as exc:
+    raise ImportError("FreeCAD needs pyodbc for its embedded Python and an ODBC manager. "
+                      "See examples/applications/freecad/README.md.") from exc
+
+
+def read_plates():
+    sql = ("SELECT PartNumber, LengthMM, WidthMM, ThicknessMM, HoleDiameterMM, HolePitchMM "
+           "FROM MountingPlates WHERE PartNumber IN (?, ?) ORDER BY PartNumber")
+    with closing(pyodbc.connect("DSN=DemoMechanical;", autocommit=True)) as db:
+        with closing(db.cursor()) as cursor:
+            cursor.execute(sql, "MP-060", "MP-090")
+            rows = [tuple(row) for row in cursor]
+    if [row[0] for row in rows] != ["MP-060", "MP-090"]:
+        raise ValueError("Expected MP-060 and MP-090. Check the DemoMechanical DSN.")
+    for number, length, width, height, diameter, pitch in rows:
+        sizes = (length, width, height, diameter, pitch)
+        if not all(isinstance(value, int) and 0 < value <= 1000 for value in sizes):
+            raise ValueError("Expected positive integer millimetres up to 1000 for " + number)
+        if diameter >= min(width, pitch) or pitch + diameter >= length:
+            raise ValueError("Holes must be separate and inside " + number)
+    return rows
+
+
+def make_plate(doc, row, offset):
+    number, length, width, height, diameter, pitch = row
+    solid = doc.addObject("Part::Box", "Blank")
+    solid.Length, solid.Width, solid.Height = length, width, height
+    solid.Placement = App.Placement(App.Vector(0, offset, 0), App.Rotation())
+    for x in ((length - pitch) / 2, (length + pitch) / 2):
+        tool = doc.addObject("Part::Cylinder", "Drill")
+        tool.Radius = diameter / 2
+        tool.Height = height + 2
+        tool.Placement = App.Placement(App.Vector(x, offset + width / 2, -1), App.Rotation())
+        cut = doc.addObject("Part::Cut", "Bore")
+        cut.Base, cut.Tool = solid, tool
+        if App.GuiUp:
+            solid.ViewObject.Visibility = False
+            tool.ViewObject.Visibility = False
+        solid = cut
+    solid.Label = number
+    doc.recompute()
+    volume = (length * width - 2 * math.pi * (diameter / 2) ** 2) * height
+    if (not solid.Shape.isValid() or len(solid.Shape.Solids) != 1 or
+            not math.isclose(solid.Shape.Volume, volume, rel_tol=1e-7)):
+        raise ValueError("Unexpected solid or hole volume for " + number)
+    App.Console.PrintMessage("%s: %.3f mm^3\n" % (number, solid.Shape.Volume))
+    return solid
+
+
+def build_plates():
+    rows = read_plates()
+    doc = App.newDocument("ODBCPlates")
+    try:
+        short = make_plate(doc, rows[0], 0)
+        long_plate = make_plate(doc, rows[1], rows[0][2] + 12)
+        if App.GuiUp:
+            import FreeCADGui as Gui
+            short.ViewObject.ShapeColor = (0.20, 0.58, 0.86)
+            long_plate.ViewObject.ShapeColor = (0.96, 0.62, 0.19)
+            view = Gui.getDocument(doc.Name).activeView()
+            view.viewAxonometric()
+            view.fitAll()
+    except Exception:
+        App.closeDocument(doc.Name)
+        raise
+    App.Console.PrintMessage("PASS DemoMechanical: two plates, four through holes\n")
+
+
+build_plates()

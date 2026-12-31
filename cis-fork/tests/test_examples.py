@@ -63,6 +63,16 @@ class ExampleTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT PartNumber, PartValue FROM Resistors ORDER BY 1')
                              .fetchall(), [('R-010', '10k'), ('R-047', '47k')])
 
+    def test_plates(self):
+        with self.database('plates') as db:
+            self.assertEqual(db.execute(script('applications/autocad/plates.sql')).fetchall(),
+                             [('MP-060', 60, 24, 4, 6, 40, 12),
+                              ('MP-090', 90, 32, 6, 8, 64, 5)])
+            self.assertEqual(db.execute(
+                'SELECT Manufacturer, Description FROM MountingPlates ORDER BY PartNumber'
+            ).fetchall(), [('CIS Demo', 'Short plate'), ('CIS Demo', 'Long plate')])
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
+
     def test_kicad(self):
         config = json.loads(script('applications/kicad/demo.kicad_dbl'))
         self.assertEqual(config['source']['dsn'], 'DemoKiCad')

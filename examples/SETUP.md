@@ -14,6 +14,7 @@ language exercise. For an application substitute the name from the table.
 | Name | SQL in execution order | DSN |
 | --- | --- | --- |
 | `demo` | [demo.sql](data/demo.sql) | `CISDemo` |
+| [`plates`](PLATES.md) | [plates.sql](data/plates.sql) | `DemoMechanical` |
 | `capture` | [capture.sql](applications/orcad/capture.sql) | `DemoCapture` |
 | `capture-full` | [capture.sql](applications/orcad/capture.sql) then [add-model.sql](applications/orcad/add-model.sql) | `DemoCaptureFull` |
 | `capture-ru` | [capture-ru.sql](applications/orcad/capture-ru.sql) | `DemoCaptureRU` |
