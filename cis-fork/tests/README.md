@@ -387,6 +387,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | Capture CIS | [Run one test](CAPTURE-TESTS.md), [matrix and evidence](ORCAD-UNICODE-ACCEPTANCE.md), [locale and font recovery](../CAPTURE-LOCALES.md) |
 | Altium Designer | [DbLib viewing](#altium-dblib-viewing), [Capture and Altium results](WINDOWS-ACCEPTANCE.md#live-cad-on-the-0130-draft) |
 | Capture fixtures | [Base](ORCAD-CIS-FIXTURE.md), [catalog](ORCAD-CIS-CATALOG.md), [edge cases](ORCAD-CIS-EDGE.md), [types](ORCAD-CIS-TYPES.md), [LIKE escapes](ORCAD-CIS-LIKE-ESCAPE.md), [result metadata](ORCAD-CIS-RESULT-METADATA.md) |
+| 0.13.0 baseline | [Identifier lengths, driver discovery and Linux checks](../AUDIT-0.13.0.md) |
 | Historical design reviews | [0.3 audit](../AUDIT-0.3.0.md), [0.7 audit](../AUDIT-0.7.0.md), [0.8 audit](../AUDIT-0.8.0.md) |
 
 Historical reports record failures, retries and machine-specific commands.

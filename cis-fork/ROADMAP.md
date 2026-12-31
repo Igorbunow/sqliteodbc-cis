@@ -4,6 +4,208 @@
 
 ## Current scope
 
+**0.14.0 is in planning.** Start with the [0.13.0 audit](AUDIT-0.13.0.md),
+the [driver comparison](AUDIT-0.13.0.md#comparison-with-current-odbc-drivers)
+and the [first reproducible discrepancy](AUDIT-0.13.0.md#identifier-length-reproduction).
+The reference is the [published 0.13.0 release](#public-verification-of-0130).
+The branch still uses its version and binaries for comparison.
+
+[Proposed stages](#plan-for-0140) · [Client investigations](#compatibility-investigations) ·
+[Release gates](#0140-release-gates) · [0.13.0 history](#plan-for-0130) ·
+[0.12.0 history](#stable-0120-handoff) · [Later candidates](#candidates-for-later-work)
+
+## Plan for 0.14.0
+
+**Goal.** A client can discover what its connection supports, retrieve
+unambiguous metadata and tell whether a failed operation changed data.
+A maintainer can reproduce the result on a known binary and verify the
+same bytes after publication.
+
+These are proposed stages. Each starts with a baseline on the same
+fixture and ends with a test record. Identify the source, binary digest,
+manager, ABI, API variant, StepAPI mode and actual execution environment.
+Record the first unexpected result and a reduced case. Change the
+component responsible only when the control isolates it. A test and
+a documented limitation can close an investigation outside the driver.
+
+| Order | Priority | Deliverable | Can start after |
+| --- | --- | --- | --- |
+| [Alpha.1](#alpha1-identifier-lengths) | First | Accurate identifier discovery and safe client example | Published baseline |
+| [Alpha.2](#alpha2-driver-and-manager-diagnostics) | High | Capability and behavior comparison in diagnostics | Alpha.1 fixtures |
+| [Alpha.3](#alpha3-numeric-input-and-write-outcomes) | High | Exact input conversion and write outcome tests | Baseline, reuse Alpha.2 diagnostics |
+| [Alpha.4](#alpha4-catalog-consistency) | High | Catalog equivalence, invalidation and access checks | Alpha.1 names and Alpha.2 routes |
+| [Alpha.5](#alpha5-batch-and-stream-lifetime) | Medium | Array, cursor, stream and cancellation regressions | Alpha.2 and Alpha.3 |
+| [Alpha.6](#alpha6-public-release-verification) | Required before RC | Repeatable read-only public download verification | Independent of driver changes |
+
+Preserve the file format, positional bindings, existing DSNs, presets,
+Unicode and legacy code page behavior, read-only protections and support
+for older systems. Keep optional features opt-in. Review any new public
+setting against the [settings table](../docs/SETTINGS.md), both GUI
+languages, [supported targets](../docs/PLATFORMS.md) and example clients.
+Avoid adding options for behavior already covered by the specification.
+
+### Alpha.1 Identifier lengths
+
+1. Extend the [inventory](tests/test_odbc_inventory.py) or add a focused
+   companion. First demonstrate the three 255 reports and successful
+   300-character retrieval against the released driver. Include 127,
+   255, 256 and 300 characters, common 255-character prefixes, quoted
+   identifiers, aliases, Cyrillic, CJK and a supplementary character.
+2. Compare SQLGetInfo with SQLDescribeCol, SQLColAttribute, SQLTables,
+   SQLColumns and key lookup. Test length-only, one short, exact with
+   terminator, then retry. Distinguish bytes, SQLWCHAR units and character
+   counts. Exercise direct W, manager A/W, both StepAPI modes and ODBC
+   2, 3 and 3.8 where supported. Include the native Windows x86/x64
+   manager before accepting a change to the advertised contract.
+3. Review the [three definitions](AUDIT-0.13.0.md#identifier-length-reproduction)
+   independently in the [information switch](../sqliteodbc-0.99991/sqlite3odbc.c).
+   Use the specified unknown value where applicable. Document the
+   rationale for the general identifier field. Check clients that
+   allocate fixed buffers or interpret zero as an empty name.
+
+**Exit.** Each reported bound has an evidence-backed meaning. Full reads
+and retries distinguish both long names, with the right lengths, warnings
+and terminators at each boundary. No client selects the wrong column.
+Keep ordinary short labels, SQLSTATEs and exact values unchanged.
+Add a retry example to the [ODBC reference](ODBC_API.md#remaining-work).
+
+### Alpha.2 Driver and manager diagnostics
+
+- Extend the [local probe](tools/odbc_probe.py) with an optional
+  capability report. Preserve existing invocations and JSON fields.
+  Record the selected route, function flags and small behavioral tests
+  separately. Distinguish supported, unsupported, unavailable and failed.
+  Require a deliberate, trusted choice of library for direct calls.
+- Compare SQLGetFunctions individually and by bitmap, SQLGetInfo, ANSI
+  diagnostic length and statement cancellation. Exercise [ODBC 3.8](tests/test_odbc38_compat.py)
+  on disposable data. Capture the current HY095 report for ID 1022 and
+  the actual HY008 completion independently. Never infer connection
+  cancellation from a statement result.
+- Repeat with the stock and private managers, native Windows and Wine
+  where available. Keep [known ANSI exceptions](AUDIT-0.13.0.md#what-the-manager-changes)
+  specific to the tested stack. Review upstream changes against
+  [private manager tests](tools/unixodbc/README.md) before patching.
+
+**Exit.** A user can distinguish failure to connect from an optional
+feature mismatch. Each exception names the exact route and case.
+Unexpected exceptions fail the check. Existing probes and offline
+[issue ZIP tests](tests/test_odbc_probe.py) still pass. The optional
+attachment excludes paths, DSNs, SQL, connection strings and secrets.
+
+### Alpha.3 Numeric input and write outcomes
+
+- Turn the [Capture grouped integer](../docs/CAD.md#capture-rejects-a-grouped-integer)
+  into a portable regression. Compare `2147483648` with versions grouped
+  by spaces, U+00A0 and U+202F. Check signs, empty strings, NULL, range
+  boundaries, values beyond exact double precision, fractional input
+  and [declared decimal scale](tests/test_decimal_types.py).
+- Exercise numeric and text bindings, ANSI and wide, including short
+  buffers. Separate input conversion, storage class and display. Check
+  native error, SQLSTATE, row and parameter attribution where supported.
+  Query the file independently after commit, rollback and failed input.
+- Use a temporary CAD fixture for linked records. Keep a copyable
+  ungrouped example, a recovery instruction and exact expected values
+  in the guide. Never normalize separators silently.
+
+**Exit.** Grouped integer input on the reproduced binding still yields
+22018. The valid control stores the exact integer. A failed and rolled
+back attempt leaves no extra part or link. A corrected attempt stores
+one part and one link. Record out-of-range and truncation separately.
+
+### Alpha.4 Catalog consistency
+
+- Expand [metadata tests](tests/test_metadata_options.py) across
+  SchemaRefresh, CatalogObjects and MetadataCache. Compare ordered
+  results, types and privileges with Off and Auto on the same fixture.
+  Include NULL, empty, wildcard, escaped and exact arguments, long shared
+  prefixes, views, FTS shadow tables and a restricted column.
+- Use two connections. Test committed and rolled-back DDL, reprepare,
+  ATTACH/DETACH, transaction changes and reconnect. Compare with a fresh
+  independent connection at the same snapshot. Verify restricted writes
+  stay denied even when all catalog objects are visible.
+- Repeat the [paired benchmark](tests/README.md#metadata-cache-on-linux-and-smb)
+  locally, then on an approved disposable share when available. Record
+  call counts, medians, variation and cold versus warm results. Keep
+  remote trials separate. Never use multi-host WAL.
+
+**Exit.** Zero unexplained result differences, stale classifications or
+permission changes. Record expected differences between explicit modes.
+Keep MetadataCache off by default. A performance proposal requires
+reproducible benefit on a named workload and measured memory cost.
+
+### Alpha.5 Batch and stream lifetime
+
+- Combine [array tests](tests/test_windows_arrays.py) with a failure in
+  the first, middle and last set. Check processed counts, row status,
+  diagnostic positions and persisted rows under autocommit and explicit
+  transactions. Test result advancement and early close of opt-in batches.
+- Compare buffered and stepped reads, deferred parameters and incremental
+  [BLOB reads](tests/test_blob_read.py) and [writes](tests/test_blob_write.py).
+  Measure time to first row, full drain and peak memory separately.
+  Check empty and NULL values, chunk boundaries and data larger than
+  the buffer. Compare exact content and byte counts after reopen.
+- Add lock contention, timeout, cancellation, statement reuse, disconnect
+  and rollback to the highest-risk paths. Bound each isolated process.
+  Track [shared descriptor, Excel and platform controls](#compatibility-investigations)
+  separately. Compare blank Excel automation with QueryTables and record
+  both process exits. Never end a pre-existing session.
+
+**Exit.** No partial committed BLOB, duplicate replay, stale binding or
+unexplained persistence. Each status agrees with the independent read.
+A canceled statement can be reused or produces its documented sequence
+error. Keep explicit ARD detachment until the alternate control passes.
+
+### Alpha.6 Public release verification
+
+- Add a separate, read-only command beside the existing [draft checks](../docs/BUILDING.md#preview-publication).
+  Reuse [release layout and verification](packaging/release-assets.py).
+  Derive the expected set from the release plan and compare the signed
+  tag target, release ID, asset IDs, names, sizes, SHA-256, manifests,
+  build identity and installer copies against an accepted receipt.
+- Test offline first with a saved release and synthetic responses.
+  Cover a missing, extra, duplicated, renamed or replaced asset, a
+  changed ID with identical bytes, stale metadata, malformed checksum,
+  truncated download and interrupted transfer. Separate generated source
+  downloads from published assets. Require Latest only on request.
+- On an authorized live check, fetch anonymous public bytes in a new
+  folder. Limit requests to reads. Never publish, edit, retag, upload,
+  change Latest or refresh the trusted receipt on a discrepancy.
+
+**Exit.** A valid historical release passes without being Latest.
+Each negative fixture exits nonzero and identifies the mismatch or
+incomplete check. Repeat the [public verification](#public-verification-of-0130)
+on the same release without any change to its state.
+
+### 0.14.0 release gates
+
+1. **Before RC.** Close or explicitly defer each stage with evidence,
+   resolve every unexplained regression, update the settings, examples,
+   compatibility notes and changelog. Preserve the status of native,
+   emulated, structural and unrun checks separately.
+2. **Candidate.** Repeat the [Linux matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-rc1-qualification)
+   on ten glibc and musl targets, including CLI startup, manager selection,
+   deployment and rollback. Recheck the Windows x86/x64 package, ARM64
+   controls, test signatures, console and [installer transition](tests/WINDOWS-TRANSITIONS.md)
+   from the previous stable release and back with the same temporary
+   DSN and data. Repeat the combined suite (38 x64 stages at baseline)
+   and both client widths. Rebuild and requalify after RC code changes.
+3. **Package coverage.** Use the agreed layout (18 files at baseline).
+   Keep XP, 98/2000 and macOS experimental. Verify both Universal 2
+   slices and run the exact ZIP on native hosts where available. Keep
+   ARM64 Windows, old Windows guests, Apple Silicon and macOS 14 native
+   results open until observed. A non-elevated PowerShell run has the
+   lowest priority and waits for an available session. No system changes
+   are needed for it.
+4. **Draft and stable.** Follow [release checks](#release-checks).
+   Match provenance, manifest, receipt and native acceptance to the
+   actual candidate. Recheck Capture switching, integer input and search,
+   Altium viewing and independent ODBC writes. Data loss, unauthorized
+   writes, incorrect identity, failed recovery or unexplained regressions
+   block release. Release builds, signing a tag and publishing are
+   separate decisions. Verify public bytes after publication.
+
+## Plan for 0.13.0
+
 **0.13.0 was published as stable Latest on 31 December 2026.** All
 [18 release files](#verified-0130-draft) matched the accepted download
 after the [native Windows cycle](tests/WINDOWS-ACCEPTANCE.md#windows-0130-draft-acceptance)
@@ -18,20 +220,9 @@ passed upgrade, rollback and return from Alpha.8, both client widths
 and all 38 x64 stages. [ARM64 ANSI catalog calls](tests/WINDOWS-ACCEPTANCE.md#windows-0130-rc1-local-qualification)
 with NULL filters still fail under Wine. See the
 [release record](#release-sequence-for-0130) and the
-[release checks](#release-checks). The table below summarizes the
-[0.12.0 release](#verified-draft) and the limits of the available evidence.
+[release checks](#release-checks).
 
-| Area | Evidence | Remaining boundary |
-| --- | --- | --- |
-| Linux | [Draft checks](#verified-draft) and [RC3 deployment](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) | The draft workflow used QEMU for armhf and riscv64 and a native runner for arm64. |
-| Windows | [Native upgrade from RC3](tests/WINDOWS-ACCEPTANCE.md#native-windows-results-for-the-draft) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
-| Experimental 98 and 2000 | [One x86 ZIP, two profiles](tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3) | Native guest testing, MDAC and actual clients remain open. |
-| Experimental XP | [Independent ZIP and setup](tests/WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc3) | Native x86 SP3 and x64 SP2 remain open. The installer is unsigned. |
-| Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. The [RC3 test ZIP](#rc3-full-github-test) passed on Intel. iODBC, Rosetta and notarization remain outside this trial. |
-| International applications | [Live CAD results](tests/WINDOWS-ACCEPTANCE.md#capture-cis-and-altium-results-for-the-draft), [development checks](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | CP936 direct placement and individual font dependencies remain unresolved. |
-| Localization | [Language selection](README.md#windows-interface-language) | Review translations with fluent users and check additional DPI settings. |
-
-## Plan for 0.13.0
+### Original scope and results
 
 **Goal.** Help any SQLite ODBC user identify the driver a client actually
 loaded, reproduce a problem with disposable data and verify an upgrade or
@@ -287,7 +478,7 @@ shell profile separately. Keep the diagnostic probe in step 3 in scope.
 
 ### Compatibility investigations
 
-Run these alongside the core work when the relevant client is available.
+Carry these questions into 0.14.0 when the relevant client is available.
 Keep separate results for the driver, the manager and the application.
 A reproducible driver regression takes priority over new features.
 
@@ -300,8 +491,9 @@ A reproducible driver regression takes priority over new features.
 
 ### Platform and release decisions
 
-- Prioritize a native run of the **same** Universal 2 ZIP on Intel and
-  Apple Silicon, then Windows ARM64 and native ARMv7 and RISC-V Linux.
+- Intel ran the [exact 0.13.0 ZIP](#verified-0130-draft). Prioritize
+  Apple Silicon and macOS 14 with the same archive, followed by Windows
+  ARM64 and native ARMv7 and RISC-V Linux.
   Collect results on Windows 7, a 32-bit Windows OS and isolated XP,
   98/98 SE and 2000 guests when available. Record architecture, ABI,
   manager, read/write behavior, rollback, upgrade and removal. Keep
@@ -321,15 +513,23 @@ A reproducible driver regression takes priority over new features.
   Block release on unexplained regressions, data loss or failed recovery.
   After a code change to the RC, build a fresh candidate and repeat the
   agreed test matrix across all targets. Record any unavailable native runs.
-- If time permits, automate a read-only comparison of published assets
-  with the accepted draft receipt. Check tag, release ID, asset IDs,
-  names, hashes and stable Latest status. Derive the file set from the
-  release plan. Report differences without modifying the release.
+- The [manual public comparison](#public-verification-of-0130) passed.
+  Its automation is proposed for [Alpha.6](#alpha6-public-release-verification).
 
 Defer [additional ports, persistent collations and new parameter binding
 interfaces](#candidates-for-later-work) until their prerequisites are met.
 
 ## Stable 0.12.0 handoff
+
+| Area | Evidence | Remaining boundary |
+| --- | --- | --- |
+| Linux | [Draft checks](#verified-draft) and [RC3 deployment](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) | The draft workflow used QEMU for armhf and riscv64 and a native runner for arm64. |
+| Windows | [Native upgrade from RC3](tests/WINDOWS-ACCEPTANCE.md#native-windows-results-for-the-draft) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
+| Experimental 98 and 2000 | [One x86 ZIP, two profiles](tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3) | Native guest testing, MDAC and actual clients remain open. |
+| Experimental XP | [Independent ZIP and setup](tests/WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc3) | Native x86 SP3 and x64 SP2 remain open. The installer is unsigned. |
+| Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. The [RC3 test ZIP](#rc3-full-github-test) passed on Intel. iODBC, Rosetta and notarization remain outside this trial. |
+| International applications | [Live CAD results](tests/WINDOWS-ACCEPTANCE.md#capture-cis-and-altium-results-for-the-draft), [development checks](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | CP936 direct placement and individual font dependencies remain unresolved. |
+| Localization | [Language selection](README.md#windows-interface-language) | Review translations with fluent users and check additional DPI settings. |
 
 ### Verified draft
 

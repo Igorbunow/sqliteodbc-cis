@@ -93,6 +93,7 @@ native code, row and column attribution where available. See
 
 | Area | Practical boundary |
 | --- | --- |
+| Long names | A reported maximum of 255 can be smaller than a real identifier. Get the actual length with SQLDescribeCol, reserve space for the terminator and retry on 01004. [Reproduction and results](AUDIT-0.13.0.md#identifier-length-reproduction) |
 | Descriptors | Explicitly detach shared ARDs from **every** associated statement before freeing them. [Windows manager observations](COMPATIBILITY.md#windows-shared-ard-lifetime) |
 | Diagnostic lengths | The Windows manager has known ANSI length differences. Compare direct and manager routes. [Diagnostic checks](tests/DIAGNOSTIC-ACCEPTANCE.md) |
 | Async | Polling and Windows notifications depend on the function and manager. Test cancellation, timeouts and completion on the actual client. [Statement notifications](tests/ODBC-ACCEPTANCE.md#statement-notifications--alpha346) |

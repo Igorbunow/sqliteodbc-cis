@@ -73,7 +73,8 @@ LibreOffice spreadsheet and Windows CAD lookups.
 | [Build guide](BUILDING.md) | Debian prerequisites, cross-compilers, packaging and [verification of a full Actions run](BUILDING.md#check-a-full-test-run) |
 | [Test directory](../cis-fork/tests/README.md) | Choose a regression, read acceptance reports or reproduce a finding |
 | [Contributing](../CONTRIBUTING.md) | Report a result, propose a patch or review translations |
-| [Roadmap](../cis-fork/ROADMAP.md) | Remaining work and release criteria |
+| [Roadmap](../cis-fork/ROADMAP.md) | Proposed 0.14.0 stages, acceptance criteria and release history |
+| [0.13.0 audit](../cis-fork/AUDIT-0.13.0.md) | Client-visible limits, comparison with five drivers and repeatable Linux checks |
 | [Changelog](../CHANGELOG.md) | Release summaries, migration notes and the detailed development record |
 
 ## Licenses and source material

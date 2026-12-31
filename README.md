@@ -102,7 +102,8 @@ changed, what remains compatible and how to try both drivers side by side.
 
 [Local builds and emulators](docs/LOCAL-BUILDS.md) ·
 [Build from source](docs/BUILDING.md) · [Tests and results](cis-fork/tests/README.md) ·
-[Roadmap](cis-fork/ROADMAP.md) · [Report a bug](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=bug.md) ·
+[Roadmap](cis-fork/ROADMAP.md) · [Driver audit](cis-fork/AUDIT-0.13.0.md) ·
+[Report a bug](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=bug.md) ·
 [Share a working configuration](https://github.com/Igorbunow/sqliteodbc-cis/issues/new?template=compatibility.md)
 
 A short description is enough to [report a problem](CONTRIBUTING.md#report-a-problem).
