@@ -555,13 +555,78 @@ between cases.
 Run `python3 -I -B cis-fork/tests/test_excel_shutdown.py` to check the
 controller without Office. The process handle test runs on Windows only.
 
+## Installed Windows clients
+
+Use [windows_clients.py](windows_clients.py) on a Windows x64 test PC
+with a verified combined local installation (metadata controls from
+0.13.0-alpha.8 or later), both registered clients and the original
+package under `packs/cis-<driver-commit-prefix>`. No installation wizard
+is involved. Use the usual session. Elevation is logged and accepted.
+The host needs x64 Python with the Windows launcher. The two private
+Python clients run from separate temporary folders without pip or PATH
+changes. Expect temporary databases and random User DSNs. Use the same
+ACP as the reference (1251 for the Cyrillic ANSI error cases).
+
+### Prepare a client kit on Debian
+
+Use the [previously verified pair](WINDOWS-TRANSITIONS.md) whose candidate
+is on the PC. Set `transition` to its transition.json and `pin` to the
+trusted digest from that run. Set `reference` to the nested runtime logs
+directory containing clients-*/diagnostics.log, contracts-*.log and
+the sqlite-errors.log subdirectory. Use the reviewed Windows x64 reference
+for this driver. Only per-case hashes of the ANSI comparisons enter the
+manifest. A changed baseline needs independent review.
+
+In `deps` place both Windows embeddable ZIPs (32-bit and 64-bit) from
+[CPython 3.12.10](https://www.python.org/downloads/release/python-31210/)
+and the standard cp312 win32 and win_amd64 wheels from
+[pyodbc 5.5.0](https://pypi.org/project/pyodbc/5.5.0/#files).
+The [generator](prepare_windows_clients.py) lists exact names and SHA-256
+digests. These pins describe the private test clients. They do not
+restrict applications using the driver. From the committed source tree,
+select a new output folder in `out` and run
+
+~~~sh
+python3 -B cis-fork/tests/prepare_windows_clients.py --transition "$transition" --pin "$pin" \
+  --logs "$reference" --deps "$deps" --out "$out"
+~~~
+
+Copy the whole output to a new folder under `tests` next to the existing
+`packs` directory. Verify all transferred bytes before executing any
+script. Preserve the printed manifest digest separately from the kit.
+
+### Run the checks
+
+Close ODBC setup windows, leave the desktop unlocked and start PowerShell
+in the copied folder. Enter the trusted digest when prompted.
+
+~~~powershell
+$pin = (Read-Host 'Verified clients.json SHA-256').Trim()
+py -3-64 -I -B -X utf8 .\windows_clients.py $pin
+~~~
+
+Append `--copy` to verify the Unicode clipboard. This replaces its contents
+with a synthetic preview. Save anything needed first. The default runs
+the remaining dialog checks without using the clipboard. Do not click the
+automated dialogs. Use `--arch x86` or `--arch x64` for a repeat.
+
+Read `logs/<UTC>/run.log` and the two architecture folders. Require
+7/7 probes, [384/384 catalog calls](#windows-catalog-comparison), three
+metadata routes, both dialogs and unchanged installation and registration.
+Two negative probes deliberately reject bad input and a different revision.
+The three ANSI sweeps compare every known length discrepancy against the
+reference. Matching deviations remain XFAIL. A change, including a fix,
+needs review. A single-client repeat covers only the selected architecture.
+Keep logs local. See [troubleshooting](../../docs/TROUBLESHOOTING.md)
+before sharing a filtered ZIP.
+
 ## Windows catalog comparison
 
 Run [windows_metadata.py](windows_metadata.py) from the repository root
 with Windows Python matching the installed DLL. It uses the standard
 library, reads the driver registration and creates only in-memory data.
 No DSN, elevation, administrator password or external server is needed.
-Use an ordinary PowerShell window to check standard-user access.
+Both normal and elevated PowerShell sessions are accepted.
 
 1. Find the DLL for your process architecture in the verified Windows
    package. Copy its 64-character SHA-256 from the corresponding

@@ -4,7 +4,10 @@
 
 ## Current scope
 
-Start with the [0.13.0 plan](#plan-for-0130) or the
+**0.13.0 is in client qualification.** The last driver build is Alpha.8.
+Alpha.9 measured that build. Alpha.10 tests its installed x86 and x64
+clients. These milestones do not require a version bump. See the
+[remaining work](#remaining-work-for-0130) and the
 [release checks](#release-checks). The table below summarizes the
 [0.12.0 release](#verified-draft) and the limits of the available evidence.
 
@@ -32,17 +35,21 @@ version queries directly and through the Windows driver manager.
 Alpha.5 isolates descriptor allocation with DuckDB and Wine's test driver.
 Alpha.6 makes [reporting an issue](../CONTRIBUTING.md#report-a-problem)
 possible with a short description and an optional local diagnostic ZIP.
+Alpha.7 compared six catalog functions before Alpha.8 introduced per-connection
+metadata controls. Alpha.9 measured them locally and over SMB. The
+[examples](../examples/README.md) now cover programming languages, desktop
+applications and industrial data collection, reporting and recovery.
 
 | Milestone | Delivered | Status and follow-up |
 | --- | --- | --- |
 | Alpha.1, steps 1 and 2 | [Getting started with CAD](../docs/CAD.md), driver identification and the compatibility switch on [Linux](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha1-driver-identity) and [Windows](tests/WINDOWS-ACCEPTANCE.md#native-upgrade-and-version-queries) | The [WineHQ retest](tests/WINDOWS-ACCEPTANCE.md#winehq-on-debian) passed ANSI version queries on x86 and x64. |
 | Alpha.2, step 3 and [shell fixes](#alpha2-windows-sqlite-shell) | [Diagnostic probe](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha2-odbc-probe) and versioned SQLite patches. The Alpha.2.1 qualification build passed [ten Linux startup checks](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0130-alpha21-package-startup) and the [installed Windows console checks](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha21-combined-package). | The native upgrade was one-way. Step 4 moved to Alpha.3. |
-| Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | All four native reads and the [continuation](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed) passed in an elevated session. Standard-user acceptance remains open. |
+| Alpha.3, step 4 | [Pair generator, offline replay and Wine tests](tests/WINDOWS-ACCEPTANCE.md#windows-0130-alpha3-package-pair) | All four native reads and the [continuation](tests/WINDOWS-ACCEPTANCE.md#native-alpha3-acceptance-completed) passed in an elevated session. Non-elevated testing is a future opportunity. |
 | Alpha.4, manager compatibility | [Windows and Wine comparison](tests/WINDOWS-ACCEPTANCE.md#native-windows-and-wine-comparison) on x86 and x64. Native ANSI version calls passed. Explicit ARD detachment avoided the crash on both architectures. | Compare implicit release on another Windows manager build or with an independent driver. Wine 10, 11.0 and 12.0-rc3 stopped at allocation. |
 | Alpha.5, independent ARD control | [Wine regression and independent driver](tests/WINDOWS-ACCEPTANCE.md#alpha5-independent-descriptor-checks). The [local Wine experiment](tests/wine-ard/README.md) passed all 18 SQLiteODBC-CIS checks. [Native DuckDB](tests/WINDOWS-ACCEPTANCE.md#native-duckdb-comparison) confirmed both allocation calls work on Windows. | [WineHQ #61161](tests/WINDOWS-ACCEPTANCE.md#winehq-bug-61161) covers allocation. [Recheck stock Wine](tests/wine-ard/README.md#recheck-stock-wine) after an update. For Windows release, use another manager build or a driver that first shows 4 and 4. |
-| Alpha.6, issue reports | [Short templates and optional local ZIP](../docs/TROUBLESHOOTING.md#prepare-an-issue-attachment). [Archive checks](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha6-issue-attachments) on Debian and Wine. [Native Windows x64](tests/WINDOWS-ACCEPTANCE.md#alpha6-native-issue-attachments) passed 7/7. | Standard-user access remains untested. [WineHQ #61162](tests/DIAGNOSTIC-ACCEPTANCE.md#winehq-bug-61162) covers primary key lookup. Repeat all [four cases](tests/DIAGNOSTIC-ACCEPTANCE.md#wine-primary-key-lookup) after a Wine update. |
-| Alpha.7, catalog compatibility | [Repeatable metadata checks](tests/README.md#windows-catalog-comparison) on temporary data. [Wine results](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix) cover six functions in [#61162](https://bugs.winehq.org/show_bug.cgi?id=61162#c1). | [Native Windows x64](tests/WINDOWS-ACCEPTANCE.md#alpha7-native-catalog-matrix) passed 384/384 lookups and 7/7 probe checks. Non-elevated access remains untested. Retest both ANSI routes after Wine updates. |
-| Alpha.8, metadata policy | [Metadata options](../docs/SETTINGS.md#metadata), [connection preview and network preset](../docs/WINDOWS-GUI.md#connection-string) on shared driver sources. | [Windows upgrade and metadata](tests/WINDOWS-ACCEPTANCE.md#alpha8-upgrade-and-metadata) passed 3/3 x64 routes and all 38 runtime stages. [Repeat the checks](tests/README.md#metadata-options). Measure a real share separately. |
+| Alpha.6, issue reports | [Short templates and optional local ZIP](../docs/TROUBLESHOOTING.md#prepare-an-issue-attachment). [Archive checks](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha6-issue-attachments) on Debian and Wine. [Native Windows x64](tests/WINDOWS-ACCEPTANCE.md#alpha6-native-issue-attachments) passed 7/7. | Elevation was recorded. [WineHQ #61162](tests/DIAGNOSTIC-ACCEPTANCE.md#winehq-bug-61162) covers primary key lookup. Repeat all [four cases](tests/DIAGNOSTIC-ACCEPTANCE.md#wine-primary-key-lookup) after a Wine update. |
+| Alpha.7, catalog compatibility | [Repeatable metadata checks](tests/README.md#windows-catalog-comparison) on temporary data. [Wine results](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha7-windows-catalog-matrix) cover six functions in [#61162](https://bugs.winehq.org/show_bug.cgi?id=61162#c1). | [Native Windows x64](tests/WINDOWS-ACCEPTANCE.md#alpha7-native-catalog-matrix) passed 384/384 lookups and 7/7 probe checks. Only the elevated x64 client ran on Alpha.3. Retest both ANSI routes after Wine updates. |
+| Alpha.8, metadata policy | [Metadata options](../docs/SETTINGS.md#metadata), [connection preview and network preset](../docs/WINDOWS-GUI.md#connection-string) on shared driver sources. | [Windows upgrade and metadata](tests/WINDOWS-ACCEPTANCE.md#alpha8-upgrade-and-metadata) passed 3/3 x64 routes and all 38 runtime stages. [Repeat the checks](tests/README.md#metadata-options). See the Alpha.9 Linux SMB measurements below. |
 | Alpha.9, metadata measurements | [Repeatable local and SMB comparison](tests/README.md#metadata-cache-on-linux-and-smb) using the unchanged Alpha.8 driver. | [Debian SMB results](tests/ODBC-ACCEPTANCE.md#alpha9-local-and-smb-metadata) matched the local reference. Keep Off as the default. Windows clients and concurrent writers need separate evidence. |
 
 The [earlier interrupted removal](tests/WINDOWS-ACCEPTANCE.md#alpha2-upgrade-preflight)
@@ -53,6 +60,54 @@ and QueryTables. Keep [client investigations](#compatibility-investigations)
 separate from the verified import.
 Recheck Wine and native ARM64 when the relevant hosts are available. Keep the
 [RC matrix](#platform-and-release-decisions) separate from these checks.
+
+### Remaining work for 0.13.0
+
+Keep driver changes focused on confirmed regressions. Record the client
+test revision separately from the installed driver version, revision and
+hashes. Retain the following order.
+
+1. **Alpha.10, installed clients.** Run the [offline client kit](tests/README.md#installed-windows-clients)
+   on the existing Alpha.8 installation. For **each** of x64 and x86
+   check 384 catalog calls in 48 processes, seven diagnostics and key
+   checks, direct W and manager W/A metadata policies and the setup and
+   connection dialogs. Verify the Network preset preserves ReadOnly
+   after saving. Test clipboard copying with synthetic data by explicit
+   opt-in. Compare each ANSI field-length exception with the x64 reference
+   (6, 9 and 42). Report differences individually, including improvements.
+   The earlier 384/384 and 7/7 results used the x64 client on Alpha.3.
+   Keep the native Alpha.10 result pending until the logs are reviewed.
+2. **Alpha.11, release preparation.** Extend verified Windows transitions
+   and CAD launchers to release assets. The [local pair](tests/WINDOWS-TRANSITIONS.md)
+   expects unsigned local builds and the historical live launcher is
+   pinned to the 0.12.0 draft. Preserve those checks and validate release
+   provenance separately, including recovery from the prior stable version.
+   Retain negative inventory tests. Avoid duplicate fixture creation when
+   [testing release layouts](tests/test_release_assets.py) with 0.13.0 as
+   the baseline. Review compatibility decisions, instructions, examples,
+   minimum versions, experimental labels and [release notes](../CHANGELOG.md).
+3. **RC1, complete qualification.** Use the [release matrix](tests/README.md#test-selection).
+   Exercise the Windows upgrade, rollback and return with one temporary
+   DSN and four reads of the unchanged marker. Repeat x86/x64 installation,
+   CLI, GUI, recovery and all 38 x64 stages. Run all 15 Linux suites
+   and deployment including rollback on each of ten glibc and musl targets.
+   Distinguish native, emulated and static coverage. Review ARM64, macOS
+   and legacy Windows separately. Run a full test build before a draft.
+   Rebuild and requalify all targets after changes to candidate code.
+4. **Stable draft.** Verify the [version-derived layout](packaging/release-assets.py)
+   and provenance of all 18 expected assets. The current plan includes
+   ten Linux archives, the Windows installer and ZIP, experimental XP
+   installer and ZIP, experimental 98/2000 ZIP, experimental Universal 2
+   ZIP and two manifests. Repeat [release checks](#release-checks) on
+   the downloaded draft. Keep the accepted files and receipt together.
+   Decide separately on branch integration and publication. Compare the
+   published files, tag, release ID, hashes and Latest status with the receipt.
+
+**Lowest priority, future opportunity only.** Record the actual Windows
+access level and run the same client checks in either session. An elevated
+session is valid for release testing. Check non-elevated access when a
+suitable session is already available. Do not change UAC, account policies
+or other software to create one. No release decision depends on this.
 
 ### Start with the reader
 
@@ -105,7 +160,9 @@ locale's column names independently of existing value tests.
 3. **Make diagnosis reproducible outside the test lab.** Add a small
    example to [Troubleshooting](../docs/TROUBLESHOOTING.md) and a reusable
    probe based on the existing inventory and client tests. Run the basic
-   report on an in-memory database without elevation or a registered DSN.
+   report on an in-memory database without a registered DSN. Keep it
+   usable without administrator privileges. The [non-elevated comparison](#remaining-work-for-0130)
+   can wait until an appropriate session is available.
    The [standalone probe](../docs/TROUBLESHOOTING.md#check-a-connection-without-a-dsn)
    implements these checks. Retain the following acceptance criteria.
    Allow only architecture, version, capability and SQLSTATE fields.

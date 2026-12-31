@@ -96,7 +96,32 @@ class Header(C.Structure):
     _fields_ = [('hwnd', P), ('id', C.c_size_t), ('code', W.UINT)]
 
 
-def exercise(folder, dll):
+def check_copy(user, hwnd, button, send, preview):
+    """Read only the synthetic Unicode preview just placed on the clipboard."""
+    kernel = C.WinDLL('kernel32')
+    kernel.GlobalLock.argtypes, kernel.GlobalLock.restype = [P], P
+    kernel.GlobalUnlock.argtypes = [P]
+    user.OpenClipboard.argtypes = [P]
+    user.GetClipboardOwner.restype = P
+    user.GetClipboardData.argtypes, user.GetClipboardData.restype = [W.UINT], P
+    send(button, 0xf5, 0, 0)
+    require(user.OpenClipboard(hwnd), 'Clipboard busy. Close clipboard tools and retry.')
+    try:
+        require(user.GetClipboardOwner() == hwnd, 'Preview dialog did not take ownership')
+        handle = user.GetClipboardData(13)
+        require(handle, 'Expected CF_UNICODETEXT')
+        pointer = kernel.GlobalLock(handle)
+        require(pointer, 'Clipboard lock')
+        try:
+            require(C.wstring_at(pointer) == preview, 'Clipboard differs from preview')
+        finally:
+            kernel.GlobalUnlock(handle)
+    finally:
+        user.CloseClipboard()
+    print('PASS Unicode clipboard')
+
+
+def exercise(folder, dll, *, network=False, copy=False):
     import winreg
 
     driver = C.WinDLL(str(dll))
@@ -129,7 +154,7 @@ def exercise(folder, dll):
         return buf.value
 
     @contextmanager
-    def visit(before, clicks, after, note='', answer=None, prompt=False):
+    def visit(before, clicks, after, note='', answer=None, prompt=False, preset_check=None):
         # Let the modal loop process each command before inspecting the next window.
         dialog, errors, replies = [], [], []
         titles = CONNECT_TITLE if prompt else DSN_TITLE
@@ -143,7 +168,12 @@ def exercise(folder, dll):
                 return
             try:
                 if dialog and owner(hwnd, 4) == dialog[0]:
-                    require(text(hwnd) == CONFIRM_READONLY_OVERRIDE[expected], 'Unexpected confirmation title')
+                    if preset_check == 'save':
+                        require(text(hwnd) in ('Preview preset', 'Проверка набора параметров', 'Vorschau',
+                                               'Vista previa del perfil', 'プリセットの確認', '预览预设', '預覽預設組態'),
+                                'Unexpected preset confirmation')
+                    else:
+                        require(text(hwnd) == CONFIRM_READONLY_OVERRIDE[expected], 'Unexpected confirmation title')
                     require(not replies and answer in (YES, NO), 'Unexpected confirmation')
                     # WM_GETDLGCODE should identify No as DLGC_DEFPUSHBUTTON.
                     require(send(item(hwnd, NO), 0x87, 0, 0) & 16, 'Expected No as the default')
@@ -171,10 +201,39 @@ def exercise(folder, dll):
                 expected = selected - 1 if selected else automatic(C.windll.kernel32.GetUserDefaultUILanguage())
                 require(text(hwnd) == titles[expected], 'UI language mismatch')
                 require(text(item(hwnd, 1732)) == APPLY_LANGUAGE[expected], 'Wrong language on Settings')
-                def page_from_end(offset):
-                    send(tabs, 0x130c, send(tabs, 0x1304, 0, 0)-offset, 0)
+
+                def page(index):
+                    send(tabs, 0x130c, index, 0)
                     send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))
 
+                def page_from_end(offset):
+                    page(send(tabs, 0x1304, 0, 0)-offset)
+
+                if preset_check:
+                    dialog.append(hwnd)
+                    page(1)
+                    if preset_check == 'save':
+                        send(item(hwnd, READ_ONLY), 0xf5, 0, 0)
+                        require(send(item(hwnd, READ_ONLY), 0xf0, 0, 0), 'Expected read-only')
+                        preset = item(hwnd, PRESET)
+                        require(send(preset, 0x146, 0, 0) == 6, 'Preset choices')
+                        send(preset, 0x14e, 5, 0)
+                        send(hwnd, 0x111, PRESET + 9*65536, preset)
+                        require(replies == [YES], 'Missing network confirmation')
+                    require(all(send(item(hwnd, field), 0xf0, 0, 0) for field in (READ_ONLY, 414)),
+                            'Network preset lost ReadOnly or NoCreat')
+                    page_from_end(4)
+                    require([send(item(hwnd, f), 0x147, 0, 0) for f in (460, 550, 551, 552)] == [0, 0, 0, 1],
+                            'Network metadata settings')
+                    page_from_end(3)
+                    preview = text(item(hwnd, 559))
+                    require({'MetadataCache=Auto', 'ReadOnly=1', 'DSN=' + name} <= set(preview.split(';')),
+                            'Network preview')
+                    require('database=' not in preview.lower() and 'pwd=' not in preview.lower(), 'Private fields')
+                    if copy and preset_check == 'reopen':
+                        check_copy(user, hwnd, item(hwnd, 560), send, preview)
+                    post(hwnd, 0x111, OK if preset_check == 'save' else CANCEL, 0)
+                    return
                 page_from_end(4)
                 combos = [item(hwnd, field) for field in (460, 550, 551, 552)]
                 require(all(visible(box) and send(box, 0x146, 0, 0) == 2 for box in combos),
@@ -294,3 +353,11 @@ def exercise(folder, dll):
         with closing(sqlite3.connect(path)) as db:
             require(db.execute('SELECT count(*) FROM parts').fetchone() == (2,), 'Write policy')
         print('PASS StrictOEMCP connection prompt and DSN isolation')
+
+    if network:
+        with profile(folder, dll, path) as name:
+            for scenario, reply in (('save', YES), ('reopen', CANCEL)):
+                with visit(None, (), None, answer=reply, preset_check=scenario):
+                    saved = driver.ConfigDSN(parent, 2, DRIVER.encode('ascii'), f'DSN={name}\0\0'.encode('ascii'))
+                require(bool(saved) == (reply == YES), 'Network profile save or reopen')
+        print('PASS Network preset saved and reopened with ReadOnly')
