@@ -91,6 +91,7 @@ def compile_suite(tests, ui, fixtures):
         ]
         for name, flags, out in (
             ('win32_abi.c', ['-ladvapi32'], tests / arch / 'win32-abi.exe'),
+            ('identifier_lengths.c', ['-municode'], tests / arch / 'identifiers.exe'),
             ('windows_version.c', ['-municode', '-lodbc32'], tests / arch / 'version.exe'),
             ('windows_installed.c', ['-municode', '-lodbc32'], ui / f'installed-{arch}.exe'),
         ):

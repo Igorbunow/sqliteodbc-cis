@@ -22920,12 +22920,6 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
 #endif
-#ifdef SQL_MAX_IDENTIFIER_LEN
-    case SQL_MAX_IDENTIFIER_LEN:
-	*((SQLUSMALLINT *) val) = 255;
-	*valLen = sizeof (SQLUSMALLINT);
-	break;
-#endif
     case SQL_CONCAT_NULL_BEHAVIOR:
 	*((SQLSMALLINT *) val) = SQL_CB_NULL;
 	*valLen = sizeof (SQLSMALLINT);
@@ -22958,10 +22952,20 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         break;
     case SQL_IDENTIFIER_QUOTE_CHAR:
         return info_text(d, dest, valMax, valLen, wide, "\"");
+    /* SQLite has no separate name limit representable as SQLUSMALLINT.
+     * Report an unknown bound for user identifiers as well as table and
+     * column names. Catalog result widths are computed from actual rows. */
+#ifdef SQL_MAX_IDENTIFIER_LEN
+    case SQL_MAX_IDENTIFIER_LEN:
+#endif
+#if defined(SQL_MAX_IDENTIFIER_LENGTH) && \
+    (!defined(SQL_MAX_IDENTIFIER_LEN) || SQL_MAX_IDENTIFIER_LENGTH != SQL_MAX_IDENTIFIER_LEN)
+    case SQL_MAX_IDENTIFIER_LENGTH:
+#endif
     case SQL_MAX_TABLE_NAME_LEN:
     case SQL_MAX_COLUMN_NAME_LEN:
-	*((SQLSMALLINT *) val) = 255;
-	*valLen = sizeof (SQLSMALLINT);
+	*((SQLUSMALLINT *) val) = 0;
+	*valLen = sizeof (SQLUSMALLINT);
 	break;
     case SQL_MAX_CURSOR_NAME_LEN:
 	*((SQLSMALLINT *) val) = 255;
@@ -23293,12 +23297,6 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*((SQLUINTEGER *) val) = 0;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
-#ifdef SQL_MAX_IDENTIFIER_LENGTH
-    case SQL_MAX_IDENTIFIER_LENGTH:
-	*((SQLUINTEGER *) val) = 255;
-	*valLen = sizeof (SQLUINTEGER);
-	break;
-#endif
     case SQL_QUALIFIER_LOCATION:
 	*((SQLSMALLINT *) val) = SQL_QL_START;
 	*valLen = sizeof (SQLSMALLINT);

@@ -67,7 +67,7 @@ def fixture(base):
                  'test_capture_live.py', 'test_capture_precision.py', 'test_altium_plain.py'):
         (here / name).touch()
     for arch in t.ARCHES:
-        for tool in ('win32-abi.exe', 'version.exe'):
+        for tool in ('win32-abi.exe', 'version.exe', 'identifiers.exe'):
             binary(here / arch / tool, arch)
         binary(ui / f'installed-{arch}.exe', arch)
     plan = dict(
@@ -164,6 +164,25 @@ class ReleaseTests(unittest.TestCase):
             (folder / 'additional').touch()
             reject('extra', 'inventory')
             self.assertEqual(run.call_count, 4)
+
+    def test_identifiers_for_installed_versions(self):
+        files = pair.index(self.here, pair.SUMS, self.plan['tests'])
+        root = self.trials[0]
+        with patch.object(station, 'HERE', self.here), patch.object(t, 'state'), \
+                patch.object(t, 'abi', SimpleNamespace(DLL='sqlite3odbc-cis.dll'), create=True), \
+                patch.object(t, 'LABEL', {root: '0.13.0'}), patch.object(station, 'probe') as probe, \
+                redirect_stdout(StringIO()):
+            station.identifiers(root, self.base, root, files)
+            self.assertEqual([c.args[0][-1] for c in probe.call_args_list], ['baseline'] * 6)
+            t.LABEL[root] = '0.14.0-alpha.1'
+            probe.reset_mock()
+            probe.side_effect = [False] + [True]*5
+            with self.assertRaisesRegex(ValueError, 'directW'):
+                station.identifiers(root, self.base, root, files)
+            self.assertEqual([c.args[0][-1] for c in probe.call_args_list], ['current'] * 6)
+            (self.here / 'x64/identifiers.exe').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'Changed identifier'):
+                station.identifiers(root, self.base, root, files)
 
     def test_driver_version_boundary(self):
         self.assertEqual(station.driver_version('0.12.0'), '0.99991')

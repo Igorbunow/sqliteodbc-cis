@@ -102,6 +102,28 @@ def compare(t, root, log, package):
     return issues
 
 
+def identifiers(root, log, package, files):
+    """Compare installed binaries without touching the upgrade or recovery state."""
+    t.state(root, package)
+    # Select by the actual package, including a rollback or a later pair.
+    release = tuple(map(int, t.LABEL[package].split('-', 1)[0].split('.')))
+    contract = 'baseline' if release < (0, 14, 0) else 'current'
+    failures = []
+    for arch in t.ARCHES:
+        dll = root / arch / t.abi.DLL
+        exe = HERE / arch / 'identifiers.exe'
+        check(t.digest(exe) == files[arch + '/identifiers.exe'], 'Changed identifier client')
+        for mode in ('directW', 'managerW', 'managerA'):
+            label = ' '.join((t.LABEL[package], arch, mode, contract))
+            print('TEST identifiers', label, flush=True)
+            count = 30 if mode == 'managerA' else 48
+            if not probe([exe, dll, mode, contract], log, f'PASS identifier lengths {count} cases', 90):
+                failures.append(label)
+    t.state(root, package)
+    check(not failures, 'Identifier checks failed. Keep station.log for ' + ', '.join(failures))
+    print('PASS identifiers', t.LABEL[package], 'x86 and x64')
+
+
 def subtest(action, log, pin, marker):
     check(
         probe(
@@ -314,6 +336,11 @@ def execute(action, pin, log, plan, files):
         package = installed(t, root)
         print('PASS verified packages. Installed', t.LABEL.get(package, 'none'))
         return
+    if action == 'identifiers':
+        package = installed(t, root)
+        check(package is not None, 'Neither build installed')
+        identifiers(root, log, package, files)
+        return
     if action == 'identity':
         package = installed(t, root)
         check(package is not None, 'Neither build installed')
@@ -353,7 +380,7 @@ def execute(action, pin, log, plan, files):
     elif action in ('_memory', '_file', '_step'):
         child_report(action)
     else:
-        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity, '
+        raise ValueError('Use check, cycle, upgrade, rollback, resume-international, metadata, identity, identifiers, '
                          'diagnostic, capture, derive or altium.')
 
 
